@@ -1,0 +1,16 @@
+{
+  "appId": "app.kharcha.tracker",
+  "appName": "Kharcha",
+  "webDir": "dist",
+  "backgroundColor": "#07070b",
+  "android": {
+    "backgroundColor": "#07070b",
+    "allowMixedContent": false
+  },
+  "plugins": {
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_kharcha",
+      "iconColor": "#c6ff3d"
+    }
+  }
+}

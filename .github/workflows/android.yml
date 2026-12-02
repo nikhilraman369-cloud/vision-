@@ -1,0 +1,69 @@
+name: Build Android APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install, test, build web app
+        run: |
+          npm ci
+          npm test
+          npm run build
+          npx cap sync android
+
+      - name: Signing key (optional secret)
+        env:
+          KS_B64: ${{ secrets.KHARCHA_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/kharcha.keystore"
+            echo "KHARCHA_KEYSTORE_PATH=$RUNNER_TEMP/kharcha.keystore" >> "$GITHUB_ENV"
+            echo "Using the saved signing key"
+          else
+            echo "::warning::No KHARCHA_KEYSTORE_B64 secret: APK is signed with a one-off key, so the next build won't install over this one."
+          fi
+
+      - name: Build APK
+        env:
+          KHARCHA_KEYSTORE_PASSWORD: ${{ secrets.KHARCHA_KEYSTORE_PASSWORD }}
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/Kharcha.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Kharcha-apk
+          path: Kharcha.apk
+
+      - name: Publish release (download link for your phone)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Kharcha 1.0.${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          make_latest: true
+          files: Kharcha.apk
+          body: |
+            Open this page on your Android phone and tap **Kharcha.apk** to download, then open it to install.
+            (Allow "Install unknown apps" for your browser when Android asks.)

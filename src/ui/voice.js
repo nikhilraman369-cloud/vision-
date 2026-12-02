@@ -1,0 +1,263 @@
+// The voice logging flow: listen → understand → review → save all.
+import { getState, totals, catInfo, TYPES, money, prettyDate, todayStr, roommates } from "../store.js";
+import { parse } from "../parser.js";
+import { sanitizeDraft, commitDrafts, splitNames } from "../resolve.js";
+import { aiReady, canAiListen, aiParseText, geminiParseAudio, friendlyAiError } from "../ai.js";
+import { startSTT, startRecording, sttAvailable, recordAvailable } from "../voice.js";
+import { esc, icon, openSheet, toast, haptic } from "./kit.js";
+import { openEntry } from "./entry.js";
+
+const TIPS = [
+  "“Spent two fifty on lunch by UPI, forty rupees chai cash”",
+  "“Electricity bill 1800 split with roommates”",
+  "“Rahul paid me back 300 in cash”",
+  "“Lent 500 to Aman, borrowed 1000 from Priya”",
+  "“Got 15k from freelance client online”",
+  "“Withdrew 2000 from ATM”",
+  "“Yesterday petrol 300 and movie 450”",
+  "“My cash balance is 1200”",
+];
+
+function localParse(text) {
+  const s = getState();
+  const t = totals();
+  const people = s.people.map((p) => ({ name: p.name, roommate: p.roommate, balance: t.people[p.id] || 0 }));
+  return parse(text, { today: todayStr(), people, defaultMode: s.settings.defaultMode }).entries;
+}
+
+export function openVoice({ startTyping = false } = {}) {
+  let phase = "listening";
+  let transcript = "";
+  let sessionText = "";
+  let drafts = [];
+  let ctrl = null;
+  let engine = canAiListen() && recordAvailable() ? "audio" : "stt";
+  let usedAi = false;
+  let tipIdx = Math.floor(Math.random() * TIPS.length);
+  let tipTimer;
+  const lang = getState().settings.voiceLang || "en-IN";
+
+  const sheet = openSheet({ html: "", full: true, cls: "voice-sheet", onClose: () => { ctrl?.cancel(); clearInterval(tipTimer); } });
+
+  function setLevel(l) {
+    const orb = sheet.el.querySelector(".orb");
+    if (orb) orb.style.setProperty("--lvl", Math.max(0, Math.min(1, l)).toFixed(3));
+  }
+
+  async function listen() {
+    phase = "listening";
+    render();
+    haptic("medium");
+    try {
+      if (engine === "audio") {
+        ctrl = await startRecording({ onLevel: setLevel });
+      } else {
+        if (!sttAvailable()) throw new Error("Voice isn't available here — type instead");
+        sessionText = "";
+        ctrl = await startSTT({
+          lang,
+          hints: [...getState().people.map((p) => p.name), "Swiggy", "Zomato", "GPay", "PhonePe", "Paytm", "UPI", "Blinkit", "Zepto", "Rapido", "Uber", "Ola", "rupees", "lakh", "roommates", "split", "borrowed", "lent", "paid back"],
+          onPartial: (txt) => {
+            const el = sheet.el.querySelector(".live");
+            if (el) { el.textContent = txt || "Listening…"; el.classList.toggle("dim", !txt); el.scrollTop = el.scrollHeight; }
+            sessionText = txt;
+          },
+          onLevel: setLevel,
+          onError: (m) => toast(m, "err"),
+        });
+      }
+    } catch (e) {
+      ctrl = null;
+      toast(e.message || "Mic error", "err");
+      phase = "typing";
+      render();
+    }
+  }
+
+  async function finish() {
+    if (!ctrl) return;
+    const c = ctrl;
+    ctrl = null;
+    phase = "thinking";
+    render();
+    haptic("light");
+    try {
+      if (engine === "audio") {
+        const audio = await c.stop();
+        if (audio.size < 2000) { toast("Didn't catch anything — try again", "err"); phase = drafts.length ? "review" : "listening"; return drafts.length ? render() : listen(); }
+        const r = await geminiParseAudio(audio.base64, audio.mimeType);
+        usedAi = true;
+        transcript = [transcript, r.transcript].filter(Boolean).join(". ");
+        addDrafts(r.entries);
+      } else {
+        const fresh = ((await c.stop()) || sessionText).trim();
+        if (!fresh) { toast("Didn't catch anything — try again or type", "err"); phase = drafts.length ? "review" : "typing"; return render(); }
+        transcript = [transcript, fresh].filter(Boolean).join(". ");
+        await understand(fresh);
+      }
+    } catch (e) {
+      toast(friendlyAiError(e), "err");
+      if (engine === "audio") {
+        // AI listen failed: drop to on-device voice so the user isn't stuck
+        engine = "stt";
+        phase = drafts.length ? "review" : "listening";
+        if (!drafts.length) return listen();
+      }
+    }
+    phase = "review";
+    render();
+  }
+
+  async function understand(text) {
+    if (!text.trim()) return;
+    if (aiReady()) {
+      try {
+        const r = await aiParseText(text);
+        usedAi = true;
+        if (r.transcript && drafts.length === 0 && transcript === text) transcript = r.transcript;
+        addDrafts(r.entries);
+        return;
+      } catch (e) {
+        toast(friendlyAiError(e) + " · used offline parser", "err");
+      }
+    }
+    addDrafts(localParse(text));
+  }
+
+  function addDrafts(list) {
+    drafts.push(...list.map((d) => sanitizeDraft(d)).filter((d) => d.amount > 0));
+  }
+
+  function draftCard(d, i) {
+    const cat = catInfo(d.category);
+    const t = d.type === "set_balance" ? { label: "Set balance" } : TYPES[d.type];
+    let title = d.note || (d.type === "expense" || d.type === "income" ? cat.label : "");
+    if (d.type === "lent") title = `Lent to ${d.person}`;
+    if (d.type === "borrowed") title = `Borrowed from ${d.person}`;
+    if (d.type === "got_back") title = `${d.person} paid you back`;
+    if (d.type === "paid_back") title = `Paid back ${d.person}`;
+    if (d.type === "transfer") title = d.mode === "online" ? "Bank → Cash" : "Cash → Bank";
+    if (d.type === "set_balance") title = `${d.mode === "cash" ? "Cash" : "Online"} balance is ${money(d.amount)}`;
+    const bits = [];
+    if (d.type === "expense") bits.push(cat.label);
+    if (d.paidBy) bits.push(`paid by ${d.paidBy}`);
+    else if (!["transfer", "set_balance"].includes(d.type)) bits.push(d.mode === "cash" ? "Cash" : "Online");
+    if (d.split) {
+      const n = splitNames(d).length + (d.split.includeMe ? 1 : 0);
+      bits.push(`split ${n} ways${d.split.with === "roommates" && !roommates().length ? " (set roommates!)" : ""}`);
+    }
+    if (d.date !== todayStr()) bits.push(prettyDate(d.date));
+    const sign = ["income", "borrowed", "got_back"].includes(d.type) ? "+" : ["transfer", "set_balance"].includes(d.type) ? "" : "−";
+    const icn = d.type === "expense" || d.type === "income" ? `<span class="emo" style="--c:${cat.color}">${cat.icon}</span>` : `<span class="emo t-${d.type}">${icon(d.type === "transfer" ? "swap" : d.type === "set_balance" ? "wand" : ["lent", "paid_back"].includes(d.type) ? "arrowOut" : "arrowIn", 18)}</span>`;
+    return `<div class="draft pop" style="animation-delay:${i * 50}ms" data-i="${i}">
+      ${icn}
+      <div class="grow min0" data-edit="${i}"><div class="t1">${esc(title)}</div><div class="t2"><span class="badge t-${d.type}">${esc(t.label)}</span> ${esc(bits.join(" · "))}</div></div>
+      <div class="amt t-${d.type}" data-edit="${i}">${sign}${money(d.amount)}</div>
+      <button class="icon-btn sm" data-del="${i}" aria-label="Remove">${icon("x", 16)}</button>
+    </div>`;
+  }
+
+  function render() {
+    clearInterval(tipTimer);
+    const aiLabel = engine === "audio" ? "AI ears · Gemini" : aiReady() ? `Phone voice + ${getState().settings.ai.provider === "claude" ? "Claude" : "Gemini"} brain` : "Phone voice · offline brain";
+    if (phase === "listening") {
+      sheet.set(`
+        <div class="voice-top"><button class="icon-btn" data-act="close">${icon("x")}</button><span class="pill">${icon("spark", 14)} ${esc(aiLabel)}</span><button class="icon-btn" data-act="type" aria-label="Type instead">${icon("keyboard")}</button></div>
+        <div class="orb-stage"><div class="orb" style="--lvl:0.1"><i></i><i></i><i></i></div></div>
+        ${engine === "audio" ? `<p class="live dim">Recording… speak naturally, as long as you want.</p>` : `<p class="live dim">Listening…</p>`}
+        ${drafts.length ? `<p class="hint center">${drafts.length} entr${drafts.length === 1 ? "y" : "ies"} so far — keep going</p>` : `<p class="tip center">Try ${TIPS[tipIdx]}</p>`}
+        <div class="voice-actions"><button class="btn primary big round-xl" data-act="done">${icon("check", 22)} Done</button></div>
+      `);
+      tipTimer = setInterval(() => {
+        tipIdx = (tipIdx + 1) % TIPS.length;
+        const el = sheet.el.querySelector(".tip");
+        if (el) { el.classList.remove("fade"); void el.offsetWidth; el.classList.add("fade"); el.textContent = "Try " + TIPS[tipIdx]; }
+      }, 3500);
+    } else if (phase === "thinking") {
+      sheet.set(`
+        <div class="voice-top"><span></span><span class="pill">${icon("spark", 14)} Understanding</span><span></span></div>
+        <div class="orb-stage"><div class="orb thinking"><i></i><i></i><i></i></div></div>
+        <p class="live">${esc(transcript || "…")}</p>
+        <div class="shimmer-list"><div></div><div></div><div></div></div>
+      `);
+    } else if (phase === "typing") {
+      sheet.set(`
+        <div class="voice-top"><button class="icon-btn" data-act="close">${icon("x")}</button><span class="pill">${icon("keyboard", 14)} Type it like you'd say it</span>${sttAvailable() || recordAvailable() ? `<button class="icon-btn" data-act="mic">${icon("mic")}</button>` : "<span></span>"}</div>
+        <textarea id="typed" class="field area" placeholder="e.g. lunch 250 upi, chai 40 cash, rahul returned 300, rent 9000 split with roommates">${esc(transcript)}</textarea>
+        <button class="btn primary big mt" data-act="understandTyped">${icon("spark", 20)} Understand</button>
+      `);
+      setTimeout(() => sheet.el.querySelector("#typed")?.focus(), 250);
+    } else {
+      const total = drafts.reduce((s, d) => s + (d.type === "expense" ? d.amount : 0), 0);
+      sheet.set(`
+        <div class="voice-top"><button class="icon-btn" data-act="close">${icon("x")}</button><span class="pill ok">${icon("check", 14)} ${drafts.length} found${usedAi ? " · AI" : ""}</span><span></span></div>
+        <details class="heard"><summary>${icon("mic", 14)} <span class="ellipsis">${esc(transcript || "(typed)")}</span><b>Fix text</b></summary>
+          <textarea id="tx" class="field area sm">${esc(transcript)}</textarea>
+          <button class="btn ghost mt-s" data-act="reread">${icon("refresh", 16)} Re-read this text</button>
+        </details>
+        ${drafts.length ? `<div class="drafts">${drafts.map(draftCard).join("")}</div><p class="hint center">Tap an entry to fix it${total ? ` · spending ${money(total)}` : ""}</p>` : `<div class="empty"><div class="big-emo">🤔</div><p>Couldn't find any amounts.<br/>Say it again or fix the text above.</p></div>`}
+        <div class="voice-actions two">
+          <button class="btn ghost big" data-act="more">${icon("mic", 20)} ${drafts.length ? "Add more" : "Try again"}</button>
+          <button class="btn primary big" data-act="saveAll" ${drafts.length ? "" : "disabled"}>${icon("check", 20)} Save ${drafts.length || ""}</button>
+        </div>
+      `);
+    }
+  }
+
+  sheet.el.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-act],[data-del],[data-edit]");
+    if (!b) return;
+    if (b.dataset.del) {
+      drafts.splice(Number(b.dataset.del), 1);
+      haptic();
+      return render();
+    }
+    if (b.dataset.edit) {
+      const i = Number(b.dataset.edit);
+      openEntry({ draft: drafts[i], onDone: (nd) => { if (nd) { drafts[i] = nd; render(); } } });
+      return;
+    }
+    switch (b.dataset.act) {
+      case "close": return sheet.close();
+      case "done": return finish();
+      case "type":
+        ctrl?.cancel();
+        ctrl = null;
+        phase = "typing";
+        return render();
+      case "mic": return listen();
+      case "understandTyped": {
+        const v = sheet.el.querySelector("#typed").value.trim();
+        if (!v) return;
+        transcript = v;
+        phase = "thinking";
+        render();
+        await understand(v);
+        phase = "review";
+        return render();
+      }
+      case "reread": {
+        const v = sheet.el.querySelector("#tx").value.trim();
+        transcript = v;
+        drafts = [];
+        usedAi = false;
+        phase = "thinking";
+        render();
+        await understand(v);
+        phase = "review";
+        return render();
+      }
+      case "more": return listen();
+      case "saveAll": {
+        const n = commitDrafts(drafts);
+        haptic("heavy");
+        sheet.close();
+        toast(`Saved ${n} entr${n === 1 ? "y" : "ies"} ✓`, "ok");
+        return;
+      }
+    }
+  });
+
+  if (startTyping) { phase = "typing"; render(); } else listen();
+  return sheet;
+}
