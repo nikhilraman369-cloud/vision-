@@ -586,58 +586,88 @@ const EX = {
     alt: 'Elevated hands pike push-up.',
     yt: 'pike push up proper form beginners', rest: 60, kind: 'reps',
     sets: { f: [3, '5-8'], b: [3, '6-10'], p: [3, '8-12'] }, tempo: '3s down · push'
+  },
+  machine_chest_press: {
+    name: 'Machine Chest Press', icon: '🛡️', muscles: 'Chest · front shoulders · triceps',
+    equip: 'Chest press machine — a seat with a back pad and two handles at chest height that you push forward.',
+    setup: ['Adjust the seat so the handles line up with the MIDDLE of your chest.', 'Back flat on the pad, feet flat, shoulder blades squeezed back.'],
+    steps: ['Push the handles forward until arms are nearly straight (don\'t lock).', 'Return slowly (3s) until you feel a stretch in your chest.', 'Keep elbows ~45° from your body.'],
+    cues: ['Handles at mid-chest', 'Shoulders stay back', 'Slow return'],
+    mistakes: ['Seat too high or low', 'Shoulders rolling forward at the end', 'Slamming the stack'],
+    start: 'Start around 20–25 kg.',
+    alt: 'Dumbbell bench press or push-ups.',
+    yt: 'machine chest press proper form beginners', rest: 90, kind: 'reps',
+    sets: { f: [2, '10-12'], b: [3, '10-12'], p: [3, '8-12'] }, tempo: '1s push · 3s back'
+  },
+  assisted_dip: {
+    name: 'Assisted Dip (Machine)', icon: '🔻', muscles: 'Chest · triceps · front shoulders',
+    equip: 'The same assisted pull-up/dip machine — use the lower dip handles. MORE weight = MORE help.',
+    setup: ['Set the assistance to about 35–40 kg.', 'Grab the dip handles, kneel on the pad with arms straight, lean forward slightly.'],
+    steps: ['Lower yourself over 3 seconds until your upper arms are about parallel to the floor.', 'Push back up to straight arms.', 'Keep shoulders DOWN, away from your ears.'],
+    cues: ['Lean slightly forward', 'Stop at parallel', 'Shoulders down'],
+    mistakes: ['Going too deep (shoulder pain)', 'Shrugging', 'Dropping fast'],
+    start: 'Remove 5 kg of assistance when all reps feel clean.',
+    alt: 'Bench dips with feet on the floor, or close-grip push-ups.',
+    yt: 'assisted dip machine proper form', rest: 90, kind: 'reps',
+    sets: { f: [2, '8-10'], b: [3, '8-12'], p: [3, '6-10'] }, tempo: '3s down · push'
+  },
+  machine_preacher: {
+    name: 'Preacher Curl (Machine or EZ-bar)', icon: '🪨', muscles: 'Biceps (peak) · elbow tendons',
+    equip: 'Preacher curl machine/bench — a slanted pad you rest the back of your arms on.',
+    setup: ['Set the seat so your armpits sit snug at the top of the pad.', 'Arms flat on the pad, grab the handles/bar palms up.'],
+    steps: ['Curl up, squeeze 1 second.', 'Lower SLOWLY (3s) until arms are almost straight.', 'Don\'t let the weight drop at the bottom — that\'s where elbows get hurt.'],
+    cues: ['Armpits on the pad', 'Slow at the bottom', 'Squeeze at the top'],
+    mistakes: ['Lifting elbows off the pad', 'Dropping into a straight arm'],
+    start: 'Start light: 10–15 kg machine or empty EZ-bar.',
+    alt: 'Cable curl or dumbbell curl.',
+    yt: 'preacher curl machine proper form', rest: 60, kind: 'reps',
+    sets: { f: [2, '10-12'], b: [3, '10-12'], p: [3, '8-12'] }, tempo: '1s up · 3s down'
   }
 };
 
-/* ---------------- SESSIONS ---------------- */
-const SESSIONS = {
-  upperA: {
-    name: 'Upper Body A', short: 'Upper A', where: 'Gym', dur: '~55 min', icon: '🔥', color: '#ff6b2c',
-    focus: 'Chest · back · shoulders · arms',
-    warmup: ['5 min on the treadmill / cycle (easy pace, light sweat)', '10 arm circles each way + 10 band pull-aparts or face pulls (light)', 'First exercise: 2 warm-up sets with ~50% weight (10 reps, then 5 reps)'],
-    ex: ['db_bench', 'lat_pulldown', 'db_shoulder_press', 'cable_row', 'lateral_raise', 'tricep_pushdown', 'db_curl']
+/* ---------------- HOME (daily, before gym) ---------------- */
+const HOME = {
+  legs: {
+    name: 'Leg Tendons', icon: '🦵', dur: '~12 min', color: '#38e1ff',
+    warmup: ['1 min marching / jumping jacks', '10 arm circles each way + 10 shoulder rolls', '10 slow bodyweight squats + 10 leg swings each leg'],
+    ex: ['wall_sit', 'slow_calf', 'tib_raise']
   },
-  lowerA: {
-    name: 'Lower Body A', short: 'Lower A', where: 'Gym', dur: '~50 min', icon: '⚡', color: '#c6ff3d',
-    focus: 'Quads · glutes · knee tendons · core',
-    warmup: ['5 min on the cycle', '10 bodyweight squats + 10 lunges (each leg) + 10 leg swings', 'Goblet squat: 2 warm-up sets with a light dumbbell'],
-    ex: ['goblet_squat', 'leg_press', 'leg_curl', 'leg_ext', 'calf_raise', 'plank']
-  },
-  homeTendon: {
-    name: 'Tendon Lab + Bar', short: 'Tendon Lab', where: 'Home', dur: '~25 min', icon: '🧬', color: '#38e1ff',
-    focus: 'Tendons · grip · pull-up foundation · recovery',
-    warmup: ['2 min: jumping jacks or marching on the spot', '10 arm circles each way, 10 shoulder rolls', '10 slow bodyweight squats'],
-    ex: ['dead_hang', 'scap_pull', 'negative_pullup', 'pushup', 'wall_sit', 'slow_calf', 'tib_raise']
-  },
-  upperB: {
-    name: 'Upper Body B', short: 'Upper B', where: 'Gym', dur: '~55 min', icon: '💥', color: '#ff3d7f',
-    focus: 'Upper chest · back thickness · arms · shoulder health',
-    warmup: ['5 min treadmill / cycle', '10 arm circles + 10 face pulls (very light)', 'First exercise: 2 warm-up sets at ~50% weight'],
-    ex: ['incline_db', 'chest_row', 'assisted_pullup', 'machine_fly', 'face_pull', 'hammer_curl', 'oh_tricep']
-  },
-  lowerB: {
-    name: 'Lower Body B + Grip', short: 'Lower B', where: 'Gym', dur: '~55 min', icon: '🌪️', color: '#b18cff',
-    focus: 'Hamstrings · glutes · grip & forearm tendons · abs',
-    warmup: ['5 min on the cycle', '10 good-mornings (hands on head, hinge hips back) + 10 lunges each leg', 'RDL: 1–2 light warm-up sets'],
-    ex: ['db_rdl', 'split_squat', 'leg_curl', 'calf_raise', 'farmer_carry', 'wrist_curl', 'hanging_knee_raise']
-  },
-  homeBar: {
-    name: 'Bar Strength + Core', short: 'Bar Day', where: 'Home', dur: '~25 min', icon: '🗡️', color: '#ffd23d',
-    focus: 'Pull-ups · push-ups · shoulders · abs',
-    warmup: ['2 min jumping jacks', '10 arm circles each way + 10 scapular pull-ups', '5 incline push-ups'],
-    ex: ['pullup_attempt', 'chin_hold', 'pushup', 'pike_pushup', 'hanging_knee_raise', 'dead_hang']
-  },
-  rest: {
-    name: 'Recovery Day', short: 'Rest', where: 'Anywhere', dur: '20–30 min (optional)', icon: '🌙', color: '#8a93a6',
-    focus: 'Muscles GROW when you rest. Eat your targets. Sleep 8 hours.',
-    warmup: [],
-    recovery: ['20–30 min easy walk outside', '5 min stretching: hamstrings, chest (doorway stretch), hip flexors', 'Still hit your calories + protein — growth happens today', 'Sleep 8+ hours'],
-    ex: []
+  bar: {
+    name: 'Bar Tendons', icon: '🐒', dur: '~15 min', color: '#ffd23d',
+    warmup: ['1 min jumping jacks', '10 arm circles each way + 10 shoulder rolls', '10 slow bodyweight squats'],
+    ex: ['dead_hang', 'scap_pull', 'negative_pullup', 'chin_hold']
   }
+};
+
+/* ---------------- GYM SESSIONS ---------------- */
+const GYM_WARM = ['5 min easy treadmill / cycle', 'First exercise: 2 light warm-up sets (~50% weight × 10, then × 5)'];
+const SESSIONS = {
+  upperA: { name: 'Upper Body A', short: 'Upper A', home: 'legs', dur: '~55 min', icon: '🔥', color: '#ff6b2c',
+    focus: 'Chest · back · shoulders · arms', warmup: GYM_WARM,
+    ex: ['db_bench', 'lat_pulldown', 'db_shoulder_press', 'cable_row', 'lateral_raise', 'tricep_pushdown', 'db_curl'] },
+  lowerA: { name: 'Lower Body A', short: 'Lower A', home: 'bar', dur: '~50 min', icon: '⚡', color: '#c6ff3d',
+    focus: 'Quads · glutes · knee tendons · core', warmup: ['5 min on the cycle', '10 bodyweight squats + 10 lunges each leg', 'Goblet squat: 2 light warm-up sets'],
+    ex: ['goblet_squat', 'leg_press', 'leg_curl', 'leg_ext', 'calf_raise', 'plank'] },
+  armsDelts: { name: 'Arms & Shoulders', short: 'Arms', home: 'legs', dur: '~45 min', icon: '💪', color: '#ff3d7f',
+    focus: 'Biceps · triceps · side & rear delts (the "big arms" day)', warmup: GYM_WARM,
+    ex: ['assisted_dip', 'lateral_raise', 'machine_preacher', 'tricep_pushdown', 'face_pull'] },
+  upperB: { name: 'Upper Body B', short: 'Upper B', home: 'legs', dur: '~55 min', icon: '💥', color: '#ff6b2c',
+    focus: 'Upper chest · back thickness · arms · shoulder health', warmup: GYM_WARM,
+    ex: ['incline_db', 'chest_row', 'assisted_pullup', 'machine_fly', 'face_pull', 'hammer_curl', 'oh_tricep'] },
+  lowerB: { name: 'Lower Body B + Grip', short: 'Lower B', home: 'bar', dur: '~55 min', icon: '🌪️', color: '#b18cff',
+    focus: 'Hamstrings · glutes · grip & forearm tendons · abs', warmup: ['5 min on the cycle', '10 good-mornings (hands on head, hinge hips back) + 10 lunges each leg', 'RDL: 1–2 light warm-up sets'],
+    ex: ['db_rdl', 'split_squat', 'leg_curl', 'calf_raise', 'farmer_carry', 'wrist_curl', 'hanging_knee_raise'] },
+  chestBack: { name: 'Chest & Back Pump', short: 'Pump', home: 'bar', dur: '~45 min', icon: '🌊', color: '#38e1ff',
+    focus: 'Extra chest & back volume for size · abs. Moderate weights, chase the pump.', warmup: GYM_WARM,
+    ex: ['machine_chest_press', 'cable_row', 'lat_pulldown', 'hanging_knee_raise'] },
+  rest: { name: 'Recovery Day', short: 'Rest', home: null, dur: '20–30 min (optional)', icon: '🌙', color: '#8a93a6',
+    focus: 'Muscles GROW when you rest. Eat your targets. Sleep 8 hours.', warmup: [],
+    recovery: ['20–30 min easy walk outside', '5 min stretching: hamstrings, chest (doorway stretch), hip flexors', 'Optional: 2 × 20s dead hang', 'Still hit your calories + protein — growth happens today', 'Sleep 8+ hours'],
+    ex: [] }
 };
 
 /* JS getDay(): 0 = Sun ... 6 = Sat */
-const WEEK = { 1: 'upperA', 2: 'lowerA', 3: 'homeTendon', 4: 'upperB', 5: 'lowerB', 6: 'homeBar', 0: 'rest' };
+const WEEK = { 1: 'upperA', 2: 'lowerA', 3: 'armsDelts', 4: 'upperB', 5: 'lowerB', 6: 'chestBack', 0: 'rest' };
 
 /* ---------------- FOOD QUICK-ADD (approx values) ---------------- */
 const FOODS = [

@@ -1,5 +1,5 @@
 /* FORGE service worker — offline app shell. Bump VERSION on every release. */
-const VERSION = 'forge-v1';
+const VERSION = 'forge-v2';
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/data.js', 'js/app.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 

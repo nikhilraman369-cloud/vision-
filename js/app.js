@@ -61,7 +61,10 @@ function phaseRanges() {
     { id: 'p', from: addDays(P().start, pStart), to: P().end }
   ];
 }
-const sessionFor = (k) => (S.days[k] && S.days[k].swap) || WEEK[dateOf(k).getDay()];
+const sessionFor = (k) => { const sw = S.days[k] && S.days[k].swap; return sw && SESSIONS[sw] ? sw : WEEK[dateOf(k).getDay()]; };
+const homeOf = (sid) => (SESSIONS[sid].home ? HOME[SESSIONS[sid].home] : null);
+const exList = (sid) => [...(homeOf(sid) ? homeOf(sid).ex : []), ...SESSIONS[sid].ex];
+const whereTxt = (s) => (s.home ? `🏠 ${HOME[s.home].dur} + 🏋️ ${s.dur}` : s.dur);
 const latestWeight = () => (S.weights.length ? S.weights[S.weights.length - 1].kg : P().weight);
 const startWeight = () => (S.weights.length ? S.weights[0].kg : P().weight);
 
@@ -82,8 +85,8 @@ function targets() {
 }
 
 function setsFor(exId, k) { return EX[exId].sets[phaseOf(k)]; }
-function totalSets(sid, k) { return SESSIONS[sid].ex.reduce((a, id) => a + setsFor(id, k)[0], 0); }
-function doneSets(d, sid, k) { const s = (d && d.sets) || {}; return SESSIONS[sid].ex.reduce((a, id) => a + Math.min(s[id] || 0, setsFor(id, k)[0]), 0); }
+function totalSets(sid, k) { return exList(sid).reduce((a, id) => a + setsFor(id, k)[0], 0); }
+function doneSets(d, sid, k) { const s = (d && d.sets) || {}; return exList(sid).reduce((a, id) => a + Math.min(s[id] || 0, setsFor(id, k)[0]), 0); }
 function foodTotals(d) {
   const t = { k: 0, p: 0, c: 0, f: 0 };
   (d && d.food || []).forEach((x) => { t.k += x.k; t.p += x.p; t.c += x.c || 0; t.f += x.f || 0; });
@@ -298,7 +301,7 @@ function vToday() {
   } else {
     const isDone = d.done;
     workoutCard = `<div class="mission ${isDone ? 'done' : ''}" style="--c:${ses.color}">
-      <div class="m-top"><span class="m-ico">${ses.icon}</span><div><div class="m-kick">TODAY · ${ses.where.toUpperCase()} · ${ses.dur}</div><div class="m-name">${ses.name}</div><div class="m-focus">${ses.focus}</div></div></div>
+      <div class="m-top"><span class="m-ico">${ses.icon}</span><div><div class="m-kick">TODAY · ${whereTxt(ses)}</div><div class="m-name">${ses.name}</div><div class="m-home">🏠 Home first: <b>${homeOf(sid).name}</b> · then 🏋️ gym</div><div class="m-focus">${ses.focus}</div></div></div>
       <div class="m-prog"><div class="bar"><i style="--w:${tot ? dn / tot : 0}"></i></div><span>${dn}/${tot} sets</span></div>
       <button class="cta" data-act="workout" data-k="${k}">${isDone ? '✓ WORKOUT DONE — VIEW' : dn ? '▶ CONTINUE WORKOUT' : '▶ START WORKOUT'}</button>
       <button class="link" data-act="swap">⇄ Swap session</button></div>`;
@@ -364,7 +367,7 @@ function openWorkout(k) {
 function wkRender(k) {
   const sid = sessionFor(k), ses = SESSIONS[sid], ph = phaseOf(k), d = day(k, false) || { sets: {}, w: {} };
   const tot = totalSets(sid, k), dn = doneSets(d, sid, k);
-  const cards = ses.ex.map((id, i) => {
+  const card = (id, i) => {
     const e = EX[id], [n, reps] = setsFor(id, k), done = Math.min((d.sets || {})[id] || 0, n);
     const last = S.last[id];
     const wv = (d.w || {})[id];
@@ -381,7 +384,18 @@ function wkRender(k) {
       <div class="ex-w"><label>Weight used</label><input type="number" inputmode="decimal" step="0.5" placeholder="${last ? last.kg : 'kg'}" value="${wv ?? ''}" data-act="wt" data-k="${k}" data-ex="${id}"><span class="muted">kg${last ? ` · last: <b>${last.kg} kg</b> (${fmtShort(last.d)})` : ''}</span></div>` : ''}
       <div class="ex-links">${ytBtn(e.yt)}${ytBtn(e.yt.replace(/proper form|form|how to/gi, '') + ' common mistakes', 'Mistakes')}</div>
     </div>`;
-  }).join('');
+  };
+  const hm = homeOf(sid), hd = hm ? hm.ex.reduce((a, id) => a + Math.min((d.sets || {})[id] || 0, setsFor(id, k)[0]), 0) : 0;
+  const ht = hm ? hm.ex.reduce((a, id) => a + setsFor(id, k)[0], 0) : 0;
+  const homeDone = hm && hd >= ht;
+  const cards = `
+    <div class="part" style="--c:${hm.color}"><div class="part-h"><span>🏠</span><div><b>PART 1 · HOME — ${hm.name}</b><small>${hm.dur} · warm-up + tendons · before you leave for the gym</small></div><em>${hd}/${ht}</em></div></div>
+    <details class="warm" ${hd ? '' : 'open'}><summary>🔥 Home warm-up (3 min)</summary><ol>${hm.warmup.map((w) => `<li>${w}</li>`).join('')}</ol></details>
+    ${hm.ex.map((id, i) => card(id, i)).join('')}
+    <div class="part" style="--c:${ses.color}"><div class="part-h"><span>🏋️</span><div><b>PART 2 · GYM — ${ses.name}</b><small>${ses.dur} · ${ses.focus}</small></div><em>${dn - hd}/${tot - ht}</em></div></div>
+    ${homeDone ? '' : '<p class="hint">Home part not finished? No stress — do the gym part anyway. Gym > nothing.</p>'}
+    <details class="warm" ${dn - hd ? '' : 'open'}><summary>🔥 Gym ramp-up (5 min)</summary><ol>${ses.warmup.map((w) => `<li>${w}</li>`).join('')}</ol></details>
+    ${ses.ex.map((id, i) => card(id, i + 4)).join('')}`;
   return `
     <div class="wk-head" style="--c:${ses.color}">
       <div class="kicker">${fmtDate(k).toUpperCase()} · ${PHASES[ph].name.toUpperCase()} PHASE</div>
@@ -389,7 +403,6 @@ function wkRender(k) {
       <div class="m-prog"><div class="bar"><i style="--w:${tot ? dn / tot : 0}"></i></div><span>${dn}/${tot} sets</span></div>
       <p class="muted small">${PHASES[ph].about}</p>
     </div>
-    <details class="warm" ${dn ? '' : 'open'}><summary>🔥 Warm-up (5–8 min) — don't skip</summary><ol>${ses.warmup.map((w) => `<li>${w}</li>`).join('')}</ol></details>
     <p class="hint">Tap a set bubble when you finish it → rest timer starts automatically. Tap the exercise name for a full beginner guide.</p>
     ${cards}
     <button class="cta big" data-act="finish" data-k="${k}">${d.done ? '✓ Completed' : '🏁 FINISH WORKOUT'}</button>
@@ -439,7 +452,7 @@ function exDetail(id) {
 function swapSheet(k) {
   openSheet(() => `<h2>Swap today's session</h2><p class="muted">Missed a day or gym's packed? Pick any session. No guilt — just do something.</p>
     <div class="swap-list">${Object.entries(SESSIONS).map(([id, s]) => `<button class="swap-it ${sessionFor(k) === id ? 'cur' : ''}" style="--c:${s.color}" data-act="doswap" data-k="${k}" data-s="${id}">
-      <span>${s.icon}</span><div><b>${s.name}</b><small>${s.where} · ${s.dur}${WEEK[dateOf(k).getDay()] === id ? ' · scheduled today' : ''}</small></div></button>`).join('')}</div>`);
+      <span>${s.icon}</span><div><b>${s.name}</b><small>${s.home ? '🏠 ' + HOME[s.home].name + ' + 🏋️ gym' : 'Rest'} · ${whereTxt(s)}${WEEK[dateOf(k).getDay()] === id ? ' · scheduled today' : ''}</small></div></button>`).join('')}</div>`);
 }
 
 /* ---------------- PLAN ---------------- */
@@ -459,7 +472,7 @@ function vPlan() {
       <div><b>${t.protein} g</b><span>protein / day</span></div>
       <div><b>${t.carbs} g</b><span>carbs / day</span></div>
       <div><b>${t.fat} g</b><span>fat / day</span></div>
-      <div><b>4 + 2</b><span>gym + home / wk</span></div>
+      <div><b>6 days</b><span>🏠 home + 🏋️ gym</span></div>
       <div><b>8 h</b><span>sleep / night</span></div>
     </div>
     <p class="muted small">Honest expectation: in ~3 months a beginner typically builds 2–3 kg of real muscle; the rest of the 5 kg is water, glycogen and a little fat — totally normal. Keep your waist from growing more than ~3 cm and you're gaining the right way.</p>
@@ -474,7 +487,7 @@ function vPlan() {
   <section class="card" style="--i:2">
     <div class="kicker">WEEKLY SCHEDULE — tap any day to preview</div>
     <div class="week">${order.map((dw) => { const s = SESSIONS[WEEK[dw]]; return `<button class="wd ${dw === todayDow ? 'cur' : ''}" style="--c:${s.color}" data-act="preview" data-s="${WEEK[dw]}">
-      <span class="wd-d">${DOW[dw]}</span><span class="wd-i">${s.icon}</span><div><b>${s.name}</b><small>${s.where} · ${s.dur} · ${s.ex.length ? s.ex.length + ' exercises' : 'recover'}</small></div><span class="chev">›</span></button>`; }).join('')}</div>
+      <span class="wd-d">${DOW[dw]}</span><span class="wd-i">${s.icon}</span><div><b>${s.name}</b><small>${s.home ? `🏠 ${HOME[s.home].name} ${HOME[s.home].dur} + 🏋️ gym ${s.dur}` : 'Full rest · walk + stretch'}</small></div><span class="chev">›</span></button>`; }).join('')}</div>
   </section>
 
   <section class="card" style="--i:3">
@@ -499,9 +512,10 @@ function previewSheet(sid) {
   openSheet(() => {
     const s = SESSIONS[sid], k = todayKey();
     if (sid === 'rest') return `<h2>${s.icon} ${s.name}</h2><p class="muted">${s.focus}</p><ul class="rec">${s.recovery.map((r) => `<li>${r}</li>`).join('')}</ul>`;
-    return `<h2>${s.icon} ${s.name}</h2><p class="muted">${s.where} · ${s.dur} · ${s.focus}</p>
-      <div class="kicker" style="margin-top:14px">WARM-UP</div><ol class="small">${s.warmup.map((w) => `<li>${w}</li>`).join('')}</ol>
-      <div class="kicker" style="margin-top:14px">EXERCISES (${PHASES[phaseOf()].name} phase)</div>
+    return `<h2>${s.icon} ${s.name}</h2><p class="muted">${whereTxt(s)} · ${s.focus}</p>
+      <div class="kicker" style="margin-top:14px">🏠 PART 1 · HOME — ${HOME[s.home].name} (${HOME[s.home].dur})</div>
+      ${HOME[s.home].ex.map((id) => { const e = EX[id], [n, r] = setsFor(id, k); return `<button class="pv" data-act="exinfo" data-ex="${id}"><span>${e.icon}</span><div><b>${e.name}</b><small>${n} × ${r} · rest ${e.rest}s</small></div><span class="chev">›</span></button>`; }).join('')}
+      <div class="kicker" style="margin-top:14px">🏋️ PART 2 · GYM (${PHASES[phaseOf()].name} phase)</div>
       ${s.ex.map((id) => { const e = EX[id], [n, r] = setsFor(id, k); return `<button class="pv" data-act="exinfo" data-ex="${id}"><span>${e.icon}</span><div><b>${e.name}</b><small>${n} × ${r} · rest ${e.rest}s</small></div><span class="chev">›</span></button>`; }).join('')}
       <button class="cta" data-act="doswap-start" data-s="${sid}">▶ Do this session today</button>`;
   });

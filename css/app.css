@@ -359,3 +359,12 @@ body:not(.has-sheet) .timer { bottom: calc(92px + var(--safe-b)); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+/* home + gym parts */
+.m-home { font-size: 12px; color: #c9cfdc; margin-top: 4px; } .m-home b { color: var(--tx); }
+.part { margin: 18px 0 8px; }
+.part-h { display: flex; gap: 10px; align-items: center; padding: 12px 14px; border-radius: 16px; background: color-mix(in srgb, var(--c) 14%, var(--card)); border: 1px solid color-mix(in srgb, var(--c) 45%, var(--line)); }
+.part-h > span { font-size: 22px; }
+.part-h div { flex: 1; min-width: 0; } .part-h b { display: block; font-size: 13px; letter-spacing: .06em; color: var(--c); }
+.part-h small { color: var(--mut); font-size: 12px; }
+.part-h em { font-style: normal; font-weight: 900; font-variant-numeric: tabular-nums; }
