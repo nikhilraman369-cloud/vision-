@@ -60,7 +60,7 @@ test("several items after one command", () => {
 test("subject-first commands", () => {
   assert.deepEqual(brief(p("Rahul returned 200")), [["got_back", 200, "Rahul", "online"]]);
   assert.deepEqual(brief(p("given 300 to Priya Aman returned 100 cash")), [["lent", 300, "Priya", "online"], ["got_back", 100, "Aman", "cash"]]);
-  assert.deepEqual(brief(p("Priya owes me 400")), [["lent", 400, "Priya", "online"]]);
+  assert.deepEqual(brief(p("Priya owes me 400")), [["due", 400, "Priya", "online"]]);
 });
 
 test("someone else paid", () => {
@@ -101,4 +101,17 @@ test("dates stick to what follows", () => {
 
 test("spoken numbers", () => {
   assert.deepEqual(p("purchased dosa two fifty given fifteen hundred to Aman earned 1.5 lakh").map((d) => d.amount), [250, 1500, 150000]);
+});
+
+test("dues with reasons", () => {
+  const ctx2 = { people: [...ctx.people, { name: "Divyansu", roommate: false, balance: 0 }] };
+  const a = p("add 200 to Divyansu for movie tickets", ctx2)[0];
+  assert.deepEqual([a.type, a.dir, a.amount, a.person, a.note], ["due", "add", 200, "Divyansu", "Movie tickets"]);
+  const b = p("increase receivables of Divyansu by 200 for pizza", ctx2)[0];
+  assert.deepEqual([b.type, b.dir, b.amount, b.person, b.note], ["due", "add", 200, "Divyansu", "Pizza"]);
+  const c = p("reduce 100 from Divyansu for auto", ctx2)[0];
+  assert.deepEqual([c.type, c.dir, c.person, c.note], ["due", "less", "Divyansu", "Auto"]);
+  const d = p("Divyansu owes 300 for pizza purchased sabji 400 split between us", ctx2);
+  assert.deepEqual(d.map((x) => [x.type, x.amount, x.note]), [["due", 300, "Pizza"], ["expense", 400, "Sabji"]]);
+  assert.ok(d[1].split);
 });

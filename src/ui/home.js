@@ -1,15 +1,23 @@
 import { getState, totals, goalProgress, sortedTxns, todayStr, addDays, spentOn, money, compact, describe, subline, displayAmount, catInfo, TYPES, myShare } from "../store.js";
 import { esc, icon, countUp } from "./kit.js";
 
+/** ids saved moments ago: their rows play a one-time "just added" animation */
+export const fresh = new Set();
+export function markFresh(ids) {
+  ids.forEach((id) => fresh.add(id));
+  setTimeout(() => ids.forEach((id) => fresh.delete(id)), 1500);
+}
+
 export function txnRow(t) {
   const amt = displayAmount(t);
   const cat = catInfo(t.category);
   const isCat = t.type === "expense" || t.type === "income";
   const ic = isCat
     ? `<span class="emo" style="--c:${cat.color}">${cat.icon}</span>`
-    : `<span class="emo t-${t.type}">${icon(t.type === "transfer" ? "swap" : t.type === "adjust" ? "wand" : ["lent", "paid_back"].includes(t.type) ? "arrowOut" : "arrowIn", 18)}</span>`;
-  const cls = t.type === "transfer" ? "neutral" : amt >= 0 ? "pos" : "neg";
-  return `<button class="txn" data-txn="${t.id}">${ic}<div class="grow min0"><div class="t1">${esc(describe(t))}</div><div class="t2">${esc(subline(t))}</div></div><div class="amt ${cls}">${t.type === "transfer" ? money(t.amount) : money(amt, { sign: true })}</div></button>`;
+    : `<span class="emo t-${t.type}">${icon(t.type === "transfer" ? "swap" : t.type === "adjust" ? "wand" : t.type === "due" ? "edit" : ["lent", "paid_back"].includes(t.type) ? "arrowOut" : "arrowIn", 18)}</span>`;
+  const cls = t.type === "transfer" || t.type === "due" ? "neutral" : amt >= 0 ? "pos" : "neg";
+  const shown = t.type === "transfer" ? money(t.amount) : t.type === "due" ? (t.dir === "less" ? "−" : "+") + money(t.amount) : money(amt, { sign: true });
+  return `<button class="txn${fresh.has(t.id) ? " fresh" : ""}" data-txn="${t.id}">${ic}<div class="grow min0"><div class="t1">${esc(describe(t))}</div><div class="t2">${esc(subline(t))}</div></div><div class="amt ${cls}">${shown}</div></button>`;
 }
 
 function greet() {
@@ -53,7 +61,7 @@ export function renderHome(root) {
       <button class="tile" data-nav="people"><span class="tile-ic rose">${icon("arrowOut", 18)}</span><span class="label">To pay</span><b class="neg">${money(T.payable)}</b></button>
     </section>
 
-    <section class="card goal" data-act="goal">
+    <section class="card goal" data-act="simulate">
       <svg class="ring" viewBox="0 0 110 110" width="104" height="104">
         <defs><linearGradient id="gg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#c6ff3d"/><stop offset="1" stop-color="#3df5ff"/></linearGradient></defs>
         <circle cx="55" cy="55" r="${R}" class="ring-bg"/>
@@ -64,6 +72,7 @@ export function renderHome(root) {
         <div class="row between"><span class="label">${icon("target", 14)} ${esc(g.label)}</span><span class="pill ${g.onTrack ? "ok" : "warn"}">${g.pct >= 1 ? "Done 🎉" : g.onTrack ? "On track" : "Behind"}</span></div>
         <div class="goal-num">${compact(g.earned)} <small>/ ${compact(g.target)}</small></div>
         <p class="small muted">${g.pct >= 1 ? "Target smashed. Set a bigger one?" : `${money(Math.ceil(g.perDay))}/day needed · ${g.daysLeft} days left`}</p>
+        <div class="goal-actions"><span class="link">${icon("spark", 13)} Future you</span><button class="link muted-link" data-act="goal">${icon("edit", 12)} Edit</button></div>
       </div>
     </section>
 

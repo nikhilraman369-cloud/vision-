@@ -66,6 +66,8 @@ export function toast(msg, kind = "") {
 
 // ---------- sheets ----------
 const stack = [];
+export const sheetsOpen = () => stack.length > 0;
+
 export function openSheet({ html, onMount, onClose, full = false, cls = "" }) {
   const wrap = document.createElement("div");
   wrap.className = "sheet-wrap";
@@ -73,6 +75,7 @@ export function openSheet({ html, onMount, onClose, full = false, cls = "" }) {
   document.body.appendChild(wrap);
   const sheet = wrap.querySelector(".sheet");
   const body = wrap.querySelector(".sheet-body");
+  const scrim = wrap.querySelector(".scrim");
   const api = {
     el: body,
     sheet,
@@ -84,23 +87,89 @@ export function openSheet({ html, onMount, onClose, full = false, cls = "" }) {
     if (closed) return;
     closed = true;
     wrap.classList.remove("open");
+    wrap.classList.add("closing");
     const i = stack.indexOf(api);
     if (i >= 0) stack.splice(i, 1);
-    setTimeout(() => wrap.remove(), 320);
+    setTimeout(() => {
+      wrap.remove();
+      if (!stack.length) window.dispatchEvent(new Event("kh:sheets-closed"));
+    }, 260);
     onClose?.();
   }
-  wrap.querySelector(".scrim").addEventListener("click", close);
-  // drag down to close
-  let y0 = null, dy = 0;
-  const grab = wrap.querySelector(".grab");
-  const startDrag = (e) => { if (body.scrollTop > 0 && e.target !== grab) return; y0 = e.touches[0].clientY; dy = 0; sheet.style.transition = "none"; };
-  sheet.addEventListener("touchstart", startDrag, { passive: true });
-  sheet.addEventListener("touchmove", (e) => { if (y0 == null) return; dy = Math.max(0, e.touches[0].clientY - y0); if (dy > 0 && body.scrollTop <= 0) sheet.style.transform = `translateY(${dy}px)`; }, { passive: true });
-  sheet.addEventListener("touchend", () => { if (y0 == null) return; sheet.style.transition = ""; sheet.style.transform = ""; if (dy > 110) close(); y0 = null; });
+  scrim.addEventListener("click", close);
+
+  // Drag to dismiss: follows the finger 1:1, closes on distance or a quick flick.
+  let y0 = null, t0 = 0, dy = 0, lastY = 0, lastT = 0, v = 0, dragging = false;
+  sheet.addEventListener("touchstart", (e) => {
+    if (body.scrollTop > 2 && !e.target.closest(".grab")) return;
+    y0 = lastY = e.touches[0].clientY;
+    t0 = lastT = e.timeStamp;
+    dy = 0; v = 0; dragging = false;
+  }, { passive: true });
+  sheet.addEventListener("touchmove", (e) => {
+    if (y0 == null) return;
+    const y = e.touches[0].clientY;
+    dy = y - y0;
+    if (!dragging) {
+      if (dy < 6 || body.scrollTop > 2) { if (dy < -4) y0 = null; return; }
+      dragging = true;
+      sheet.style.transition = "none";
+      scrim.style.transition = "none";
+    }
+    v = (y - lastY) / Math.max(1, e.timeStamp - lastT);
+    lastY = y; lastT = e.timeStamp;
+    const d = Math.max(0, dy);
+    sheet.style.transform = `translate3d(0,${d}px,0)`;
+    scrim.style.opacity = String(Math.max(0, 1 - d / 500));
+  }, { passive: true });
+  sheet.addEventListener("touchend", () => {
+    if (y0 == null) return;
+    y0 = null;
+    if (!dragging) return;
+    sheet.style.transition = "";
+    scrim.style.transition = "";
+    if (dy > 140 || v > 0.55) {
+      sheet.style.transform = "";
+      scrim.style.opacity = "";
+      close();
+    } else {
+      sheet.style.transform = "";
+      scrim.style.opacity = "";
+    }
+  });
   stack.push(api);
-  requestAnimationFrame(() => requestAnimationFrame(() => wrap.classList.add("open")));
+  requestAnimationFrame(() => wrap.classList.add("open"));
   onMount?.(api);
   return api;
+}
+
+// ---------- celebration burst (transform/opacity only: runs on the GPU, never blocks) ----------
+const BURST = { income: ["#3dffa8", "#c6ff3d", "#3df5ff"], expense: ["#c6ff3d", "#3df5ff", "#8b5cff"], neutral: ["#3df5ff", "#8b5cff", "#ff5cc8"] };
+export function celebrate(fromEl, kind = "expense", count = 14) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const r = (fromEl && fromEl.getBoundingClientRect?.()) || { left: innerWidth / 2, top: innerHeight / 2, width: 0, height: 0 };
+  const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  const colors = BURST[kind] || BURST.expense;
+  const layer = document.createElement("div");
+  layer.className = "burst";
+  document.body.appendChild(layer);
+  for (let i = 0; i < count; i++) {
+    const d = document.createElement("i");
+    const size = 5 + Math.random() * 6;
+    d.style.cssText = `left:${cx}px;top:${cy}px;width:${size}px;height:${size}px;background:${colors[i % colors.length]};border-radius:${i % 3 ? "50%" : "2px"}`;
+    layer.appendChild(d);
+    const ang = (Math.PI * 2 * i) / count + Math.random() * 0.5;
+    const dist = 50 + Math.random() * 70;
+    d.animate(
+      [
+        { transform: "translate3d(-50%,-50%,0) scale(0.4)", opacity: 1 },
+        { transform: `translate3d(calc(-50% + ${Math.cos(ang) * dist}px), calc(-50% + ${Math.sin(ang) * dist - 20}px),0) scale(1)`, opacity: 1, offset: 0.55 },
+        { transform: `translate3d(calc(-50% + ${Math.cos(ang) * dist * 1.15}px), calc(-50% + ${Math.sin(ang) * dist + 30}px),0) scale(0.6) rotate(${Math.random() * 180}deg)`, opacity: 0 },
+      ],
+      { duration: 650 + Math.random() * 250, easing: "cubic-bezier(.2,.8,.3,1)", fill: "forwards" },
+    );
+  }
+  setTimeout(() => layer.remove(), 1000);
 }
 
 export function closeTopSheet() {

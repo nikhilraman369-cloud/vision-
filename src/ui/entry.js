@@ -1,10 +1,10 @@
 // Manual add / edit sheet with a custom keypad.
-import { getState, update, CATEGORIES, INCOME_CATEGORIES, TYPES, personById, roommates, todayStr, addDays, money, uid } from "../store.js";
-import { draftToTxn, sanitizeDraft } from "../resolve.js";
+import { getState, update, CATEGORIES, INCOME_CATEGORIES, TYPES, personById, roommates, todayStr, addDays, money, uid , learnItems } from "../store.js";
+import { draftToTxn, sanitizeDraft, announceSaved } from "../resolve.js";
 import { esc, icon, openSheet, toast, haptic, confirmSheet } from "./kit.js";
 
-const TYPE_ORDER = ["expense", "income", "lent", "borrowed", "got_back", "paid_back", "transfer"];
-const PERSON_TYPES = ["lent", "borrowed", "got_back", "paid_back"];
+const TYPE_ORDER = ["expense", "income", "lent", "borrowed", "got_back", "paid_back", "due", "transfer"];
+const PERSON_TYPES = ["lent", "borrowed", "got_back", "paid_back", "due"];
 
 export function txnToDraft(t) {
   const name = (id) => (id && id !== "me" ? personById(id)?.name || null : null);
@@ -13,6 +13,7 @@ export function txnToDraft(t) {
     amount: t.amount,
     mode: t.mode,
     toMode: t.toMode,
+    dir: t.dir,
     category: t.category || "other",
     note: t.note || "",
     person: name(t.personId),
@@ -93,7 +94,9 @@ export function openEntry(opts = {}) {
       <div class="chips quick">${[10, 50, 100, 500].map((v) => `<button class="chip ghost" data-plus="${v}">+${v}</button>`).join("")}</div>
       <div class="keypad">${["1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "⌫"].map((k) => `<button class="key" data-key="${k}">${k === "⌫" ? icon("backspace", 22) : k}</button>`).join("")}</div>
 
-      ${d.type === "transfer"
+      ${d.type === "due"
+        ? `<div class="seg mt"><button class="${d.dir !== "less" ? "on" : ""}" data-dir="add">${icon("arrowIn", 18)} Owes me more</button><button class="${d.dir === "less" ? "on" : ""}" data-dir="less">${icon("arrowOut", 18)} Owes me less</button></div><p class="hint">Only updates their due — your cash and bank don't change.</p>`
+        : d.type === "transfer"
         ? `<div class="seg mt"><button class="${d.mode === "online" ? "on" : ""}" data-transfer="online">${icon("bank", 18)} Bank → Cash</button><button class="${d.mode === "cash" ? "on" : ""}" data-transfer="cash">${icon("cash", 18)} Cash → Bank</button></div>`
         : d.type === "expense" && d.paidBy
           ? ""
@@ -101,12 +104,12 @@ export function openEntry(opts = {}) {
 
       ${d.type === "expense" || d.type === "income" ? `<label class="lbl mt">Category</label><div class="cat-grid">${cats.map((c) => `<button class="cat ${d.category === c.id ? "on" : ""}" data-cat="${c.id}" style="--c:${c.color}"><span>${c.icon}</span>${c.label}</button>`).join("")}</div>` : ""}
 
-      ${isPersonType ? `<label class="lbl mt">${d.type === "lent" ? "Lent to" : d.type === "borrowed" ? "Borrowed from" : d.type === "got_back" ? "Who paid you back?" : "Paid back to"}</label>${peopleChips("person")}` : ""}
+      ${isPersonType ? `<label class="lbl mt">${d.type === "lent" ? "Lent to" : d.type === "borrowed" ? "Borrowed from" : d.type === "got_back" ? "Who paid you back?" : d.type === "due" ? "Whose due?" : "Paid back to"}</label>${peopleChips("person")}` : ""}
 
       ${d.type === "expense" ? `<label class="lbl mt">Paid by</label>${peopleChips("paidBy", true)}${splitBlock()}` : ""}
 
       <label class="lbl mt">Note</label>
-      <input class="field" id="note" value="${esc(d.note)}" placeholder="${d.type === "expense" ? "What was it for?" : "Optional note"}" autocomplete="off" />
+      <input class="field" id="note" value="${esc(d.note)}" placeholder="${d.type === "expense" || PERSON_TYPES.includes(d.type) ? "What was it for? (shows in their statement)" : "Optional note"}" autocomplete="off" />
 
       <div class="chips mt">
         <button class="chip ${d.date === todayStr() ? "on" : ""}" data-date="${todayStr()}">Today</button>
@@ -154,9 +157,11 @@ export function openEntry(opts = {}) {
       if (ds.type === "income" && !INCOME_CATEGORIES.some((c) => c.id === d.category)) d.category = "freelance";
       if (ds.type === "expense" && !CATEGORIES.some((c) => c.id === d.category)) d.category = "food";
       if (ds.type === "transfer") { d.mode = "online"; d.toMode = "cash"; }
+      if (ds.type === "due") d.dir = d.dir || "add";
       return render();
     }
     if (ds.mode) { d.mode = ds.mode; return render(); }
+    if (ds.dir) { d.dir = ds.dir; return render(); }
     if (ds.transfer) { d.mode = ds.transfer; d.toMode = ds.transfer === "online" ? "cash" : "online"; return render(); }
     if (ds.cat) { d.category = ds.cat; return render(); }
     if (ds.date) { d.date = ds.date; return render(); }
@@ -204,12 +209,14 @@ export function openEntry(opts = {}) {
       return;
     }
     const t = draftToTxn(clean);
+    const newId = editingTxn ? editingTxn.id : uid();
     update((st) => {
       if (editingTxn) {
         const i = st.txns.findIndex((x) => x.id === editingTxn.id);
         st.txns[i] = { id: editingTxn.id, created: editingTxn.created, ...t };
-      } else st.txns.push({ id: uid(), created: Date.now(), ...t });
+      } else st.txns.push({ id: newId, created: Date.now(), ...t });
     });
+    if (!editingTxn) { learnItems([clean]); announceSaved([newId]); }
     finished = true;
     sheet.close();
     toast(editingTxn ? "Updated" : `Saved ${money(t.amount)}`, "ok");

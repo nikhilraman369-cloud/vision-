@@ -32,6 +32,7 @@ export const TYPES = {
   paid_back: { label: "Paid back", short: "Paid back", sign: -1 },
   transfer: { label: "Transfer", short: "Moved", sign: 0 },
   adjust: { label: "Balance fix", short: "Adjusted", sign: 0 },
+  due: { label: "Due", short: "Due", sign: 0 },
 };
 
 const PERSON_COLORS = ["#c6ff3d", "#3df5ff", "#ff5cc8", "#ffd23d", "#8b5cff", "#ff8a3d", "#3dffa8", "#5c8bff"];
@@ -62,6 +63,9 @@ function defaults() {
       voiceLang: "en-IN",
       ai: { provider: "none", claudeKey: "", claudeModel: "claude-opus-5-5", geminiKey: "", geminiModel: "gemini-3.5-flash", audioMode: true },
       reminder: { on: false, time: "21:30" },
+      lock: { on: false },
+      upiId: "",
+      backup: { on: true },
       goal: { label: "Earn ₹1 Lakh", target: 100000, start: today, end: "2027-08-03" },
     },
     people: [],
@@ -89,7 +93,7 @@ function load() {
       ...d,
       ...s,
       dictionary: { items: {}, fixes: [], ...(s.dictionary || {}) },
-      settings: { ...d.settings, ...s.settings, ai: { ...d.settings.ai, ...(s.settings?.ai || {}) }, reminder: { ...d.settings.reminder, ...(s.settings?.reminder || {}) }, goal: { ...d.settings.goal, ...(s.settings?.goal || {}) } },
+      settings: { ...d.settings, ...s.settings, ai: { ...d.settings.ai, ...(s.settings?.ai || {}) }, reminder: { ...d.settings.reminder, ...(s.settings?.reminder || {}) }, lock: { ...d.settings.lock, ...(s.settings?.lock || {}) }, backup: { ...d.settings.backup, ...(s.settings?.backup || {}) }, goal: { ...d.settings.goal, ...(s.settings?.goal || {}) } },
     };
   } catch {
     return defaults();
@@ -212,6 +216,8 @@ export function effects(t) {
     case "paid_back": acc[t.mode] -= a; bump(t.personId, a); break;
     case "transfer": acc[t.mode] -= a; acc[t.toMode || (t.mode === "cash" ? "online" : "cash")] += a; break;
     case "adjust": acc[t.mode] += a; break;
+    // a due changes what someone owes without any money moving now
+    case "due": bump(t.personId, t.dir === "less" ? -a : a); break;
   }
   return { acc, ppl };
 }
@@ -303,8 +309,47 @@ export function describe(t) {
     case "paid_back": return `You paid back ${pn}`;
     case "transfer": return t.mode === "online" ? "Cash withdrawal" : "Cash deposit";
     case "adjust": return `${t.mode === "cash" ? "Cash" : "Online"} balance updated`;
+    case "due": return t.note ? `${pn} · ${t.note}` : `${pn}'s due ${t.dir === "less" ? "reduced" : "added"}`;
   }
   return t.note || "";
+}
+
+/** Why a txn changed this person's balance, in words, for statements. */
+export function reasonFor(t, personId) {
+  const label = t.note || (t.type === "expense" || t.type === "income" ? catInfo(t.category).label : "");
+  switch (t.type) {
+    case "expense": {
+      if (t.paidBy === personId) return `${label || "Bill"} (paid for you)`;
+      const n = (t.shares || []).length;
+      return n > 1 ? `${label || "Shared bill"} (split ${n})` : label || "Expense";
+    }
+    case "lent": return label ? `Given · ${label}` : "Given";
+    case "borrowed": return label ? `Taken · ${label}` : "Taken";
+    case "got_back": return label && label !== "Settled up" ? `Paid back · ${label}` : "Paid back";
+    case "paid_back": return label && label !== "Settled up" ? `I paid back · ${label}` : "I paid back";
+    case "due": return label || (t.dir === "less" ? "Reduced" : "Added");
+  }
+  return label || TYPES[t.type]?.label || "";
+}
+
+/**
+ * Line-by-line statement for one person: every change with its reason and a running balance.
+ * openOnly=true returns just the lines since the balance was last zero (what's still pending).
+ */
+export function statement(personId, { openOnly = false } = {}) {
+  const lines = [];
+  let bal = 0;
+  const list = [...state.txns].sort((a, b) => (a.date === b.date ? (a.created || 0) - (b.created || 0) : a.date < b.date ? -1 : 1));
+  for (const t of list) {
+    const d = effects(t).ppl[personId];
+    if (!d) continue;
+    bal = Math.round((bal + d) * 100) / 100;
+    lines.push({ t, date: t.date, delta: d, balance: bal, reason: reasonFor(t, personId) });
+  }
+  if (!openOnly) return lines;
+  let cut = 0;
+  lines.forEach((l, i) => { if (Math.abs(l.balance) < 0.01) cut = i + 1; });
+  return lines.slice(cut);
 }
 
 export function subline(t) {
@@ -314,6 +359,7 @@ export function subline(t) {
     if (t.paidBy && t.paidBy !== "me") bits.push(`paid by ${personById(t.paidBy)?.name || "?"}`);
     if (t.shares && t.shares.length) bits.push(`split ${t.shares.length} ways · your share ${money(myShare(t))}`);
   } else if (t.note && ["lent", "borrowed", "got_back", "paid_back"].includes(t.type)) bits.push(t.note);
+  if (t.type === "due") return `${t.dir === "less" ? "Owes you less" : "Owes you more"} · no money moved`;
   if (t.type !== "adjust" && !(t.type === "expense" && t.paidBy && t.paidBy !== "me")) bits.push(t.type === "transfer" ? (t.mode === "online" ? "Online → Cash" : "Cash → Online") : t.mode === "cash" ? "Cash" : "Online");
   return bits.join(" · ");
 }
@@ -323,5 +369,6 @@ export function displayAmount(t) {
   if (t.type === "expense") return -(t.paidBy && t.paidBy !== "me" ? myShare(t) : t.amount);
   if (t.type === "transfer") return 0;
   if (t.type === "adjust") return t.amount;
+  if (t.type === "due") return 0;
   return TYPES[t.type].sign * t.amount;
 }

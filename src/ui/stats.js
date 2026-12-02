@@ -52,6 +52,7 @@ export function renderStats(root) {
 
   root.innerHTML = `
     <header class="top"><h1 class="title">Insights</h1></header>
+    <button class="card future-cta" data-act="simulate"><span class="tile-ic lime">${icon("spark", 20)}</span><div class="grow"><b>Future you</b><p class="small muted">See when you'll hit your target — and what moves the date</p></div>${icon("chevron", 18)}</button>
     <div class="row between month-nav"><button class="icon-btn sm" data-smonth="-1">${icon("back", 18)}</button><b>${new Date(M + "-15T12:00:00").toLocaleDateString("en-IN", { month: "long", year: "numeric" })}</b><button class="icon-btn sm" data-smonth="1" ${M >= today.slice(0, 7) ? "disabled" : ""}>${icon("chevron", 18)}</button></div>
 
     <section class="tiles three">

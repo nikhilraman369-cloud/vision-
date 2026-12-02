@@ -5,6 +5,17 @@ import { shareFile, setReminder } from "../native.js";
 import { toCsv } from "./history.js";
 import { editRoommates } from "./people.js";
 import { openDictionary } from "./dictionary.js";
+import { lockSupported, lockStatus, verify } from "../lock.js";
+import { backupNow, lastBackup, BACKUP_FOLDER } from "../backup.js";
+
+/** Reads a Kharcha backup file the user picked and replaces current data. */
+export async function restoreFromFile(file) {
+  const data = JSON.parse(await file.text());
+  if (!data || !Array.isArray(data.txns) || !data.settings) throw new Error("That's not a Kharcha backup");
+  const { app, savedAt, ...clean } = data;
+  replaceState({ ...clean, onboarded: true });
+  return data.txns.length;
+}
 
 export function openBalances() {
   const T = totals();
@@ -108,12 +119,19 @@ export function openSettings() {
       <div class="set-group"><div class="set-h">${icon("people", 16)} Money setup</div>
         <button class="set-row" data-a="name"><span>Your name</span><b>${esc(st.name || "Add")}</b></button>
         <button class="set-row" data-a="roommates"><span>Roommates</span><b>${getState().people.filter((p) => p.roommate).map((p) => esc(p.name)).join(", ") || "Add"}</b></button>
+        <button class="set-row" data-a="upi"><span>Your UPI ID <small class="muted">(added to WhatsApp reminders)</small></span><b>${esc(st.upiId || "Add")}</b></button>
         <button class="set-row" data-a="balances"><span>Cash & online balance</span><b>${money(totals().cash)} · ${money(totals().online)}</b></button>
         <button class="set-row" data-a="goal"><span>Earning target</span><b>${money(st.goal.target)} by ${new Date(st.goal.end + "T12:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</b></button>
       </div>
 
+      <div class="set-group"><div class="set-h">${icon("key", 16)} Privacy & safety</div>
+        <div class="row between"><div><label class="lbl m0">Fingerprint lock</label><p class="tiny muted">Asks again after 5 minutes away. Phone PIN works too.</p></div><button class="switch ${st.lock?.on ? "on" : ""}" data-a="lock" ${lockSupported() ? "" : "disabled"}><i></i></button></div>
+        <div class="row between mt"><div><label class="lbl m0">Automatic daily backup</label><p class="tiny muted">${(() => { const b = lastBackup(); return b.at ? `Last: ${new Date(b.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })} · ${BACKUP_FOLDER}` : `Saved to ${BACKUP_FOLDER} — survives uninstall`; })()}</p></div><button class="switch ${st.backup?.on !== false ? "on" : ""}" data-a="autobackup"><i></i></button></div>
+        <button class="btn ghost mt-s" data-a="backupNow">${icon("refresh", 16)} Back up now</button>
+      </div>
+
       <div class="set-group"><div class="set-h">${icon("share", 16)} Your data</div>
-        <p class="muted small">Everything is stored only on this phone. Back up once a week.</p>
+        <p class="muted small">Everything is stored only on this phone. To move to a new install: Restore → open ${BACKUP_FOLDER} → pick the newest file.</p>
         <div class="row gap mt-s"><button class="btn ghost grow" data-a="backup">${icon("share", 16)} Backup</button><label class="btn ghost grow">${icon("refresh", 16)} Restore<input type="file" id="restore" accept="application/json,.json" hidden/></label></div>
         <button class="btn ghost mt-s" data-a="csv">${icon("copy", 16)} Export CSV (Excel)</button>
         <button class="btn ghost danger-text mt-s" data-a="reset">${icon("trash", 16)} Erase everything</button>
@@ -135,11 +153,9 @@ export function openSettings() {
     const f = e.target.files?.[0];
     if (!f) return;
     try {
-      const data = JSON.parse(await f.text());
-      if (!data || !Array.isArray(data.txns) || !data.settings) throw new Error("Not a Kharcha backup");
-      if (!(await confirmSheet({ title: "Restore backup?", text: `This replaces current data with ${data.txns.length} entries from the backup.`, ok: "Restore", danger: false }))) return;
-      replaceState(data);
-      toast("Backup restored", "ok");
+      if (!(await confirmSheet({ title: "Restore backup?", text: "This replaces what's in the app now with the backup.", ok: "Restore", danger: false }))) return;
+      const n = await restoreFromFile(f);
+      toast(`Restored ${n} entries ✓`, "ok");
       render();
     } catch (err) {
       toast(err.message || "Couldn't read file", "err");
@@ -180,6 +196,32 @@ export function openSettings() {
           update((s) => { s.settings.reminder.on = on; });
           if (on) toast("Daily reminder on at " + getState().settings.reminder.time, "ok");
         } catch (err) { toast(err.message, "err"); }
+        return render();
+      }
+      case "lock": {
+        const on = !getState().settings.lock?.on;
+        if (on) {
+          const st2 = await lockStatus();
+          if (!st2.deviceSecure) return toast("Set a screen lock on your phone first (Settings → Security)", "err");
+          if (!(await verify("Confirm to turn on the lock"))) return;
+        }
+        update((s) => { s.settings.lock = { on }; });
+        toast(on ? "Fingerprint lock on 🔒" : "Lock off", "ok");
+        return render();
+      }
+      case "autobackup":
+        update((s) => { s.settings.backup = { on: s.settings.backup?.on === false }; });
+        return render();
+      case "backupNow": {
+        try {
+          const name = await backupNow();
+          toast(name ? `Backed up to ${BACKUP_FOLDER}` : "Backups run in the Android app", name ? "ok" : "");
+        } catch (err) { toast("Backup failed: " + (err.message || err), "err"); }
+        return render();
+      }
+      case "upi": {
+        const v = prompt("Your UPI ID (e.g. name@okaxis)", getState().settings.upiId || "");
+        if (v != null) update((s) => { s.settings.upiId = v.trim(); });
         return render();
       }
       case "name": {
@@ -229,7 +271,9 @@ export function openOnboarding(done) {
   const steps = [
     () => `<div class="ob-art">💸</div><h1 class="ob-title">Track money<br/><span class="grad">by just talking.</span></h1>
       <p class="muted">Say “<b class="lime">purchased</b> dosa 80 <b class="lime">given</b> 300 to Rahul <b class="lime">split</b> 400 between us” — Kharcha logs all three instantly. No internet, no API key.</p>
-      <label class="lbl mt">What should we call you?</label><input class="field" id="on" placeholder="Your name" value="${esc(data.name)}" autocomplete="off"/>`,
+      <label class="lbl mt">What should we call you?</label><input class="field" id="on" placeholder="Your name" value="${esc(data.name)}" autocomplete="off"/>
+      <label class="btn ghost mt">${icon("refresh", 16)} Reinstalled? Restore from backup<input type="file" id="obRestore" accept="application/json,.json" hidden/></label>
+      <p class="tiny muted mt-s">Pick the newest file in ${BACKUP_FOLDER}.</p>`,
     () => `<div class="ob-art">🏦</div><h1 class="ob-title">What do you have<br/><span class="grad">right now?</span></h1>
       <p class="muted">Rough numbers are fine — you can fix them anytime.</p>
       <label class="lbl mt">${icon("cash", 16)} Cash in hand</label><div class="money-field"><span>₹</span><input id="oc" inputmode="decimal" placeholder="0" value="${esc(data.cash)}"/></div>
@@ -251,6 +295,19 @@ export function openOnboarding(done) {
     sheet.set(`<div class="ob-dots">${steps.map((_, i) => `<i class="${i === step ? "on" : ""}"></i>`).join("")}</div>
       <div class="ob-body pop">${steps[step]()}</div>
       <div class="ob-actions">${step < steps.length - 1 ? `<button class="btn ghost" data-a="skip">Skip</button>` : "<span></span>"}<button class="btn primary big grow" data-a="next">${step === steps.length - 1 ? "Let's go " + icon("check", 18) : "Next " + icon("chevron", 18)}</button></div>`);
+    sheet.el.querySelector("#obRestore")?.addEventListener("change", async (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      try {
+        const n = await restoreFromFile(f);
+        finished = true; // keep the restored data as is
+        sheet.close();
+        done?.();
+        toast(`Welcome back — restored ${n} entries ✓`, "ok");
+      } catch (err) {
+        toast(err.message || "Couldn't read that file", "err");
+      }
+    });
   }
   sheet.el.addEventListener("click", (e) => {
     const a = e.target.closest("[data-a]")?.dataset.a;

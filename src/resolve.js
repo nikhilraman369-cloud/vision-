@@ -1,7 +1,7 @@
 // Turns parsed drafts (from local parser or AI) into stored transactions.
 import { getState, update, ensurePerson, roommates, totals, findPersonByName, todayStr } from "./store.js";
 
-const VALID_TYPES = ["expense", "income", "lent", "borrowed", "got_back", "paid_back", "transfer", "set_balance"];
+const VALID_TYPES = ["expense", "income", "lent", "borrowed", "got_back", "paid_back", "transfer", "set_balance", "due"];
 
 export function sanitizeDraft(d, today = todayStr()) {
   const s = getState();
@@ -22,6 +22,7 @@ export function sanitizeDraft(d, today = todayStr()) {
     const list = w === "roommates" || (Array.isArray(w) && w.some((x) => /^(roommates|all|everyone)$/i.test(x))) ? "roommates" : Array.isArray(w) ? w.filter(Boolean) : "roommates";
     if (list === "roommates" || list.length) out.split = { with: list, includeMe: d.split.includeMe !== false };
   }
+  if (out.type === "due") out.dir = d.dir === "less" ? "less" : "add";
   if (out.type === "transfer" && !out.toMode) out.toMode = out.mode === "cash" ? "online" : "cash";
   return out;
 }
@@ -50,6 +51,7 @@ export function draftToTxn(d) {
     return { type: "adjust", amount: delta, mode: d.mode, date: d.date, note: `Set to ₹${d.amount}` };
   }
   if (d.type === "transfer") t.toMode = d.toMode;
+  if (d.type === "due") { t.dir = d.dir; delete t.mode; }
   if (d.person) t.personId = ensurePerson(d.person).id;
   if (d.type === "expense") {
     t.paidBy = d.paidBy ? ensurePerson(d.paidBy).id : "me";
@@ -76,17 +78,26 @@ export function equalShares(amount, ids) {
 
 export function commitDrafts(drafts) {
   let n = 0;
+  const ids = [];
   update((s) => {
     for (const d of drafts) {
       if (!d.amount) continue;
-      if (["lent", "borrowed", "got_back", "paid_back"].includes(d.type) && !d.person) continue;
+      if (["lent", "borrowed", "got_back", "paid_back", "due"].includes(d.type) && !d.person) continue;
       const t = draftToTxn(d);
       if (!t) continue;
-      s.txns.push({ id: Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4), created: Date.now() + n, ...t });
+      const id = Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+      ids.push(id);
+      s.txns.push({ id, created: Date.now() + n, ...t });
       n++;
     }
   });
+  announceSaved(ids);
   return n;
 }
 
 export { findPersonByName };
+
+/** Tell the UI something was just saved (drives the "just added" animations). */
+export function announceSaved(ids) {
+  if (typeof window !== "undefined" && ids.length) window.dispatchEvent(new CustomEvent("kh:saved", { detail: { ids } }));
+}

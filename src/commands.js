@@ -18,6 +18,7 @@ export const DICTIONARY = [
   { title: "Someone paid you back", kind: "got_back", words: ["got back", "received back", "returned"], examples: ["got back 200 from Rahul", "Rahul returned 200"], hint: "" },
   { title: "You paid someone back", kind: "paid_back", words: ["paid back", "returned to"], examples: ["paid back 200 to Karan", "returned 500 to Priya"], hint: "" },
   { title: "Split a bill", kind: "split", words: ["split"], examples: ["split 400 between us", "split 900 dinner with Rahul and Aman", "split 1200 electricity paid by Karan"], hint: "“us”, “all” or no names = you + all roommates" },
+  { title: "Change what someone owes", kind: "due", words: ["add", "increase", "reduce", "owes"], examples: ["add 200 to Divyansu for movie tickets", "reduce 100 from Divyansu for auto", "Divyansu owes 300 for pizza"], hint: "No money moves now — it just updates their due, with the reason" },
   { title: "Someone paid for you", kind: "owe", words: ["i owe", "paid by"], examples: ["I owe Karan 200 for pizza", "lunch 250 paid by Rahul"], hint: "" },
   { title: "Cash ↔ bank", kind: "transfer", words: ["withdrew", "deposited"], examples: ["withdrew 2000", "deposited 1000"], hint: "Withdrew = bank → cash" },
   { title: "Set your balance", kind: "balance", words: ["cash balance", "bank balance"], examples: ["cash balance 1500", "bank balance 18000"], hint: "Fixes the number to exactly what you say" },
@@ -35,6 +36,8 @@ const PHRASES = [
   ["paid back", "paid_back"], ["returned to", "paid_back"], ["return to", "paid_back"],
   ["cash balance", "bal_cash"], ["wallet balance", "bal_cash"], ["bank balance", "bal_online"], ["online balance", "bal_online"], ["upi balance", "bal_online"], ["account balance", "bal_online"],
   ["i owe", "owe"], ["owes me", "owes"], ["paid for", "expense"],
+  ["add", "due_add"], ["added", "due_add"], ["increase", "due_add"], ["increased", "due_add"],
+  ["reduce", "due_less"], ["reduced", "due_less"], ["decrease", "due_less"], ["decreased", "due_less"], ["deduct", "due_less"], ["minus", "due_less"], ["subtract", "due_less"],
   ["purchased", "expense"], ["purchase", "expense"], ["bought", "expense"], ["buy", "expense"], ["spent", "expense"], ["spend", "expense"], ["expense", "expense"], ["kharcha", "expense"], ["paid", "paid"],
   ["received", "received"], ["receive", "received"], ["earned", "income"], ["earn", "income"], ["got", "income"], ["salary", "income"], ["income", "income"], ["credited", "income"],
   ["given", "lent"], ["gave", "gave"], ["give", "lent"], ["lent", "lent"], ["lend", "lent"], ["loaned", "lent"],
@@ -49,7 +52,7 @@ const SUBJECT_FIRST = new Set(["returned", "gave_back", "gave", "took", "owes", 
 const COMMAND_WORDS = new Set(PHRASES.flatMap(([w]) => w));
 const LINK_WORDS = new Set(["to", "from", "with", "by", "and", "between", "among", "for", "of"]);
 const SPLIT_ALL = /\b(us|all|everyone|roommates|flatmates|all of us|everybody)\b/;
-const NOTE_STRIP = /\b(received|receive|earned|earn|purchased|purchase|split|splitted|divide|divided|withdrew|withdraw|withdrawn|deposited|deposit|balance|expense|kharcha|got|credited|taken|loaned|owes|owe|between|among|amongst|us|all|everyone|roommates|by)\b/g;
+const NOTE_STRIP = /\b(add|added|increase|increased|reduce|reduced|decrease|decreased|deduct|minus|subtract|receivable|receivables|due|dues|account|received|receive|earned|earn|purchased|purchase|split|splitted|divide|divided|withdrew|withdraw|withdrawn|deposited|deposit|balance|expense|kharcha|got|credited|taken|loaned|owes|owe|between|among|amongst|us|all|everyone|roommates|by)\b/g;
 
 function applyFixes(text, fixes = []) {
   let s = " " + text + " ";
@@ -230,11 +233,11 @@ function draftFrom(seg, toks, ctx, carry) {
 
   const subject = seg.subject ? findPeople(seg.subject.toLowerCase(), ctx.people)[0]?.name || seg.subject.charAt(0).toUpperCase() + seg.subject.slice(1) : null;
   const subjBal = subject ? findPeople(subject.toLowerCase(), ctx.people)[0]?.balance || 0 : 0;
-  const personKinds = ["lent", "gave", "borrowed", "took", "got_back", "gave_back", "paid_back", "returned", "owes", "received", "paid", "owe"];
+  const personKinds = ["lent", "gave", "borrowed", "took", "got_back", "gave_back", "paid_back", "returned", "owes", "received", "paid", "owe", "due_add", "due_less"];
   const isSplit = kind === "split" || seg.split;
   const people = personsIn(text, ctx, {
     loose: personKinds.includes(kind) && kind !== "received" && kind !== "paid",
-    links: isSplit ? "with|and|between|among|to" : personKinds.includes(kind) ? "to|from" : "__none__",
+    links: isSplit ? "with|and|between|among|to" : personKinds.includes(kind) ? "to|from|of|in" : "__none__",
   });
   let person = subject || people[0]?.name || null;
   const personBal = subject ? subjBal : people[0]?.balance || 0;
@@ -254,7 +257,9 @@ function draftFrom(seg, toks, ctx, carry) {
     case "borrowed": d = { ...base, type: "borrowed", person, note }; break;
     case "got_back": d = { ...base, type: "got_back", person, note }; break;
     case "paid_back": d = { ...base, type: "paid_back", person, note }; break;
-    case "owes": d = { ...base, type: "lent", person, note }; break;
+    case "owes": d = { ...base, type: "due", dir: "add", person, note }; break;
+    case "due_add": d = { ...base, type: "due", dir: "add", person, note }; break;
+    case "due_less": d = { ...base, type: "due", dir: "less", person, note }; break;
     case "gave_back": d = { ...base, type: "got_back", person, note }; break;
     case "gave": d = subject ? { ...base, type: subjBal > 0 ? "got_back" : "borrowed", person, note } : { ...base, type: "lent", person, note }; break;
     case "took": d = subject ? { ...base, type: "lent", person, note } : { ...base, type: "borrowed", person, note }; break;

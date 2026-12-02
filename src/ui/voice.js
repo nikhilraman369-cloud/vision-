@@ -24,7 +24,8 @@ function localParse(text) {
   return parseCommands(text, { today: todayStr(), people, defaultMode: s.settings.defaultMode, items: s.dictionary.items, fixes: s.dictionary.fixes }).entries;
 }
 
-const needsPerson = (d) => ["lent", "borrowed", "got_back", "paid_back"].includes(d.type) && !d.person;
+const needsPerson = (d) => ["lent", "borrowed", "got_back", "paid_back", "due"].includes(d.type) && !d.person;
+const needsReason = (d) => (["lent", "borrowed", "due"].includes(d.type) || d.split) && !d.note;
 
 export function openVoice({ startTyping = false } = {}) {
   let phase = "listening";
@@ -155,6 +156,7 @@ export function openVoice({ startTyping = false } = {}) {
     if (d.type === "borrowed") title = `Took from ${who}`;
     if (d.type === "got_back") title = `${who} paid you back`;
     if (d.type === "paid_back") title = `Paid back ${who}`;
+    if (d.type === "due") title = `${who} ${d.dir === "less" ? "owes less" : "owes more"}${d.note ? " · " + d.note : ""}`;
     if (d.type === "transfer") title = d.mode === "online" ? "Bank → Cash" : "Cash → Bank";
     if (d.type === "set_balance") title = `${d.mode === "cash" ? "Cash" : "Online"} balance is ${money(d.amount)}`;
     const bits = [];
@@ -166,11 +168,13 @@ export function openVoice({ startTyping = false } = {}) {
       bits.push(`split ${n} ways${d.split.with === "roommates" && !roommates().length ? " (set roommates!)" : ""}`);
     }
     if (d.date !== todayStr()) bits.push(prettyDate(d.date));
-    const sign = ["income", "borrowed", "got_back"].includes(d.type) ? "+" : ["transfer", "set_balance"].includes(d.type) ? "" : "−";
-    const icn = d.type === "expense" || d.type === "income" ? `<span class="emo" style="--c:${cat.color}">${cat.icon}</span>` : `<span class="emo t-${d.type}">${icon(d.type === "transfer" ? "swap" : d.type === "set_balance" ? "wand" : ["lent", "paid_back"].includes(d.type) ? "arrowOut" : "arrowIn", 18)}</span>`;
+    if (d.type === "due") bits.splice(0, bits.length, "no money moves");
+    const ask = needsReason(d) ? ` <span class="ask">＋ for what?</span>` : "";
+    const sign = ["income", "borrowed", "got_back"].includes(d.type) || (d.type === "due" && d.dir !== "less") ? "+" : ["transfer", "set_balance"].includes(d.type) ? "" : "−";
+    const icn = d.type === "expense" || d.type === "income" ? `<span class="emo" style="--c:${cat.color}">${cat.icon}</span>` : `<span class="emo t-${d.type}">${icon(d.type === "transfer" ? "swap" : d.type === "set_balance" ? "wand" : d.type === "due" ? "edit" : ["lent", "paid_back"].includes(d.type) ? "arrowOut" : "arrowIn", 18)}</span>`;
     return `<div class="draft pop ${needsPerson(d) ? "warn" : ""}" style="animation-delay:${i * 50}ms" data-i="${i}">
       ${icn}
-      <div class="grow min0" data-edit="${i}"><div class="t1">${esc(title)}</div><div class="t2"><span class="badge t-${d.type}">${esc(t.label)}</span> ${esc(bits.join(" · "))}</div></div>
+      <div class="grow min0" data-edit="${i}"><div class="t1">${esc(title)}</div><div class="t2"><span class="badge t-${d.type}">${esc(t.label)}</span> ${esc(bits.join(" · "))}${ask}</div></div>
       <div class="amt t-${d.type}" data-edit="${i}">${sign}${money(d.amount)}</div>
       <button class="icon-btn sm" data-del="${i}" aria-label="Remove">${icon("x", 16)}</button>
     </div>`;
@@ -290,7 +294,14 @@ export function openVoice({ startTyping = false } = {}) {
         learnItems(drafts);
         const n = commitDrafts(drafts);
         haptic("heavy");
-        sheet.close();
+        // cards sweep down into the mic, then the sheet slides away
+        const cards = [...sheet.el.querySelectorAll(".draft")];
+        cards.forEach((c, i) => c.animate(
+          [{ transform: "none", opacity: 1 }, { transform: "translate3d(0,60px,0) scale(.9)", opacity: 0 }],
+          { duration: 260, delay: i * 35, easing: "cubic-bezier(.4,0,.6,1)", fill: "forwards" },
+        ));
+        b.disabled = true;
+        setTimeout(() => sheet.close(), Math.min(420, 200 + cards.length * 35));
         toast(`Saved ${n} entr${n === 1 ? "y" : "ies"} ✓`, "ok");
         return;
       }
