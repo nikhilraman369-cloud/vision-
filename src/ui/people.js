@@ -31,7 +31,8 @@ export function renderPeople(root) {
 export function openPerson(id, onChange) {
   const p = getState().people.find((x) => x.id === id);
   if (!p) return;
-  const sheet = openSheet({ html: "", full: true });
+  let unsub = null;
+  const sheet = openSheet({ html: "", full: true, onClose: () => unsub?.() });
   const render = () => {
     const T = totals();
     const bal = T.people[p.id] || 0;
@@ -79,9 +80,7 @@ export function openPerson(id, onChange) {
     if (a === "edit") editPerson(p, () => { render(); onChange?.(); }, () => sheet.close());
   });
   render();
-  const unsub = subscribe(render);
-  const origClose = sheet.close;
-  sheet.close = () => { unsub?.(); origClose(); };
+  unsub = subscribe(render);
 }
 
 export function editPerson(p, onSaved, onDeleted) {
