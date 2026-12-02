@@ -1,5 +1,6 @@
 import { getState, totals, goalProgress, sortedTxns, todayStr, addDays, spentOn, money, compact, describe, subline, displayAmount, catInfo, TYPES, myShare } from "../store.js";
 import { esc, icon, countUp } from "./kit.js";
+import { headerNode } from "./quote.js";
 
 /** ids saved moments ago: their rows play a one-time "just added" animation */
 export const fresh = new Set();
@@ -42,10 +43,7 @@ export function renderHome(root) {
   const loggedToday = todays.length > 0;
 
   root.innerHTML = `
-    <header class="top">
-      <div><p class="muted small">${greet()}${s.settings.name ? ", " + esc(s.settings.name) : ""}</p><h1 class="brand">Kharcha<span>.</span></h1></div>
-      <div class="row gap"><button class="icon-btn" data-act="dictionary" aria-label="Dictionary">${icon("book")}</button><button class="icon-btn" data-nav="settings" aria-label="Settings">${icon("gear")}</button></div>
-    </header>
+    <header class="top head" id="headSlot"></header>
 
     <section class="hero card glow" data-act="balances">
       <div class="row between"><span class="label">Net worth</span><span class="pill subtle">${icon("edit", 13)} Update</span></div>
@@ -100,4 +98,5 @@ export function renderHome(root) {
   hn.dataset.v = root._lastNet ?? 0;
   countUp(hn, T.net, (v) => money(Math.round(v)));
   root._lastNet = T.net;
+  root.querySelector("#headSlot").appendChild(headerNode(`${greet()}${s.settings.name ? ", " + s.settings.name : ""}`));
 }
