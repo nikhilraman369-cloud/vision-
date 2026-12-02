@@ -1,0 +1,27 @@
+#!/bin/bash
+# Builds FORGE.apk from ../index.html using the Android SDK on the build machine (no Gradle needed).
+set -euo pipefail
+cd "$(dirname "$0")"
+SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+BT=$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)
+PLAT=$(ls -d "$SDK"/platforms/android-* | sort -V | tail -1)/android.jar
+CODE="${VERSION_CODE:-1}"
+echo "build-tools: $BT  platform: $PLAT  versionCode: $CODE"
+rm -rf build && mkdir -p build/classes build/assets
+cp ../index.html build/assets/index.html
+"$BT/aapt2" compile --dir res -o build/res.zip
+"$BT/aapt2" link -o build/base.apk -I "$PLAT" --manifest AndroidManifest.xml -A build/assets build/res.zip \
+  --min-sdk-version 24 --target-sdk-version 34 --version-code "$CODE" --version-name "1.0.$CODE"
+javac -source 8 -target 8 -nowarn -bootclasspath "$PLAT" -classpath "$PLAT" -d build/classes $(find src -name '*.java')
+"$BT/d8" --min-api 24 --lib "$PLAT" --output build $(find build/classes -name '*.class')
+(cd build && zip -q base.apk classes.dex)
+"$BT/zipalign" -f -p 4 build/base.apk build/aligned.apk
+if [ -n "${KEYSTORE_B64:-}" ]; then
+  echo "$KEYSTORE_B64" | base64 -d > build/key.jks
+else
+  echo "No signing key secret — using a temporary key (updates will need an uninstall)."
+  keytool -genkeypair -keystore build/key.jks -storepass "${KEY_PASS:=forgekey}" -keypass "$KEY_PASS" -alias forge \
+    -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=FORGE" >/dev/null
+fi
+"$BT/apksigner" sign --ks build/key.jks --ks-pass "pass:${KEY_PASS:-forgekey}" --ks-key-alias forge --out ../FORGE.apk build/aligned.apk
+"$BT/apksigner" verify ../FORGE.apk && ls -la ../FORGE.apk

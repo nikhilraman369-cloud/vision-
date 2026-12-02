@@ -1,0 +1,28 @@
+name: Build FORGE APK
+on:
+  push:
+    branches: [ccr-65804414-3c55wf, main]
+    paths: ['index.html', 'android/**', '.github/workflows/apk.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - name: Build APK
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+          KEYSTORE_B64: ${{ secrets.FORGE_KEYSTORE_B64 }}
+          KEY_PASS: ${{ secrets.FORGE_KEY_PASS }}
+        run: bash android/build.sh
+      - name: Publish to the "latest-apk" release (fixed download link)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest-apk --yes --cleanup-tag || true
+          gh release create latest-apk FORGE.apk --target "$GITHUB_SHA" --title "FORGE APK (build ${{ github.run_number }})" \
+            --notes "Tap FORGE.apk below to download, then open it to install."

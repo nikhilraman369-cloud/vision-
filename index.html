@@ -1652,6 +1652,17 @@ function pickFile(accept, capture) {
     inp.click();
   });
 }
+/* Save a file: Android app → native Downloads; browser → normal download */
+async function saveFile(name, blob, mime) {
+  if (window.ForgeAndroid?.saveFile) {
+    const b64 = (await blobToDataURL(blob)).split(',')[1];
+    const ok = window.ForgeAndroid.saveFile(name, mime, b64);
+    if (!ok) toast('Could not save the file', 'alert');
+    return !!ok;
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  return true;
+}
 const blobToDataURL = b => new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(b); });
 const dataURLToBlob = async u => (await fetch(u)).blob();
 
@@ -2239,14 +2250,14 @@ const curEx = () => S.active.exercises[S.active.ei];
 const curSetIdx = e => e.sets.findIndex(s => !s.done);
 function persistActive() { saveKV('active'); }
 
-async function wakeLock() { try { if ('wakeLock' in navigator && document.visibilityState === 'visible' && LIVE) LIVE.wake = await navigator.wakeLock.request('screen'); } catch (e) {} }
+async function wakeLock() { try { if (window.ForgeAndroid?.keepOn && LIVE) window.ForgeAndroid.keepOn(true); if ('wakeLock' in navigator && document.visibilityState === 'visible' && LIVE) LIVE.wake = await navigator.wakeLock.request('screen'); } catch (e) {} }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (LIVE) { wakeLock(); drawLive(); } if (APP.lastDay !== todayKey()) { APP.lastDay = todayKey(); refresh(); } } });
 
 function openLive() {
   if (!S.active) return;
   if (LIVE) { LIVE.ov.close(); }
   const ov = openOverlay({html:`<div class="lw-top"><button class="icon-btn press" data-l="min" aria-label="Minimise">${ic('down')}</button><div class="lt"><div class="n">${esc(S.active.name)}</div><div class="tm" data-tot>0:00</div></div><button class="btn soft sm" data-l="end">Finish</button></div><div class="lw-dots"></div><div class="lw-body"></div><div class="lw-foot"></div>`,
-    guard:() => endMenu(), onClose:() => { clearInterval(LIVE?.timer); try { LIVE?.wake?.release(); } catch (e) {} LIVE = null; refresh(); }});
+    guard:() => endMenu(), onClose:() => { clearInterval(LIVE?.timer); try { LIVE?.wake?.release(); } catch (e) {} try { window.ForgeAndroid?.keepOn(false); } catch (e) {} LIVE = null; refresh(); }});
   LIVE = {ov, timer:null, wake:null, lastBeep:null};
   wakeLock();
   ov.el.addEventListener('click', onLiveClick);
@@ -3160,7 +3171,7 @@ ACT.exportData = async () => {
   const blob = new Blob([JSON.stringify(data)], {type:'application/json'});
   const name = `forge-backup-${todayKey()}.json`;
   try { const file = new File([blob], name, {type:'application/json'}); if (navigator.canShare?.({files:[file]}) && /Android|iPhone|iPad/i.test(navigator.userAgent)) { await navigator.share({files:[file], title:'FORGE backup'}); S.state.lastBackup = todayKey(); saveKV('state'); return; } } catch (e) { if (e.name === 'AbortError') return; }
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  if (!(await saveFile(name, blob, 'application/json'))) return;
   S.state.lastBackup = todayKey(); saveKV('state'); toast(`Backup saved (${fmt(blob.size / 1024)} KB)`, 'download', 'good');
 };
 ACT.importData = async () => {
@@ -3316,8 +3327,7 @@ function downloadICS() {
   if (r.checkin.on) s += ev('checkin', 'FORGE: Night check-in ✅', r.checkin.t, 'FREQ=DAILY');
   if (r.water.on) [10, 13, 16, 19].forEach(h => s += ev('water' + h, 'FORGE: Drink water 💧', pad2(h) + ':00', 'FREQ=DAILY'));
   s += 'END:VCALENDAR\r\n';
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([s], {type:'text/calendar'})); a.download = 'forge-reminders.ics'; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
-  toast('Open the downloaded file to add it to your calendar', 'cal');
+  saveFile('forge-reminders.ics', new Blob([s], {type:'text/calendar'}), 'text/calendar').then(ok => ok && toast(window.ForgeAndroid ? 'Saved to Downloads — open it to add to your calendar' : 'Open the downloaded file to add it to your calendar', 'cal'));
 }
 
 /* ---------- PWA: icons, manifest, service worker ---------- */
