@@ -32,8 +32,8 @@ const INCOME_WORDS = {
 const CASH_RX = /\b(cash|in hand|nakad|wallet|hand cash)\b/;
 const ONLINE_RX = /\b(online|upi|gpay|g pay|google pay|phonepe|phone pe|paytm|card|debit card|credit card|net ?banking|bank|account|transferred|transfer|neft|imps|bhim|qr|scan(ned)?)\b/;
 
-const STOP = new Set("i me my mine we us our you he she they it a an the of to for from on in at by via with using and or but so then also just only some today yesterday tonight morning evening night afternoon spent spend spending paid pay paying bought buy buying purchased purchase got get gave give given took take rupees rupee rs inr bucks money amount worth cost costs costed around about approx approximately was were is are am be been had have has did do done for my mode cash online upi gpay paytm phonepe card bank account via through using total of on worth back that this those these".split(" "));
-const NOT_NAMES = new Set([...STOP, ..."roommates roommate flatmates flatmate everyone all friends friend room flat home house mom dad mummy papa client boss office shop shopkeeper store market vendor guy uncle aunty bhaiya didi each split splitting share shared between among amongst ways people loan borrow borrowed lent lend return returned received receive salary income".split(" ")]);
+export const STOP = new Set("i me my mine we us our you he she they it a an the of to for from on in at by via with using and or but so then also just only some today yesterday tonight morning evening night afternoon spent spend spending paid pay paying bought buy buying purchased purchase got get gave give given took take rupees rupee rs inr bucks money amount worth cost costs costed around about approx approximately was were is are am be been had have has did do done for my mode cash online upi gpay paytm phonepe card bank account via through using total of on worth back that this those these".split(" "));
+export const NOT_NAMES = new Set([...STOP, ..."roommates roommate flatmates flatmate everyone all friends friend room flat home house mom dad mummy papa client boss office shop shopkeeper store market vendor guy uncle aunty bhaiya didi each split splitting share shared between among amongst ways people loan borrow borrowed lent lend return returned received receive salary income".split(" ")]);
 for (const k of Object.values(CATEGORY_WORDS)) for (const w of k.split(" ")) NOT_NAMES.add(w);
 for (const k of Object.values(INCOME_WORDS)) for (const w of k.split(" ")) NOT_NAMES.add(w);
 
@@ -151,7 +151,7 @@ export function findPeople(text, people) {
   return found.sort((a, b) => a.idx - b.idx);
 }
 
-function guessUnknownName(text) {
+export function guessUnknownName(text) {
   const pats = [
     /\b(?:lent|gave|give|given|sent|transferred|paid back|returned|repaid|owe|loaned)\s+(?:to\s+)?([a-z]{3,})\b/,
     /\b(?:borrowed|took|taken|got|received|collected|loan)\s+(?:\d+\s+)?(?:rupees\s+)?(?:back\s+)?from\s+([a-z]{3,})\b/,
@@ -171,13 +171,13 @@ function hasWord(text, list) {
   return false;
 }
 
-function detectCategory(text, income = false) {
+export function detectCategory(text, income = false) {
   const map = income ? INCOME_WORDS : CATEGORY_WORDS;
   for (const [id, words] of Object.entries(map)) if (hasWord(text, words)) return id;
   return income ? "other_income" : "other";
 }
 
-function detectMode(text, fallback) {
+export function detectMode(text, fallback) {
   const c = CASH_RX.test(text), o = ONLINE_RX.test(text);
   if (c && !o) return "cash";
   if (o && !c) return "online";
@@ -185,7 +185,7 @@ function detectMode(text, fallback) {
   return fallback;
 }
 
-function detectDate(text, today) {
+export function detectDate(text, today) {
   const base = new Date(today + "T12:00:00");
   const fmt = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   const shift = (n) => { const d = new Date(base); d.setDate(d.getDate() + n); return fmt(d); };
@@ -221,7 +221,7 @@ function detectDate(text, today) {
 }
 
 // Find amounts (numeric tokens that are money, not counts/dates).
-function findAmounts(text) {
+export function findAmounts(text) {
   const res = [];
   const rx = /\b\d+(?:\.\d+)?\b/g;
   let m;
@@ -287,7 +287,7 @@ function segment(text) {
   return merged;
 }
 
-function buildNote(seg, personNames) {
+export function buildNote(seg, personNames) {
   let s = " " + seg + " ";
   s = s.replace(/\b\d+(\.\d+)?\b/g, " ");
   for (const n of personNames) s = s.replace(new RegExp("\\b" + esc(n.toLowerCase()) + "('s)?\\b", "g"), " ");

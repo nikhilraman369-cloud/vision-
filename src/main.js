@@ -10,6 +10,7 @@ import { renderStats, statsClick } from "./ui/stats.js";
 import { openSettings, openBalances, openGoal, openOnboarding } from "./ui/settings.js";
 import { openEntry } from "./ui/entry.js";
 import { openVoice } from "./ui/voice.js";
+import { openDictionary } from "./ui/dictionary.js";
 import { initNative, shareFile } from "./native.js";
 import { todayStr } from "./store.js";
 
@@ -67,6 +68,7 @@ screen.addEventListener("click", async (e) => {
   switch (d.act) {
     case "voice": return openVoice();
     case "typeit": return openVoice({ startTyping: true });
+    case "dictionary": return openDictionary();
     case "balances": return openBalances();
     case "goal": return openGoal();
     case "addPerson": return editPerson(null);

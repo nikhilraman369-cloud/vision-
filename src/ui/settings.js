@@ -4,6 +4,7 @@ import { testAi, friendlyAiError } from "../ai.js";
 import { shareFile, setReminder } from "../native.js";
 import { toCsv } from "./history.js";
 import { editRoommates } from "./people.js";
+import { openDictionary } from "./dictionary.js";
 
 export function openBalances() {
   const T = totals();
@@ -63,8 +64,17 @@ export function openSettings() {
     sheet.set(`
       <div class="row between"><button class="icon-btn" data-a="close">${icon("back")}</button><h3 class="sheet-title m0">Settings</h3><span style="width:40px"></span></div>
 
-      <div class="set-group"><div class="set-h">${icon("spark", 16)} Voice brain (AI)</div>
-        <p class="muted small">Works offline without a key. Add a key so it understands <i>anything</i> you say — messy sentences, accent, corrections.</p>
+      <div class="set-group"><div class="set-h">${icon("book", 16)} Voice dictionary</div>
+        <p class="muted small">Instant and offline. Start each entry with a command word — “purchased dosa 80 given 300 to Rahul split 400 between us”.</p>
+        <div class="row gap mt-s">
+          <button class="btn ghost grow" data-a="dict" data-tab="commands">${icon("book", 16)} Commands</button>
+          <button class="btn ghost grow" data-a="dict" data-tab="words">My words · ${Object.keys(getState().dictionary.items).length}</button>
+        </div>
+        <button class="btn ghost mt-s" data-a="dict" data-tab="fixes">${icon("swap", 16)} Word fixes · ${getState().dictionary.fixes.length}</button>
+      </div>
+
+      <div class="set-group"><div class="set-h">${icon("spark", 16)} AI (optional · needs internet)</div>
+        <p class="muted small">Not needed — the dictionary handles everything. Only turn this on if you want free-form talking instead of commands.</p>
         <div class="seg mt-s three">
           <button class="${ai.provider === "none" ? "on" : ""}" data-prov="none">Offline</button>
           <button class="${ai.provider === "gemini" ? "on" : ""}" data-prov="gemini">Gemini</button>
@@ -140,6 +150,7 @@ export function openSettings() {
     const b = e.target.closest("button");
     if (!b) return;
     const d = b.dataset;
+    if (d.a === "dict") return openDictionary({ tab: d.tab, onClose: render });
     if (d.prov) { update((s) => { s.settings.ai.provider = d.prov; }); return render(); }
     if (d.cm) { update((s) => { s.settings.ai.claudeModel = d.cm; }); return render(); }
     if (d.lang) { update((s) => { s.settings.voiceLang = d.lang; }); return render(); }
@@ -217,7 +228,7 @@ export function openOnboarding(done) {
   }
   const steps = [
     () => `<div class="ob-art">💸</div><h1 class="ob-title">Track money<br/><span class="grad">by just talking.</span></h1>
-      <p class="muted">Say “lunch 250 UPI, chai 40 cash, Rahul paid back 300” — Kharcha logs all three. Five minutes a day, done.</p>
+      <p class="muted">Say “<b class="lime">purchased</b> dosa 80 <b class="lime">given</b> 300 to Rahul <b class="lime">split</b> 400 between us” — Kharcha logs all three instantly. No internet, no API key.</p>
       <label class="lbl mt">What should we call you?</label><input class="field" id="on" placeholder="Your name" value="${esc(data.name)}" autocomplete="off"/>`,
     () => `<div class="ob-art">🏦</div><h1 class="ob-title">What do you have<br/><span class="grad">right now?</span></h1>
       <p class="muted">Rough numbers are fine — you can fix them anytime.</p>
@@ -228,7 +239,7 @@ export function openOnboarding(done) {
       ${data.rm.map((n, i) => `<input class="field mt-s" data-rm="${i}" placeholder="Roommate ${i + 1}" value="${esc(n)}" autocomplete="off"/>`).join("")}`,
     () => `<div class="ob-art">🎯</div><h1 class="ob-title">Target:<br/><span class="grad">₹1,00,000 by 3 Aug.</span></h1>
       <p class="muted">Every income you log counts toward it. You'll see exactly how much you need per day to make it — ${money(Math.ceil(100000 / Math.max(1, Math.round((new Date("2027-08-03T12:00:00") - new Date(todayStr() + "T12:00:00")) / 86400000) + 1)))}/day from today.</p>
-      <div class="card mt"><b>Pro tip</b><p class="small muted">For the best voice accuracy, add a free Gemini key in Settings → Voice brain. The app works fine offline too.</p></div>`,
+      <div class="card mt"><b>📖 Your command dictionary</b><p class="small muted">Tap the book icon on Home to see every command word. If the phone mis-hears a name, add a Word fix there once.</p></div>`,
   ];
   function collect() {
     const v = (id) => sheet.el.querySelector(id)?.value;

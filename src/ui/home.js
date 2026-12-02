@@ -36,7 +36,7 @@ export function renderHome(root) {
   root.innerHTML = `
     <header class="top">
       <div><p class="muted small">${greet()}${s.settings.name ? ", " + esc(s.settings.name) : ""}</p><h1 class="brand">Kharcha<span>.</span></h1></div>
-      <button class="icon-btn" data-nav="settings" aria-label="Settings">${icon("gear")}</button>
+      <div class="row gap"><button class="icon-btn" data-act="dictionary" aria-label="Dictionary">${icon("book")}</button><button class="icon-btn" data-nav="settings" aria-label="Settings">${icon("gear")}</button></div>
     </header>
 
     <section class="hero card glow" data-act="balances">

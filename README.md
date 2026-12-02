@@ -1,10 +1,27 @@
 # Kharcha — voice-first expense tracker (Android)
 
-Log a whole day of money in one breath:
+Log a whole day of money in one breath, offline, no API key:
 
-> "Lunch two fifty UPI, chai 40 cash, electricity bill 1800 split with roommates, Rahul paid me back 300, got 12k from the freelance client"
+> "**purchased** dosa 80 cash **bought** chocolates 300 **given** 500 to Sameer **split** 1200 electricity between us **earned** 15000 freelance"
 
-Kharcha turns that into 5 entries, updates your **cash**, **online balance**, **to receive** and **to pay**, and tracks your **₹1,00,000 by 3 August** earning target.
+Every entry starts with a command word from the built-in **dictionary**, so the app cuts your sentence at each command and logs every entry instantly — no pauses, no punctuation, no internet needed.
+
+## The dictionary
+
+| You want to log | Say | Example |
+|---|---|---|
+| Spent money | `purchased` · `bought` · `spent` · `paid` (or just item + amount) | "purchased dosa 80", "chocolates 300" |
+| Earned money | `earned` · `received` · `got` · `salary` | "earned 15000 freelance" |
+| Gave money to someone | `given` · `gave` · `lent` | "given 300 to Rahul" |
+| Took money from someone | `taken` · `took` · `borrowed` | "taken 500 from Aman" |
+| Someone paid you back | `got back` · `returned` | "got back 200 from Karan", "Rahul returned 200" |
+| You paid someone back | `paid back` · `returned to` | "paid back 200 to Karan" |
+| Split a bill | `split` | "split 400 between us", "split 900 dinner with Rahul and Aman" |
+| Someone paid for you | `i owe` · `paid by` | "lunch 250 paid by Rahul" |
+| Cash ↔ bank | `withdrew` · `deposited` | "withdrew 2000" |
+| Set a balance | `cash balance` · `bank balance` | "cash balance 1500" |
+
+Add anywhere: `cash` / `online`, `yesterday`, `on monday`. The app also learns **My words** (dosa → Food) every time you save, and **Word fixes** (rahool → Rahul) correct words the phone keeps mis-hearing.
 
 ## Install on your phone
 
@@ -18,7 +35,7 @@ Every push builds a new APK automatically (`.github/workflows/android.yml`).
 | | |
 |---|---|
 | 🎙️ Voice logging | Tap the mic, talk as long as you like (pauses are fine), tap Done, review, **Save all**. Long-press the mic to type instead. |
-| 🧠 Understanding | Built-in offline parser handles Indian number-speak ("two fifty", "1.2 lakh", "15k"), many entries per sentence, cash/UPI, dates ("yesterday", "on Monday"), names, splits. Add a **Gemini** key (AI listens to the raw audio, best for accents) or a **Claude** key (fixes mis-heard text) in Settings → Voice brain. |
+| 🧠 Understanding | The command dictionary above, plus Indian number-speak ("two fifty", "1.2 lakh", "15k"). Optional Gemini/Claude AI in Settings if you ever want free-form talking. |
 | 💰 Balances | Cash, Online, To receive, To pay, Net worth. "Update balances" sets your real numbers in one go. |
 | 🏠 Roommates | "Split with roommates" divides equally between you and your roommates; their shares become money they owe you. Someone else paid? "Rahul paid for dinner 800 split with all". |
 | 🤝 Debtors & creditors | Lent, borrowed, got back, paid back. Per-person history, one-tap **Settle**, and a **Remind** message to share on WhatsApp. |

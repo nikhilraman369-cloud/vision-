@@ -66,6 +66,8 @@ function defaults() {
     },
     people: [],
     txns: [],
+    dictionary: { items: {}, fixes: [] },
+    dictMode: true,
   };
 }
 
@@ -78,9 +80,15 @@ function load() {
     if (!raw) return defaults();
     const s = JSON.parse(raw);
     const d = defaults();
+    if (!s.dictMode) {
+      // v1.0.4: the offline command dictionary is now the default brain (instant, no key)
+      s.dictMode = true;
+      if (s.settings?.ai) s.settings.ai.provider = "none";
+    }
     return {
       ...d,
       ...s,
+      dictionary: { items: {}, fixes: [], ...(s.dictionary || {}) },
       settings: { ...d.settings, ...s.settings, ai: { ...d.settings.ai, ...(s.settings?.ai || {}) }, reminder: { ...d.settings.reminder, ...(s.settings?.reminder || {}) }, goal: { ...d.settings.goal, ...(s.settings?.goal || {}) } },
     };
   } catch {
@@ -114,6 +122,20 @@ export function replaceState(next) {
 export function resetAll() {
   state = defaults();
   persist();
+}
+
+// ---------- dictionary ----------
+/** Remember "dosa" -> food etc. from entries the user saved (teach once, works forever). */
+export function learnItems(drafts) {
+  update((s) => {
+    for (const d of drafts) {
+      if (d.type !== "expense" && d.type !== "income") continue;
+      const note = (d.note || "").trim().toLowerCase();
+      if (!note || note.split(/\s+/).length > 3 || /\d/.test(note)) continue;
+      if (d.category === "other" || d.category === "other_income") continue;
+      s.dictionary.items[note] = d.category;
+    }
+  });
 }
 
 // ---------- people ----------

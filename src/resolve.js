@@ -23,7 +23,6 @@ export function sanitizeDraft(d, today = todayStr()) {
     if (list === "roommates" || list.length) out.split = { with: list, includeMe: d.split.includeMe !== false };
   }
   if (out.type === "transfer" && !out.toMode) out.toMode = out.mode === "cash" ? "online" : "cash";
-  if (["lent", "borrowed", "got_back", "paid_back"].includes(out.type) && !out.person) out.type = out.type === "got_back" || out.type === "borrowed" ? "income" : "expense";
   return out;
 }
 
@@ -80,6 +79,7 @@ export function commitDrafts(drafts) {
   update((s) => {
     for (const d of drafts) {
       if (!d.amount) continue;
+      if (["lent", "borrowed", "got_back", "paid_back"].includes(d.type) && !d.person) continue;
       const t = draftToTxn(d);
       if (!t) continue;
       s.txns.push({ id: Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4), created: Date.now() + n, ...t });
