@@ -128,51 +128,62 @@ async function claudeParse(transcript) {
 }
 
 // ---------------- Gemini ----------------
-const GEMINI_FALLBACKS = ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash", "gemini-3-flash-preview", "gemini-2.5-flash"];
+const GEMINI_FALLBACKS = ["gemini-flash-latest", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash", "gemini-flash-lite-latest", "gemini-3-flash-preview", "gemini-2.5-flash"];
 
-async function geminiCall(parts) {
-  const ai = getState().settings.ai;
-  const tried = new Set();
-  const order = [ai.geminiModel, ...GEMINI_FALLBACKS].filter((m) => m && !tried.has(m) && tried.add(m));
-  let lastErr;
-  for (const model of order) {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": ai.geminiKey },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: RULES }] },
-        contents: [{ role: "user", parts }],
-        generationConfig: { responseMimeType: "application/json", responseJsonSchema: OUTPUT_SCHEMA, temperature: 0.1 },
-      }),
-    });
-    if (res.status === 404) { lastErr = new Error(`Model ${model} not found`); continue; }
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      const msg = body?.error?.message || `Gemini error ${res.status}`;
-      // older API versions don't know responseJsonSchema; retry once without it
-      if (res.status === 400 && !/API key/i.test(msg)) return geminiCallPlain(model, parts);
-      throw new Error(msg);
-    }
-    if (model !== ai.geminiModel) update((st) => { st.settings.ai.geminiModel = model; });
-    return parseGemini(body);
-  }
-  throw lastErr || new Error("No Gemini model available");
-}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function geminiCallPlain(model, parts) {
+async function geminiRequest(model, parts, withSchema) {
   const ai = getState().settings.ai;
   const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-goog-api-key": ai.geminiKey },
     body: JSON.stringify({
-      systemInstruction: { parts: [{ text: RULES + "\nReply with JSON only: " + JSON.stringify(OUTPUT_SCHEMA) }] },
+      systemInstruction: { parts: [{ text: withSchema ? RULES : RULES + "\nReply with JSON only, matching: " + JSON.stringify(OUTPUT_SCHEMA) }] },
       contents: [{ role: "user", parts }],
-      generationConfig: { responseMimeType: "application/json", temperature: 0.1 },
+      generationConfig: withSchema
+        ? { responseMimeType: "application/json", responseJsonSchema: OUTPUT_SCHEMA, temperature: 0.1 }
+        : { responseMimeType: "application/json", temperature: 0.1 },
     }),
   });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body?.error?.message || `Gemini error ${res.status}`);
-  return parseGemini(body);
+  return { ok: res.ok, status: res.status, body, msg: body?.error?.message || `Gemini error ${res.status}` };
+}
+
+const isBusy = (r) => r.status === 503 || r.status === 500 || r.status === 504 || /high demand|overloaded|UNAVAILABLE|try again later|temporar/i.test(r.msg);
+const isQuota = (r) => r.status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(r.msg);
+const isAuth = (r) => r.status === 401 || r.status === 403 || /API key not valid|PERMISSION_DENIED|API_KEY_INVALID/i.test(r.msg);
+
+/**
+ * Calls Gemini, riding out the usual hiccups: a busy model is retried once,
+ * then the next model in the list is tried (each model has its own capacity
+ * and free-tier quota). Only a bad key stops the chain immediately.
+ */
+async function geminiCall(parts, onStatus) {
+  const ai = getState().settings.ai;
+  const seen = new Set();
+  const order = [ai.geminiModel, ...GEMINI_FALLBACKS].filter((m) => m && !seen.has(m) && seen.add(m));
+  let lastErr = null;
+  let chosenMissing = false;
+  for (const model of order) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let r = await geminiRequest(model, parts, true);
+      if (!r.ok && r.status === 400 && !isAuth(r) && /schema|Unknown name|Invalid JSON payload/i.test(r.msg)) r = await geminiRequest(model, parts, false);
+      if (r.ok) {
+        // the saved model doesn't exist (renamed/retired): remember the one that works
+        if (chosenMissing) update((st) => { st.settings.ai.geminiModel = model; });
+        return parseGemini(r.body);
+      }
+      if (isAuth(r)) throw new Error("API key not valid");
+      lastErr = new Error(r.msg);
+      lastErr.busy = isBusy(r);
+      lastErr.quota = isQuota(r);
+      if (r.status === 404) { if (model === ai.geminiModel) chosenMissing = true; break; }
+      if (isBusy(r) && attempt === 0) { onStatus?.(`${model} is busy, retrying…`); await sleep(1500); continue; }
+      if (isBusy(r) || isQuota(r)) { onStatus?.("Trying another Gemini model…"); break; }
+      throw lastErr;
+    }
+  }
+  throw lastErr || new Error("No Gemini model available");
 }
 
 function parseGemini(body) {
@@ -186,11 +197,11 @@ async function geminiParseText(transcript) {
   return { ...r, transcript: r.transcript || transcript };
 }
 
-export async function geminiParseAudio(base64, mimeType) {
+export async function geminiParseAudio(base64, mimeType, onStatus) {
   return geminiCall([
     { text: `${contextBlock()}\n\nThe audio is the user speaking their money log in English (Indian accent, may mix a few Hindi words). Transcribe it accurately, then return the entries.` },
     { inline_data: { mime_type: mimeType, data: base64 } },
-  ]);
+  ], onStatus);
 }
 
 export async function aiParseText(transcript) {
@@ -208,7 +219,8 @@ export async function testAi() {
 export function friendlyAiError(e) {
   const m = String(e?.message || e);
   if (/401|invalid.*key|authentication|API key not valid|PERMISSION_DENIED/i.test(m)) return "API key looks invalid";
-  if (/429|rate|quota|RESOURCE_EXHAUSTED/i.test(m)) return "AI quota reached — try later";
+  if (e?.busy || /high demand|overloaded|UNAVAILABLE/i.test(m)) return "Gemini is overloaded right now";
+  if (e?.quota || /429|rate|quota|RESOURCE_EXHAUSTED/i.test(m)) return "Gemini free quota used up for now";
   if (/fetch|network|Failed to fetch|Connection/i.test(m)) return "No internet — used offline parser";
   return m.slice(0, 90);
 }

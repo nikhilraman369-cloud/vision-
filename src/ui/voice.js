@@ -28,6 +28,8 @@ function localParse(text) {
 export function openVoice({ startTyping = false } = {}) {
   let phase = "listening";
   let transcript = "";
+  let pendingAudio = null;
+  let aiError = "";
   let sessionText = "";
   let drafts = [];
   let ctrl = null;
@@ -85,10 +87,9 @@ export function openVoice({ startTyping = false } = {}) {
       if (engine === "audio") {
         const audio = await c.stop();
         if (audio.size < 2000) { toast("Didn't catch anything — try again", "err"); phase = drafts.length ? "review" : "listening"; return drafts.length ? render() : listen(); }
-        const r = await geminiParseAudio(audio.base64, audio.mimeType);
-        usedAi = true;
-        transcript = [transcript, r.transcript].filter(Boolean).join(". ");
-        addDrafts(r.entries);
+        pendingAudio = audio;
+        await sendAudio();
+        return;
       } else {
         const fresh = ((await c.stop()) || sessionText).trim();
         if (!fresh) { toast("Didn't catch anything — try again or type", "err"); phase = drafts.length ? "review" : "typing"; return render(); }
@@ -97,15 +98,32 @@ export function openVoice({ startTyping = false } = {}) {
       }
     } catch (e) {
       toast(friendlyAiError(e), "err");
-      if (engine === "audio") {
-        // AI listen failed: drop to on-device voice so the user isn't stuck
-        engine = "stt";
-        phase = drafts.length ? "review" : "listening";
-        if (!drafts.length) return listen();
-      }
     }
     phase = "review";
     render();
+  }
+
+  // Send the kept recording to Gemini. On failure the recording is kept so nothing you said is lost.
+  async function sendAudio() {
+    phase = "thinking";
+    render();
+    try {
+      const r = await geminiParseAudio(pendingAudio.base64, pendingAudio.mimeType, setStatus);
+      usedAi = true;
+      pendingAudio = null;
+      transcript = [transcript, r.transcript].filter(Boolean).join(". ");
+      addDrafts(r.entries);
+      phase = "review";
+    } catch (e) {
+      aiError = friendlyAiError(e);
+      phase = "aifail";
+    }
+    render();
+  }
+
+  function setStatus(msg) {
+    const el = sheet.el.querySelector(".think-status");
+    if (el) el.textContent = msg;
   }
 
   async function understand(text) {
@@ -177,8 +195,19 @@ export function openVoice({ startTyping = false } = {}) {
       sheet.set(`
         <div class="voice-top"><span></span><span class="pill">${icon("spark", 14)} Understanding</span><span></span></div>
         <div class="orb-stage"><div class="orb thinking"><i></i><i></i><i></i></div></div>
-        <p class="live">${esc(transcript || "…")}</p>
+        <p class="live">${esc(transcript || (engine === "audio" ? "AI is listening to your recording…" : "…"))}</p>
+        <p class="hint center think-status"></p>
         <div class="shimmer-list"><div></div><div></div><div></div></div>
+      `);
+    } else if (phase === "aifail") {
+      sheet.set(`
+        <div class="voice-top"><button class="icon-btn" data-act="close">${icon("x")}</button><span class="pill warn">Recording saved</span><span></span></div>
+        <div class="empty"><div class="big-emo">📡</div><p><b>${esc(aiError)}</b><br/><span class="muted">Your recording is kept. Try again in a few seconds, or switch to phone voice.</span></p></div>
+        <div class="voice-actions">
+          <button class="btn primary big" data-act="retryAudio">${icon("refresh", 20)} Try AI again</button>
+          <button class="btn ghost big" data-act="phoneVoice">${icon("mic", 20)} Say it again with phone voice</button>
+          <button class="btn ghost" data-act="type">${icon("keyboard", 18)} Type instead</button>
+        </div>
       `);
     } else if (phase === "typing") {
       sheet.set(`
@@ -226,6 +255,11 @@ export function openVoice({ startTyping = false } = {}) {
         phase = "typing";
         return render();
       case "mic": return listen();
+      case "retryAudio": return sendAudio();
+      case "phoneVoice":
+        pendingAudio = null;
+        engine = "stt";
+        return listen();
       case "understandTyped": {
         const v = sheet.el.querySelector("#typed").value.trim();
         if (!v) return;
