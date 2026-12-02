@@ -3,6 +3,11 @@ package com.nikhil.forge;
 import android.app.Activity;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.content.Context;
+import android.database.Cursor;
+import android.media.AudioManager;
+import android.view.KeyEvent;
+import java.nio.charset.StandardCharsets;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -172,6 +177,73 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 return false;
             }
+        }
+
+        /** Full copy of the app data, kept in the app's private files (survives restarts). */
+        @JavascriptInterface
+        public void saveSnapshot(String json) {
+            try {
+                File tmp = new File(getFilesDir(), "forge-snapshot.tmp");
+                try (FileOutputStream os = new FileOutputStream(tmp)) { os.write(json.getBytes(StandardCharsets.UTF_8)); }
+                tmp.renameTo(new File(getFilesDir(), "forge-snapshot.json"));
+            } catch (Exception ignored) { }
+        }
+
+        @JavascriptInterface
+        public String loadSnapshot() {
+            try {
+                File f = new File(getFilesDir(), "forge-snapshot.json");
+                if (!f.exists()) return null;
+                byte[] b = new byte[(int) f.length()];
+                try (java.io.FileInputStream in = new java.io.FileInputStream(f)) { int off = 0; while (off < b.length) { int n = in.read(b, off, b.length - off); if (n < 0) break; off += n; } }
+                return new String(b, StandardCharsets.UTF_8);
+            } catch (Exception e) { return null; }
+        }
+
+        /** Backup file in Downloads/FORGE-backup.json (replaced each time; survives uninstall). */
+        @JavascriptInterface
+        public boolean saveBackupFile(String json) {
+            byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+            String name = "FORGE-backup.json";
+            try {
+                if (Build.VERSION.SDK_INT >= 29) {
+                    Uri uri = null;
+                    try (Cursor c = getContentResolver().query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, new String[]{MediaStore.MediaColumns._ID},
+                            MediaStore.MediaColumns.DISPLAY_NAME + "=?", new String[]{name}, null)) {
+                        if (c != null && c.moveToFirst()) uri = Uri.withAppendedPath(MediaStore.Downloads.EXTERNAL_CONTENT_URI, String.valueOf(c.getLong(0)));
+                    }
+                    if (uri == null) {
+                        ContentValues cv = new ContentValues();
+                        cv.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                        cv.put(MediaStore.MediaColumns.MIME_TYPE, "application/json");
+                        cv.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                        uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                    }
+                    if (uri == null) return false;
+                    try (OutputStream os = getContentResolver().openOutputStream(uri, "wt")) { os.write(bytes); }
+                } else {
+                    File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                    try (FileOutputStream os = new FileOutputStream(new File(dir, name))) { os.write(bytes); }
+                }
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        /** Control the music app that is playing (YouTube Music): prev / playpause / next */
+        @JavascriptInterface
+        public void media(String cmd) {
+            int code = "next".equals(cmd) ? KeyEvent.KEYCODE_MEDIA_NEXT : "prev".equals(cmd) ? KeyEvent.KEYCODE_MEDIA_PREVIOUS : KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return;
+            am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code));
+            am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, code));
+        }
+
+        @JavascriptInterface
+        public void openUrl(String url) {
+            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (Exception ignored) { }
         }
 
         @JavascriptInterface
