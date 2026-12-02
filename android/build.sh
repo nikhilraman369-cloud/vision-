@@ -3,8 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-BT=$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)
-PLAT=$(ls -d "$SDK"/platforms/android-* | sort -V | tail -1)/android.jar
+BT=$(ls -d "$SDK"/build-tools/* | grep -E "/[0-9]+\.[0-9]+\.[0-9]+$" | sort -V | tail -1)
+PLAT=$(ls -d "$SDK"/platforms/android-* | grep -E "/android-[0-9]+$" | sort -V | tail -1)/android.jar
 CODE="${VERSION_CODE:-1}"
 echo "build-tools: $BT  platform: $PLAT  versionCode: $CODE"
 rm -rf build && mkdir -p build/classes build/assets
@@ -12,7 +12,7 @@ cp assets/data.json build/assets/data.json
 "$BT/aapt2" compile --dir res -o build/res.zip
 "$BT/aapt2" link -o build/base.apk -I "$PLAT" --manifest AndroidManifest.xml -A build/assets build/res.zip \
   --min-sdk-version 26 --target-sdk-version 34 --version-code "$CODE" --version-name "1.0.$CODE"
-javac -source 8 -target 8 -nowarn -bootclasspath "$PLAT" -classpath "$PLAT" -d build/classes $(find src -name '*.java')
+javac --release 8 -nowarn -classpath "$PLAT" -d build/classes $(find src -name '*.java')
 "$BT/d8" --min-api 26 --lib "$PLAT" --output build $(find build/classes -name '*.class')
 (cd build && zip -q base.apk classes.dex)
 "$BT/zipalign" -f -p 4 build/base.apk build/aligned.apk
