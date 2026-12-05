@@ -3,6 +3,9 @@
    UI KIT — icons, feedback, layers (pages / sheets / overlays), charts
    ===================================================================== */
 const IC_PATHS = {
+  music:'<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+  prev:'<path d="M18 19 8 12l10-7z"/><path d="M6 5v14"/>',
+  next:'<path d="m6 5 10 7-10 7z"/><path d="M18 5v14"/>',
   today:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   train:'<path d="M6.5 6.5v11M17.5 6.5v11M3.5 9v6M20.5 9v6M6.5 12h11"/>',
   fuel:'<path d="M12 3c2.5 3 5 5.6 5 9.5a5 5 0 0 1-10 0c0-1.7.6-3.2 1.6-4.4.3 1.3 1.1 2.3 2.4 2.6C11 8.6 10.8 5.8 12 3z"/>',
@@ -184,7 +187,7 @@ function promptSheet({title, label = '', value = '', type = 'text', ok = 'Save',
 function confetti(n = 120) {
   const cv = $('#confetti'), ctx = cv.getContext('2d'); const dpr = devicePixelRatio || 1;
   cv.width = innerWidth * dpr; cv.height = innerHeight * dpr; ctx.scale(dpr, dpr);
-  const cols = ['#FF6A1F', '#FFC24B', '#E8456A', '#1FAE4F', '#338CED', '#9887EF', '#fff'];
+  const cols = ['#B8A4FF', '#D4C8FF', '#8C7AE6', '#7FD8A6', '#E9E4FF', '#9DB4FF', '#fff'];
   const ps = [...Array(n)].map(() => ({x:innerWidth / 2 + (Math.random() - .5) * 80, y:innerHeight * .38, vx:(Math.random() - .5) * 13, vy:-Math.random() * 13 - 4, s:Math.random() * 7 + 4, r:Math.random() * 6, vr:(Math.random() - .5) * .3, c:cols[n % 7 ? Math.floor(Math.random() * 7) : 0], life:0}));
   const t0 = performance.now();
   const tick = now => {
@@ -227,7 +230,7 @@ function lineChart(el, cfg) {
   const col = cfg.color || 'var(--accent)';
   let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(cfg.label || 'chart')}">`;
   for (const t of ticks) { if (t < y0 - 1e-9 || t > y1 + 1e-9) continue; s += `<line x1="${ml}" x2="${W - mr}" y1="${Y(t)}" y2="${Y(t)}" stroke="var(--grid)" stroke-width="1"/><text class="axis-t" x="${ml - 6}" y="${Y(t) + 3.5}" text-anchor="end">${cfg.yFmt ? cfg.yFmt(t) : fmt(t, 1)}</text>`; }
-  if (cfg.band) { const [b0, b1] = cfg.band; s += `<rect x="${ml}" width="${W - ml - mr}" y="${Y(b1)}" height="${Math.max(2, Y(b0) - Y(b1))}" fill="rgba(31,174,79,.13)"/><text class="axis-t" x="${W - mr - 4}" y="${Y(b1) - 4}" text-anchor="end" style="fill:#6FD48F">${esc(cfg.bandLabel || 'Goal')}</text>`; }
+  if (cfg.band) { const [b0, b1] = cfg.band; s += `<rect x="${ml}" width="${W - ml - mr}" y="${Y(b1)}" height="${Math.max(2, Y(b0) - Y(b1))}" fill="rgba(127,216,166,.13)"/><text class="axis-t" x="${W - mr - 4}" y="${Y(b1) - 4}" text-anchor="end" style="fill:#9BE5BC">${esc(cfg.bandLabel || 'Goal')}</text>`; }
   const nX = Math.min(4, Math.max(2, Math.round((x1 - x0) / 7)));
   for (let i = 0; i <= nX; i++) { const xv = x0 + (x1 - x0) * i / nX; const dt = new Date(xv * 864e5); s += `<text class="axis-t" x="${X(xv)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === nX ? 'end' : 'middle'}">${dt.getDate()} ${MON[dt.getMonth()]}</text>`; }
   if (cfg.proj?.length) s += `<path d="M${cfg.proj.map(p => X(p.x).toFixed(1) + ',' + Y(p.y).toFixed(1)).join(' L')}" fill="none" stroke="${col}" stroke-width="2" stroke-linecap="round" opacity=".45" stroke-dasharray="2 5"/>`;

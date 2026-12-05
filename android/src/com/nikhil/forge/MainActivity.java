@@ -1,6 +1,16 @@
 package com.nikhil.forge;
 
 import android.app.Activity;
+import android.content.ComponentName;
+import android.graphics.Bitmap;
+import android.media.MediaMetadata;
+import android.media.session.MediaController;
+import android.media.session.MediaSessionManager;
+import android.media.session.PlaybackState;
+import android.provider.Settings;
+import java.io.ByteArrayOutputStream;
+import java.util.List;
+import org.json.JSONObject;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.media.AudioAttributes;
@@ -51,11 +61,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        getWindow().setStatusBarColor(0xFF0A0A0B);
-        getWindow().setNavigationBarColor(0xFF0A0A0B);
+        getWindow().setStatusBarColor(0xFF141317);
+        getWindow().setNavigationBarColor(0xFF141317);
         root = new FrameLayout(this);
         web = new WebView(this);
-        web.setBackgroundColor(0xFF0A0A0B);
+        web.setBackgroundColor(0xFF141317);
         root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
 
@@ -297,6 +307,119 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void openUrl(String url) {
             try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (Exception ignored) { }
+        }
+
+        /* ---------- Music: read + control whatever is playing (YouTube Music, Spotify...) ---------- */
+        private String artKey = null, artData = "";
+
+        private MediaController controller() {
+            try {
+                MediaSessionManager m = (MediaSessionManager) getSystemService(Context.MEDIA_SESSION_SERVICE);
+                List<MediaController> list = m.getActiveSessions(new ComponentName(MainActivity.this, MusicListener.class));
+                if (list == null || list.isEmpty()) return null;
+                for (MediaController c : list) {
+                    PlaybackState st = c.getPlaybackState();
+                    if (st != null && st.getState() == PlaybackState.STATE_PLAYING) return c;
+                }
+                return list.get(0);
+            } catch (SecurityException e) { return null; }
+        }
+
+        private boolean hasAccess() {
+            String flat = Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
+            return flat != null && flat.contains(getPackageName());
+        }
+
+        @JavascriptInterface
+        public String musicState() {
+            JSONObject o = new JSONObject();
+            try {
+                boolean access = hasAccess();
+                o.put("access", access);
+                MediaController c = access ? controller() : null;
+                o.put("has", c != null);
+                if (c == null) return o.toString();
+                o.put("app", c.getPackageName());
+                PlaybackState st = c.getPlaybackState();
+                boolean playing = st != null && st.getState() == PlaybackState.STATE_PLAYING;
+                o.put("playing", playing);
+                MediaMetadata md = c.getMetadata();
+                long dur = 0;
+                if (md != null) {
+                    String title = md.getString(MediaMetadata.METADATA_KEY_TITLE);
+                    String artist = md.getString(MediaMetadata.METADATA_KEY_ARTIST);
+                    if (artist == null) artist = md.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST);
+                    o.put("title", title == null ? "" : title);
+                    o.put("artist", artist == null ? "" : artist);
+                    dur = md.getLong(MediaMetadata.METADATA_KEY_DURATION);
+                    String key = title + "|" + artist;
+                    if (!key.equals(artKey)) {
+                        artKey = key; artData = "";
+                        Bitmap b = md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
+                        if (b == null) b = md.getBitmap(MediaMetadata.METADATA_KEY_ART);
+                        if (b == null) b = md.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON);
+                        if (b != null) {
+                            Bitmap sm = Bitmap.createScaledBitmap(b, 192, Math.max(1, 192 * b.getHeight() / Math.max(1, b.getWidth())), true);
+                            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                            sm.compress(Bitmap.CompressFormat.JPEG, 85, bo);
+                            artData = "data:image/jpeg;base64," + Base64.encodeToString(bo.toByteArray(), Base64.NO_WRAP);
+                        }
+                    }
+                    o.put("art", artData);
+                }
+                long pos = 0;
+                if (st != null) {
+                    pos = st.getPosition();
+                    if (playing && st.getLastPositionUpdateTime() > 0)
+                        pos += (long) ((android.os.SystemClock.elapsedRealtime() - st.getLastPositionUpdateTime()) * st.getPlaybackSpeed());
+                }
+                o.put("pos", Math.max(0, dur > 0 ? Math.min(pos, dur) : pos));
+                o.put("dur", Math.max(0, dur));
+            } catch (Exception e) { }
+            return o.toString();
+        }
+
+        @JavascriptInterface
+        public void musicCmd(String cmd, double arg) {
+            MediaController c = hasAccess() ? controller() : null;
+            if (c == null) { media(cmd); return; }
+            MediaController.TransportControls t = c.getTransportControls();
+            PlaybackState st = c.getPlaybackState();
+            if ("next".equals(cmd)) t.skipToNext();
+            else if ("prev".equals(cmd)) t.skipToPrevious();
+            else if ("seek".equals(cmd)) t.seekTo((long) arg);
+            else if (st != null && st.getState() == PlaybackState.STATE_PLAYING) t.pause();
+            else t.play();
+        }
+
+        @JavascriptInterface
+        public void musicAccess() {
+            try { startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")); }
+            catch (Exception e) { try { startActivity(new Intent(Settings.ACTION_SETTINGS)); } catch (Exception ignored) { } }
+        }
+
+        /** Start a saved playlist: first try to start it inside the music app without leaving, else open the music app. */
+        @JavascriptInterface
+        public String playPlaylist(String url) {
+            Uri u = Uri.parse(url);
+            String host = u.getHost() == null ? "" : u.getHost();
+            String pkg = host.contains("spotify") ? "com.spotify.music" : "com.google.android.apps.youtube.music";
+            try {
+                MediaController c = hasAccess() ? controller() : null;
+                if (c != null && pkg.equals(c.getPackageName())) {
+                    PlaybackState st = c.getPlaybackState();
+                    if (st != null && (st.getActions() & PlaybackState.ACTION_PLAY_FROM_URI) != 0) {
+                        c.getTransportControls().playFromUri(u, null);
+                        return "inapp";
+                    }
+                }
+            } catch (Exception ignored) { }
+            Intent i = new Intent(Intent.ACTION_VIEW, u);
+            i.setPackage(pkg);
+            try { startActivity(i); return "opened"; }
+            catch (Exception e) {
+                try { startActivity(new Intent(Intent.ACTION_VIEW, u)); return "opened"; } catch (Exception e2) { return "fail"; }
+            }
         }
 
         @JavascriptInterface
