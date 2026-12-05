@@ -1,6 +1,6 @@
 
 /* =====================================================================
-   THE LAST RIDE — your program (locked in; only the week order can change)
+   LAST RIDE — your program (locked in; only the week order can change)
    rest = seconds between sets.  spr = seconds per rep for the work timer
    (gym default: 3 s down + 1 s up = 4 s).  sides = 2 → done on each side.
    Muscle: Schoenfeld 2016/2017 (2×/week, ~10 hard sets per muscle per week,

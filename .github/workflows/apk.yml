@@ -1,4 +1,4 @@
-name: Build The Last Ride APK
+name: Build Last Ride APK
 on:
   push:
     branches: [ccr-65804414-3c55wf, main]
@@ -24,5 +24,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete latest-apk --yes --cleanup-tag || true
-          gh release create latest-apk TheLastRide.apk --target "$GITHUB_SHA" --title "The Last Ride APK (build ${{ github.run_number }})" \
-            --notes "Tap TheLastRide.apk below to download, then open it to install."
+          gh release create latest-apk LastRide.apk --target "$GITHUB_SHA" --title "Last Ride APK (build ${{ github.run_number }})" \
+            --notes "Tap LastRide.apk below to download, then open it to install."

@@ -267,7 +267,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public boolean saveBackupFile(String json) {
             byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
-            String name = "TheLastRide-backup.json";
+            String name = "LastRide-backup.json";
             try {
                 if (Build.VERSION.SDK_INT >= 29) {
                     Uri uri = null;

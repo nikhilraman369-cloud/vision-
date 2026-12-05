@@ -1,6 +1,6 @@
 
 /* =====================================================================
-   THE LAST RIDE — app
+   LAST RIDE — app
    ===================================================================== */
 const APP = {tab:'today'};
 const ACT = {};
@@ -117,7 +117,7 @@ VIEWS.today = v => {
       <div class="lr-tag">${tag}</div><div class="lr-name">${esc(tpl.name)}</div>
       <div class="lr-meta">${tpl.items.length} exercises · ~${minutes(tpl)} min</div>
       ${d ? `<div class="lr-done">${ic('check')}Done</div>` : `<button class="btn block lg mt16" data-a="start" data-t="${tpl.id}">${ic('play')}Start</button>`}</div>`; };
-  v.innerHTML = `<div class="lr-head"><div class="lr-brand">THE LAST RIDE</div><div class="lr-date">${fmtDate(k, true)}</div>${done ? `<div class="lr-count">${plural(done, 'session')} done. Keep riding.</div>` : `<div class="lr-count">Day one. Just start.</div>`}</div>
+  v.innerHTML = `<div class="lr-head"><div class="lr-brand">LAST RIDE</div><div class="lr-date">${fmtDate(k, true)}</div>${done ? `<div class="lr-count">${plural(done, 'session')} done. Keep riding.</div>` : `<div class="lr-count">Day one. Just start.</div>`}</div>
     ${D.active ? `<button class="lr-resume press-s" data-a="resume">${ic('play')}<span>Continue ${esc(D.active.name)}</span></button>` : ''}
     ${card(pa, 'Part A · Home')}
     ${gym ? card(gym, 'Part B · Gym') : `<div class="lr-card rest"><div class="lr-tag">Part B</div><div class="lr-name">${k < D.start ? 'Starts ' + fmtDate(D.start) : 'Rest day'}</div><div class="lr-meta">${k < D.start ? 'Do Part A until then.' : 'Muscles and tendons rebuild on rest days. Sleep well.'}</div></div>`}
@@ -452,7 +452,7 @@ function drawMusic(force) {
 }
 function musicConnect() {
   const sh = openSheet({title:'Control your music here', html:`<div class="stack s8"><div class="lr-why" style="margin:0">Android only lets an app show and control your music (YouTube Music, Spotify) after you allow it once:</div>
-    <div class="lr-box"><ol class="steps"><li><span>Tap <b>Open settings</b> below.</span></li><li><span>Tap <b>The Last Ride</b> and turn it <b>on</b>. Confirm with Allow.</span></li><li><span>Press back to return here.</span></li></ol></div>
+    <div class="lr-box"><ol class="steps"><li><span>Tap <b>Open settings</b> below.</span></li><li><span>Tap <b>Last Ride</b> and turn it <b>on</b>. Confirm with Allow.</span></li><li><span>Press back to return here.</span></li></ol></div>
     <div class="small muted">It is used only to show the song and control play, pause, skip and seek. Nothing is read or sent anywhere.</div>
     <button class="btn block lg mt8" data-go>Open settings</button></div>`});
   $('[data-go]', sh.el).onclick = () => { sh.close(); try { window.ForgeAndroid.musicAccess(); } catch (e) {} };
