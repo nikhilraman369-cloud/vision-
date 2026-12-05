@@ -4,8 +4,9 @@
    rest = seconds between sets.  spr = seconds per rep for the work timer
    (gym default: 3 s down + 1 s up = 4 s).  sides = 2 → done on each side.
    Muscle: Schoenfeld 2016/2017 (2×/week, ~10 hard sets per muscle per week,
-   8–15 reps, 1–3 reps before failure), rest 2 min on big lifts (Schoenfeld
-   2016, Singer 2024). Tendons: heavy, slow or held loads of ~3 s per rep,
+   8–15 reps, 1–3 reps before failure). Rest is capped at 60 s by choice —
+   studies found longer rest gives a little more growth on big lifts
+   (Schoenfeld 2016, Singer 2024), so sets stay at the same count. Tendons: heavy, slow or held loads of ~3 s per rep,
    3×/week per tendon (Bohm 2015, Arampatzis 2007, Kongsgaard 2009).
    ===================================================================== */
 const START_DATE = '2026-12-05';
@@ -77,6 +78,8 @@ const T = {
     {ex:'db_bench', sets:3, lo:8, hi:12, rest:120}, {ex:'db_shoulder_press', sets:3, lo:10, hi:12, rest:120}, {ex:'pushup', sets:2, lo:6, hi:15, rest:90},
     {ex:'db_lateral_raise', sets:3, lo:12, hi:15, rest:60}, {ex:'overhead_cable_ext', sets:3, lo:10, hi:12, rest:60}, {ex:'cable_pushdown', sets:2, lo:12, hi:15, rest:60}]}
 };
+/* Rest is capped at 60 s (your choice). Big lifts are marked so they still get warm-up sets. */
+Object.values(T).forEach(t => t.items.forEach(it => { it.big = it.rest >= 120; it.rest = Math.min(60, it.rest); }));
 const DEFAULT_WEEK = {0:null, 1:'GA', 2:'LA', 3:'PA', 4:'GB', 5:'LB', 6:'PB'};
 const GYM_IDS = ['GA', 'LA', 'PA', 'GB', 'LB', 'PB'];
 /* Which home tendon block goes with which gym day, so every tendon is loaded hard 3× a week:
