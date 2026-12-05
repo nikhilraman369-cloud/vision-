@@ -121,8 +121,55 @@ html,body{font-feature-settings:"cv11","ss01","ss03";-webkit-font-smoothing:anti
 .lr-timer .tk{height:40px;padding:0 16px;border-radius:12px;background:rgba(225,215,255,.07);font-weight:750;font-size:14px}
 .lw-dots i{cursor:pointer;height:5px}
 .lw-foot .btn svg:last-child:not(:first-child){margin-left:2px}
+/* ---------- Intro ---------- */
+#intro{position:fixed;inset:0;z-index:9999;background:#09080C;overflow:hidden;touch-action:manipulation;-webkit-user-select:none;user-select:none;transition:opacity .85s ease}
+#intro.out{opacity:0;pointer-events:none}
+#intro canvas{position:absolute;inset:0;width:100%;height:100%}
+#intro .stg{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0 26px}
+#intro.shake .stg{animation:inShake .34s cubic-bezier(.36,.07,.19,.97)}
+@keyframes inShake{10%,90%{transform:translate(-1px,1px)}20%,80%{transform:translate(3px,-2px)}30%,50%,70%{transform:translate(-5px,2px)}40%,60%{transform:translate(5px,-1px)}}
+#intro .fl{position:absolute;inset:-20%;background:radial-gradient(circle at 50% 50%,rgba(240,234,255,.95),rgba(184,164,255,.45) 22%,rgba(184,164,255,0) 58%);opacity:0;pointer-events:none}
+#intro .fl.go{animation:inFlash .9s ease-out}
+@keyframes inFlash{0%{opacity:var(--a,1)}100%{opacity:0}}
+#intro .rg{position:absolute;left:50%;top:50%;width:46vmin;height:46vmin;margin:-23vmin 0 0 -23vmin;border-radius:50%;border:1.5px solid rgba(240,214,160,.75);box-shadow:0 0 24px rgba(184,164,255,.5),inset 0 0 24px rgba(184,164,255,.35);opacity:0;pointer-events:none}
+#intro .rg.go{animation:inRing 1.1s cubic-bezier(.15,.7,.25,1)}
+@keyframes inRing{0%{transform:scale(.15);opacity:1}100%{transform:scale(2.9);opacity:0}}
+#intro .brand{position:absolute;left:0;right:0;top:50%;margin-top:-34px;text-align:center;transition:transform .75s cubic-bezier(.65,0,.25,1),opacity .6s}
+#intro .brand.up{transform:translateY(-30vh) scale(.5)}
+#intro .bt{display:inline-block;font:600 38px/1.1 "Noto Serif",Georgia,"Times New Roman",serif;letter-spacing:.36em;padding-left:.36em;text-transform:uppercase;
+  background:linear-gradient(100deg,#8D78E0 0%,#E9E2FF 34%,#FFF4D8 46%,#F0D49A 50%,#FFF4D8 54%,#E9E2FF 66%,#8D78E0 100%);background-size:320% 100%;background-position:100% 0;
+  -webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent;opacity:0;filter:drop-shadow(0 0 18px rgba(184,164,255,.45))}
+#intro .brand.on .bt{animation:inSlam .5s cubic-bezier(.2,1.4,.35,1) forwards,inSweep 1.6s .15s ease-in-out forwards}
+@keyframes inSlam{0%{opacity:0;transform:scale(1.7);filter:blur(14px) drop-shadow(0 0 30px rgba(184,164,255,.9))}60%{opacity:1}100%{opacity:1;transform:scale(1);filter:blur(0) drop-shadow(0 0 18px rgba(184,164,255,.45))}}
+@keyframes inSweep{to{background-position:0 0}}
+#intro .orn{display:flex;align-items:center;justify-content:center;gap:10px;margin-top:14px;opacity:0}
+#intro .orn i{height:1px;width:0;background:linear-gradient(90deg,rgba(240,212,154,0),rgba(240,212,154,.85));transition:width .9s cubic-bezier(.2,.8,.2,1) .1s}
+#intro .orn i:last-child{background:linear-gradient(270deg,rgba(240,212,154,0),rgba(240,212,154,.85))}
+#intro .orn b{width:7px;height:7px;transform:rotate(45deg);background:#F0D49A;box-shadow:0 0 12px rgba(240,212,154,.8)}
+#intro .brand.on .orn{opacity:1}
+#intro .brand.on .orn i{width:76px}
+#intro .q{position:relative;max-width:560px;text-align:center;font:500 25px/1.42 "Noto Serif",Georgia,"Times New Roman",serif;color:#F3F1F8;letter-spacing:.005em;margin-top:2vh}
+#intro .q.long{font-size:22px}
+#intro .q::before{content:"";position:absolute;inset:-40% -20%;background:radial-gradient(ellipse at center,rgba(184,164,255,.28),rgba(184,164,255,0) 62%);opacity:0;z-index:-1;transition:opacity 1.2s}
+#intro .q.glow::before{animation:inGlow 1.8s ease-out forwards}
+@keyframes inGlow{0%{opacity:0}18%{opacity:1}100%{opacity:.45}}
+#intro .w{display:inline-block;white-space:nowrap}
+#intro .c{display:inline-block;opacity:0;transform:translateY(.3em) scale(1.18);filter:blur(5px);white-space:pre}
+#intro .c.on{animation:inChar .55s cubic-bezier(.2,.8,.2,1) forwards}
+@keyframes inChar{0%{opacity:0;transform:translateY(.3em) scale(1.18);filter:blur(5px);color:#E3D9FF;text-shadow:0 0 14px rgba(212,200,255,.95)}45%{opacity:1;color:#EFE9FF;text-shadow:0 0 12px rgba(212,200,255,.8)}100%{opacity:1;transform:none;filter:none;color:#F3F1F8;text-shadow:0 0 10px rgba(184,164,255,.25)}}
+#intro .au{display:flex;align-items:center;gap:12px;margin-top:26px;font:600 12px/1 system-ui,sans-serif;letter-spacing:.42em;padding-left:.42em;text-transform:uppercase;color:#D4C8FF;opacity:0}
+#intro .au i{height:1px;width:0;background:linear-gradient(90deg,rgba(240,212,154,0),rgba(240,212,154,.8));transition:width .8s cubic-bezier(.2,.8,.2,1)}
+#intro .au i:last-child{background:linear-gradient(270deg,rgba(240,212,154,0),rgba(240,212,154,.8))}
+#intro .au.on{opacity:1;transition:opacity .6s,letter-spacing 1.1s cubic-bezier(.2,.8,.2,1);letter-spacing:.3em}
+#intro .au.on i{width:36px}
+#intro .hint{position:absolute;left:0;right:0;bottom:calc(26px + env(safe-area-inset-bottom));text-align:center;font:600 11px/1 system-ui,sans-serif;letter-spacing:.24em;text-transform:uppercase;color:rgba(225,215,255,.32);opacity:0;transition:opacity .8s}
+#intro .hint.on{opacity:1}
+body.intro-on #app{opacity:0}
+body.intro-in #app{animation:appIn .9s cubic-bezier(.2,.8,.2,1)}
+@keyframes appIn{0%{opacity:0;transform:translateY(10px) scale(.985);filter:blur(4px)}100%{opacity:1;transform:none;filter:none}}
 </style>
-<body>
+<body class="intro-on">
+<div id="intro"></div>
 <div id="app">
   <main id="views">
     <section class="view" id="view-today" data-view="today"></section>

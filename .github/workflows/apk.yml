@@ -2,7 +2,7 @@ name: Build Last Ride APK
 on:
   push:
     branches: [ccr-65804414-3c55wf, main]
-    paths: ['index.html', 'android/**', '.github/workflows/apk.yml']
+    paths: ['index.html', 'intro.mp3', 'android/**', '.github/workflows/apk.yml']
   workflow_dispatch:
 permissions:
   contents: write

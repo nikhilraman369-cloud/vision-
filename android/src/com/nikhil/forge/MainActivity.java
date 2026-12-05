@@ -1,6 +1,12 @@
 package com.nikhil.forge;
 
 import android.app.Activity;
+import android.content.res.AssetFileDescriptor;
+import android.media.AudioFocusRequest;
+import android.media.MediaPlayer;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.content.ComponentName;
 import android.graphics.Bitmap;
 import android.media.MediaMetadata;
@@ -57,6 +63,10 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> fileCb;
     private WebChromeClient chrome;
     private ToneGenerator tone;
+    private MediaPlayer intro;
+    private AudioFocusRequest introFocus;
+    private long pausedAt = 0;
+    private final Handler ui = new Handler(Looper.getMainLooper());
 
     @Override
     protected void onCreate(Bundle state) {
@@ -87,7 +97,7 @@ public class MainActivity extends Activity {
                 if (p == null || p.equals("/")) p = "/index.html";
                 try {
                     InputStream in = getAssets().open(p.substring(1));
-                    String mime = p.endsWith(".html") ? "text/html" : p.endsWith(".js") ? "application/javascript" : "application/octet-stream";
+                    String mime = p.endsWith(".html") ? "text/html" : p.endsWith(".js") ? "application/javascript" : p.endsWith(".mp3") ? "audio/mpeg" : "application/octet-stream";
                     return new WebResourceResponse(mime, "utf-8", in);
                 } catch (IOException e) {
                     return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", new java.util.HashMap<String, String>(), null);
@@ -165,10 +175,66 @@ public class MainActivity extends Activity {
     }
 
     @Override
-    protected void onPause() { super.onPause(); web.onPause(); }
+    protected void onPause() { super.onPause(); web.onPause(); pausedAt = SystemClock.elapsedRealtime(); stopIntro(150); }
 
     @Override
-    protected void onResume() { super.onResume(); web.onResume(); }
+    protected void onResume() {
+        super.onResume();
+        web.onResume();
+        // Back after more than 10 minutes away: play the intro again.
+        if (pausedAt > 0 && SystemClock.elapsedRealtime() - pausedAt > 10 * 60 * 1000L)
+            web.evaluateJavascript("window.lrIntro&&lrIntro('resume')", null);
+        pausedAt = 0;
+    }
+
+    /** Intro music: played natively so other music only ducks for a moment instead of stopping. Main thread only. */
+    private void startIntro() {
+        stopIntro(0);
+        try {
+            AudioAttributes a = new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build();
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            introFocus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(a).build();
+            am.requestAudioFocus(introFocus);
+            AssetFileDescriptor fd = getAssets().openFd("intro.mp3");
+            final MediaPlayer m = new MediaPlayer();
+            m.setAudioAttributes(a);
+            m.setDataSource(fd.getFileDescriptor(), fd.getStartOffset(), fd.getLength());
+            fd.close();
+            m.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+                @Override public void onCompletion(MediaPlayer mp) { if (intro == mp) stopIntro(0); }
+            });
+            m.prepare();
+            m.start();
+            intro = m;
+        } catch (Exception e) { stopIntro(0); }
+    }
+
+    private void stopIntro(int fadeMs) {
+        final MediaPlayer m = intro;
+        intro = null;
+        if (m != null) {
+            if (fadeMs <= 0) { try { m.release(); } catch (Exception ignored) { } }
+            else {
+                final int steps = Math.max(1, fadeMs / 30);
+                for (int i = 1; i <= steps; i++) {
+                    final int k = i;
+                    ui.postDelayed(new Runnable() {
+                        @Override public void run() {
+                            try {
+                                if (k < steps) { float v = 1f - (float) k / steps; m.setVolume(v, v); }
+                                else m.release();
+                            } catch (Exception ignored) { }
+                        }
+                    }, (long) k * 30);
+                }
+            }
+        }
+        if (introFocus != null) {
+            try { ((AudioManager) getSystemService(Context.AUDIO_SERVICE)).abandonAudioFocusRequest(introFocus); } catch (Exception ignored) { }
+            introFocus = null;
+        }
+    }
 
     private static String readFile(File f) {
         try {
@@ -432,5 +498,18 @@ public class MainActivity extends Activity {
                 }
             });
         }
+
+        @JavascriptInterface
+        public void introPlay() { ui.post(new Runnable() { @Override public void run() { startIntro(); } }); }
+
+        /** Playback position of the intro in ms, or -1 when it is not playing (yet). */
+        @JavascriptInterface
+        public int introPos() {
+            MediaPlayer m = intro;
+            try { return m != null && m.isPlaying() ? m.getCurrentPosition() : -1; } catch (Exception e) { return -1; }
+        }
+
+        @JavascriptInterface
+        public void introStop(final int fadeMs) { ui.post(new Runnable() { @Override public void run() { stopIntro(fadeMs); } }); }
     }
 }

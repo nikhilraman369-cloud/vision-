@@ -9,8 +9,9 @@ CODE="${VERSION_CODE:-1}"
 echo "build-tools: $BT  platform: $PLAT  versionCode: $CODE"
 rm -rf build && mkdir -p build/classes build/assets
 cp ../index.html build/assets/index.html
+cp ../intro.mp3 build/assets/intro.mp3
 "$BT/aapt2" compile --dir res -o build/res.zip
-"$BT/aapt2" link -o build/base.apk -I "$PLAT" --manifest AndroidManifest.xml -A build/assets build/res.zip \
+"$BT/aapt2" link -o build/base.apk -I "$PLAT" --manifest AndroidManifest.xml -A build/assets -0 mp3 build/res.zip \
   --min-sdk-version 26 --target-sdk-version 34 --version-code "$CODE" --version-name "1.0.$CODE"
 javac --release 8 -nowarn -classpath "$PLAT" -d build/classes $(find src -name '*.java')
 "$BT/d8" --min-api 26 --lib "$PLAT" --output build $(find build/classes -name '*.class')
