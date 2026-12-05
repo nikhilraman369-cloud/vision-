@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds FORGE.apk from ../index.html using the Android SDK on the build machine (no Gradle needed).
+# Builds TheLastRide.apk from ../index.html using the Android SDK on the build machine (no Gradle needed).
 set -euo pipefail
 cd "$(dirname "$0")"
 SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
@@ -23,5 +23,5 @@ else
   keytool -genkeypair -keystore build/key.jks -storepass "${KEY_PASS:=forgekey}" -keypass "$KEY_PASS" -alias forge \
     -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=FORGE" >/dev/null
 fi
-"$BT/apksigner" sign --ks build/key.jks --ks-pass "pass:${KEY_PASS:-forgekey}" --ks-key-alias forge --out ../FORGE.apk build/aligned.apk
-"$BT/apksigner" verify ../FORGE.apk && ls -la ../FORGE.apk
+"$BT/apksigner" sign --ks build/key.jks --ks-pass "pass:${KEY_PASS:-forgekey}" --ks-key-alias forge --out ../TheLastRide.apk build/aligned.apk
+"$BT/apksigner" verify ../TheLastRide.apk && ls -la ../TheLastRide.apk

@@ -1,0 +1,67 @@
+<style>
+/* ---------- THE LAST RIDE: minimal layer ---------- */
+#tabbar{grid-template-columns:repeat(3,1fr)}
+.tab{font-size:11.5px}
+.lr-head{margin:8px 4px 22px}
+.lr-brand{font-size:12px;font-weight:900;letter-spacing:.22em;color:var(--accent)}
+.lr-date{font-size:26px;font-weight:850;letter-spacing:-.03em;margin-top:6px;line-height:1.15}
+.lr-head .lr-date{font-size:26px}
+.lr-count{color:var(--text-2);font-size:14px;margin-top:6px}
+.lr-card{border-radius:26px;padding:22px 20px;margin-bottom:14px;border:1px solid var(--line);background:var(--card);position:relative;overflow:hidden}
+.lr-card.a{background:linear-gradient(160deg,rgba(51,140,237,.18),rgba(51,140,237,0) 60%),var(--card)}
+.lr-card.b{background:linear-gradient(160deg,rgba(255,106,31,.2),rgba(255,106,31,0) 60%),var(--card)}
+.lr-card.done{background:linear-gradient(160deg,rgba(83,197,86,.16),rgba(83,197,86,0) 60%),var(--card)}
+.lr-card.rest{background:var(--card)}
+.lr-tag{font-size:11.5px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:var(--text-3)}
+.lr-name{font-size:30px;font-weight:900;letter-spacing:-.035em;margin-top:6px;line-height:1.05}
+.lr-meta{color:var(--text-2);font-size:14px;margin-top:6px}
+.lr-done{display:inline-flex;align-items:center;gap:8px;margin-top:16px;font-weight:800;color:var(--good)}
+.lr-resume{width:100%;display:flex;align-items:center;gap:10px;padding:16px 18px;margin-bottom:14px;border-radius:18px;background:var(--accent);color:var(--ink-on-accent);font-weight:800;font-size:16px}
+.lr-list{background:var(--card);border:1px solid var(--line);border-radius:22px;overflow:hidden}
+.lr-row{display:flex;align-items:center;gap:14px;padding:16px;width:100%;text-align:left;position:relative}
+.lr-row + .lr-row::before{content:"";position:absolute;top:0;left:16px;right:0;height:1px;background:var(--line)}
+.lr-row.today{background:var(--accent-soft)}
+.lr-day{width:44px;font-weight:900;font-size:15px;color:var(--text-2)}
+.lr-row.today .lr-day{color:var(--accent-2)}
+.lr-rname{font-weight:750;font-size:16px}
+.lr-rmeta{font-size:13px;color:var(--text-2);margin-top:2px}
+.lr-pill{font-size:11px;font-weight:800;color:var(--ink-on-accent);background:var(--accent);padding:3px 9px;border-radius:99px}
+.lr-num{width:28px;height:28px;border-radius:9px;background:var(--card-3);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:13px;flex:none}
+.lr-sec{font-size:12px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--text-3);margin:22px 4px 8px}
+.lr-why{font-size:14px;color:var(--text-2);line-height:1.5;margin:0 4px 12px}
+.lr-box{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:16px}
+.lr-box.accent{background:linear-gradient(180deg,rgba(255,106,31,.1),transparent 70%),var(--card);border-color:var(--accent-line)}
+.lr-hday{margin-bottom:4px}
+.lr-hdate{font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--text-3);padding:14px 16px 0}
+.lr-list .lr-hday + .lr-hday{border-top:1px solid var(--line)}
+.lr-empty{color:var(--text-2);text-align:center;padding:60px 20px;font-size:15px}
+.lr-link{display:block;margin:26px auto 0;color:var(--text-3);font-size:13px;text-decoration:underline}
+.lr-live{display:flex;flex-direction:column;gap:16px;padding-top:6px}
+.lr-exname{font-size:28px;font-weight:900;letter-spacing:-.03em;line-height:1.1}
+.lr-target{font-size:17px;font-weight:750;margin-top:-8px}
+.lr-cues{display:flex;flex-direction:column;gap:8px}
+.lr-step{flex:1;display:flex;align-items:center;gap:6px;background:var(--card-2);border:1px solid var(--line);border-radius:16px;padding:6px}
+.lr-step .sb{width:48px;height:48px;border-radius:13px;background:var(--card-3);display:flex;align-items:center;justify-content:center}
+.lr-step .v{font-size:26px;font-weight:850;letter-spacing:-.03em;line-height:1}
+.lr-step .u{font-size:11.5px;color:var(--text-2);font-weight:600;margin-top:3px}
+.lw-foot .btn.grow{flex:1}
+</style>
+<body>
+<div id="app">
+  <main id="views">
+    <section class="view" id="view-today" data-view="today"></section>
+    <section class="view" id="view-week" data-view="week"></section>
+    <section class="view" id="view-history" data-view="history"></section>
+  </main>
+  <nav id="tabbar" aria-label="Main">
+    <button class="tab" data-tab="today"><span data-ic="today"></span>Today</button>
+    <button class="tab" data-tab="week"><span data-ic="cal"></span>Week</button>
+    <button class="tab" data-tab="history"><span data-ic="list"></span>History</button>
+  </nav>
+</div>
+<div id="layers"></div>
+<div id="toasts"></div>
+<canvas id="confetti"></canvas>
+<script>
+"use strict";
+const SET = {sound:true, haptics:true};
