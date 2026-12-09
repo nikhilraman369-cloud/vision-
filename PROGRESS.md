@@ -122,3 +122,9 @@ Spec: `core/src/test/resources/category_a_corpus.txt` (217 phrases, English + Hi
 - Settings → Voice & conversation: Strong/Cute, voice picker, ▶ Hear it, online voice / online conversation switches.
 - API shapes taken from the official `sarvamai` SDK 1.1.22 (docs site unreachable from the build sandbox); not yet tried against the live API.
 - Tests: `TalkTest` (streaming order, history, commands never go to chat, failure fallback, speakable text).
+
+## 3.0.0 — NEXUS 3: superpowers + new look (all free, on-device)
+- Rewind (screen memory, 7 days, private screens never stored), Feel who it is (per-person vibration), Doomscroll Breaker (nudge, then pull out), Next Move (habit prediction chips), How was my day (recap), SOS shake (countdown → SMS + location).
+- Includes 2.14's 10 everyday helpers (numbers, contacts, missed calls, caller announce + answer, calendar, screen time, location, earbuds briefing, summarize, read aloud).
+- New main screen: living animated core (idle / listening ripples / thinking spin / speaking waveform), glass chips, animated chat bubbles.
+- COMMANDS.md: everything you can say. Tests: SuperpowersTest, EverydayTest, everyday_helpers.txt.

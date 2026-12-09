@@ -61,7 +61,104 @@ internal class FixedTasks(
 
     // ------------------------------------------------------------ clause rules
 
-    fun clause(c: String): List<Command>? = english(c) ?: fixedClause(c)
+    fun clause(c: String): List<Command>? = helpers(c) ?: english(c) ?: fixedClause(c)
+
+    // ------------------------------------------------------------ everyday helpers (2.14)
+
+    private val PHONE = "(\\+?\\d[\\d -]{8,15}\\d)"
+    private val THIS_NUMBER = "(?:this|that|the) (?:phone )?number(?: on (?:the |my )?screen)?"
+    private fun digits(s: String) = s.filter { it.isDigit() || it == '+' }.takeIf { d -> d.count(Char::isDigit) in 10..13 }
+
+    private val WHEN_WORD = "(today|yesterday|earlier|earlier today|this morning|last night|tonight|recently|this week)"
+    private fun dayOf(w: String): Int? = when (w.lowercase()) { "yesterday", "last night" -> -1; "today", "earlier today", "this morning", "tonight" -> 0; else -> null }
+
+    /** NEXUS 3: Rewind, day recap, feel who it is. */
+    private fun superpowers(c: String): List<Command>? {
+        val seen = "(?:saw|seen|was looking at|looked at|read|was reading|was watching|watched|came across|noticed)"
+        fun rewind(q: String, w: String, app: String?) = listOf(Command.Rewind(clean(q.replace(rx("^(?:name of (?:the |that )?)"), "")), null, dayOf(w), clean(app)))
+        rx("^what(?:'s| is| was) (?:that|the|this) (.+?) (?:i|that i|which i) $seen(?: (?:on|in) (.+?))?(?: $WHEN_WORD)?(?: (?:on|in) (.+?))?\\??$").matchEntire(c)?.let { m ->
+            return rewind(m.groupValues[1], m.groupValues[3], m.groupValues[2].ifBlank { m.groupValues[4] }.ifBlank { null })
+        }
+        rx("^where did i (?:see|read|notice|come across) (.+?)(?: $WHEN_WORD)?\\??$").matchEntire(c)?.let { m -> return rewind(m.groupValues[1], m.groupValues[2], null) }
+        rx("^(?:rewind|search (?:my )?(?:screen )?(?:history|memory)|find (?:it )?in my (?:screen )?(?:history|memory)|search what i saw|did i see)(?: for| about)? (.+?)(?: $WHEN_WORD)?\\??$").matchEntire(c)?.let { m -> return rewind(m.groupValues[1], m.groupValues[2], null) }
+        rx("^what was i (?:looking at|doing|reading|watching|on) (\\d+|an?|one|two|three|half an) (minutes?|hours?) ago\\??$").matchEntire(c)?.let { m ->
+            val n = when (m.groupValues[1].lowercase()) { "a", "an", "one" -> 1.0; "two" -> 2.0; "three" -> 3.0; "half an" -> 0.5; else -> m.groupValues[1].toDouble() }
+            return listOf(Command.Rewind(null, (n * if (m.groupValues[2].startsWith("hour")) 60 else 1).toInt()))
+        }
+        if (rx("^(?:forget|clear|delete|erase|wipe) (?:my |the )?(?:screen history|rewind|screen memory|rewind history|everything you saw)$").matches(c)) return listOf(Command.ClearRewind)
+        if (rx("^(?:how was my day|how(?:'s| is) my day (?:going|been)|what did i do today|recap(?: my day)?|(?:give me )?(?:a |my )?(?:day|daily) recap|summari[sz]e my day|my day so far|how did today go)\\??$").matches(c)) return listOf(Command.DayRecap)
+        rx("^(?:what|how) does (.+?) (?:feel|vibrate|buzz) like\\??$|^(?:play|show|let me feel|teach me) (.+?)(?:'s|s) (?:vibration|buzz|pattern|signature)$").matchEntire(c)?.let { m ->
+            return listOf(Command.FeelWho(m.groupValues[1].ifBlank { m.groupValues[2] }.trim()))
+        }
+        return null
+    }
+
+    private fun helpers(c: String): List<Command>? {
+        superpowers(c)?.let { return it }
+        // WhatsApp a number that isn't saved / the number on screen
+        rx("^(?:whats ?app|message|msg|text|ping) $PHONE(?:,? (?:saying|that says|that|:)? ?(.+))?$").matchEntire(c)?.let { m ->
+            val n = digits(m.groupValues[1]) ?: return@let
+            return listOf(Command.SendMessage(n, clean(m.groupValues[2]), "whatsapp"))
+        }
+        rx("^(?:send (?:a )?(?:whats ?app|message|msg|text) to|whats ?app|message|msg|text) $THIS_NUMBER(?:,? (?:saying|that says|that|:)? ?(.+))?$").matchEntire(c)?.let { m ->
+            return listOf(Command.SendMessage(IntentParser.SCREEN_NUMBER, clean(m.groupValues[1]), "whatsapp"))
+        }
+        rx("^(?:whats ?app |video |voice )?(?:call|dial|ring) $THIS_NUMBER(?: on whats ?app)?$").matchEntire(c)?.let {
+            val wa = rx("whats ?app|video|voice").containsMatchIn(c)
+            return listOf(Command.Call(null, IntentParser.SCREEN_NUMBER, app = if (wa) "whatsapp" else null, video = rx("\\bvideo\\b").containsMatchIn(c)))
+        }
+        // Save a contact
+        rx("^(?:save|add|store) (?:the |this |that )?(?:number |contact )?($PHONE|this number|that number|the number)(?: (?:to|in) (?:my )?contacts)?(?: (?:as|under|for|with the name|named|called) (.+))?$").matchEntire(c)?.let { m ->
+            val n = if (rx("number$").containsMatchIn(m.groupValues[1])) IntentParser.SCREEN_NUMBER else digits(m.groupValues[1]) ?: return@let
+            return listOf(Command.SaveContact(clean(m.groupValues[3]), n))
+        }
+        rx("^(?:save|add) (?:a )?(?:new )?(?:contact )?(.+?)(?:'s number)?,? $PHONE(?: (?:to|in) (?:my )?contacts)?$").matchEntire(c)?.let { m ->
+            val n = digits(m.groupValues[2]) ?: return@let
+            return listOf(Command.SaveContact(clean(m.groupValues[1].replace(rx("^(?:as|named|called)\\s+"), "")), n))
+        }
+        // Missed calls, call back
+        if (rx("^(?:who (?:called|rang|was calling)(?: me)?(?: today| recently| just now)?|did (?:anyone|anybody|somebody|someone) call(?: me)?(?: today)?|(?:any |my |show (?:me )?(?:my )?|read (?:me )?(?:my )?|check (?:my )?)?missed calls?(?: today)?|(?:have i|did i) (?:miss|missed) (?:any )?calls?(?: today)?|kisne call kiya(?: tha)?)\\??$").matches(c)) return listOf(Command.MissedCalls)
+        if (rx("^(?:call (?:them|him|her|that person|whoever (?:it was|called)) back|call back|return (?:the|that|their|his|her|my last missed) call|call back (?:the )?last (?:missed )?(?:call|caller|number)|call the last (?:missed )?(?:caller|number))$").matches(c)) return listOf(Command.CallBack())
+        rx("^call (.+?) back$").matchEntire(c)?.let { m -> if (!rx("^(?:them|him|her)$").matches(m.groupValues[1])) return listOf(Command.CallBack(m.groupValues[1].trim())) }
+        // Answer / decline the ringing call
+        if (rx("^(?:answer|pick up|pick it up|answer it|answer the (?:call|phone)|accept the call|take the call|attend the call|receive the call|call uthao|uthao|utha lo)$").matches(c)) return listOf(Command.AnswerCall(true))
+        if (rx("^(?:decline|reject|decline it|reject it|decline the call|reject the call|ignore the call|don'?t answer|mat uthao)$").matches(c)) return listOf(Command.AnswerCall(false))
+        // Calendar
+        if (rx("^(?:what(?:'s| is) (?:my )?next (?:meeting|event|class|appointment|lecture|thing on my calendar)|what(?:'s| is) next on my (?:calendar|schedule|agenda)|when(?:'s| is) my next (?:meeting|class|event|lecture|appointment)|next (?:meeting|class|event))\\??$").matches(c)) return listOf(Command.Agenda("next"))
+        rx("^(?:what(?:'s| is) (?:on )?(?:my )?(?:calendar|schedule|agenda)(?: for| like)? ?(today|tomorrow)?|what(?:'s| is) on (?:my calendar )?(today|tomorrow)|what do i have (?:on )?(today|tomorrow)|what(?:'s| is) my (?:day|plan) (?:like )?(today|tomorrow)?|(?:read|show|tell)(?: me)? my (?:calendar|agenda|schedule)(?: for)? ?(today|tomorrow)?|(?:any|do i have any) (?:meetings|events|classes|lectures) (today|tomorrow)|(?:my )?(?:calendar|agenda) (today|tomorrow))\\??$").matchEntire(c)?.let { m ->
+            val day = (1..7).map { m.groupValues[it] }.firstOrNull { it.isNotBlank() }?.lowercase() ?: "today"
+            return listOf(Command.Agenda(day))
+        }
+        rx("^(?:am i|will i be|are we) (?:free|available)(?: (today|tomorrow))? (?:at|around|by) (.+?)(?: (today|tomorrow))?\\??$").matchEntire(c)?.let { m ->
+            val k = clockOf(m.groupValues[2]) ?: return@let
+            val tomorrow = (m.groupValues[1] + m.groupValues[3]).lowercase().contains("tomorrow")
+            return listOf(Command.FreeAt(tomorrow, k.hour, k.minute, k.exact))
+        }
+        rx("^(?:am i|will i be) (?:free|busy)(?: (today|tomorrow))?\\??$").matchEntire(c)?.let { m -> return listOf(Command.Agenda(m.groupValues[1].ifBlank { "today" }.lowercase())) }
+        if (rx("^(?:join|open|start|get me into)(?: my| the| this)?(?: next| current| upcoming)? (?:meeting|google meet|meet|zoom(?: call| meeting)?|teams(?: call| meeting)?|online class|class|lecture|video meeting)(?: link)?(?: now)?$|^open (?:my |the )?meeting link$").matches(c)) return listOf(Command.JoinMeeting)
+        // Screen time
+        rx("^how (?:long|much time|much) (?:was i|have i been|did i spend|did i use|i spent|have i spent|did i waste|have i wasted)(?: on| using| in| scrolling)? (.+?)(?: (today|this week|so far(?: today)?|yesterday))?\\??$").matchEntire(c)?.let { m ->
+            val app = m.groupValues[1].trim().replace(rx("^(?:the |my )"), "")
+            val week = m.groupValues[2].lowercase() == "this week"
+            return listOf(Command.ScreenTime(if (rx("^(?:phone|my phone|the phone|mobile|screen)$").matches(app)) null else app, if (week) 7 else 1))
+        }
+        rx("^(?:what(?:'s| is) |show(?: me)? |tell me |check )?(?:my )?screen ?time(?: (today|this week))?\\??$|^(?:which|what) apps? (?:did i use|have i used|do i use) (?:the )?most(?: (today|this week))?\\??$|^how much (?:time )?(?:have i|did i) (?:use|used|spend|spent)(?: on)? (?:my |the )?phone(?: (today|this week))?\\??$").matchEntire(c)?.let { m ->
+            val week = (1..3).any { m.groupValues[it].lowercase() == "this week" }
+            return listOf(Command.ScreenTime(null, if (week) 7 else 1))
+        }
+        // Send my location
+        rx("^(?:send|share|whats ?app|text) (?:my )?(?:current |live |exact )?location (?:to|with) (.+)$").matchEntire(c)?.let { m -> return listOf(Command.SendLocation(stripArticles(m.groupValues[1]))) }
+        rx("^(?:send|share|tell|show) (.+?) (?:my (?:current |live )?location|where i am)$").matchEntire(c)?.let { m -> return listOf(Command.SendLocation(stripArticles(m.groupValues[1]))) }
+        // Summarize the screen / catch up on a chat
+        if (rx("^(?:catch me up|fill me in|bring me up to speed)(?: on)?(?: (?:this|the|what'?s (?:happening|going on) in this))?(?: chat| group| conversation| thread)?$|^what (?:did|have) (?:they|people|everyone|the group) (?:say|said|been saying|been talking about)(?: here| in (?:this|the) (?:group|chat))?\\??$|^what(?:'s| is| are) (?:they|people|everyone) (?:talking|saying) about(?: here| in (?:this|the) (?:group|chat))?\\??$").matches(c)) return listOf(Command.Summarize(chat = true))
+        rx("^(?:summari[sz]e|sum up|give me (?:a |the )?(?:summary|gist|tldr) of|tl ?;? ?dr)(?: (?:this|it|that|the|this whole))?(?: (page|chat|article|screen|email|mail|message|messages|group|conversation|post|thread|document|doc|pdf|news|story|website|site|notification))?(?: for me)?$|^(?:tl ?;? ?dr|give me (?:a|the) (?:summary|gist|short version)|what(?:'s| is) (?:this|the) (page|article|chat|email|post|story|document|thread) about)\\??$").matchEntire(c)?.let { m ->
+            val what = (m.groupValues[1] + m.groupValues[2]).lowercase()
+            return listOf(Command.Summarize(chat = what in setOf("chat", "group", "conversation", "messages", "thread")))
+        }
+        // Read the page aloud
+        if (rx("^(?:read|read out|narrate) (?:this|it|the|this whole|the whole)? ?(?:page|article|post|story|chapter|email|mail|text|document|doc|thing|blog|news)?(?: out)? ?(?:to me|for me|out loud|aloud)(?: please)?$|^read (?:this|the|me the|me this) (?:page|article|post|story|chapter|document|email|mail|blog|news)(?: out)?(?: to me| for me| out loud| aloud)?$|^read (?:it |this )?(?:out loud|aloud)(?: to me)?$|^read to me$").matches(c)) return listOf(Command.ReadAloud)
+        return null
+    }
 
     /** Run on each clause before any rule, so every rule sees the plain form. */
     fun rewrite(c: String): String = englishRewrite(c)

@@ -104,7 +104,7 @@ class IntentParserTest {
 
     @Test fun screen() {
         assertEquals(listOf<Command>(Command.DescribeScreen), cmds("What is currently on my screen?"))
-        assertEquals(listOf<Command>(Command.ReadScreen), cmds("Read this page"))
+        assertEquals(listOf<Command>(Command.ReadAloud), cmds("Read this page"))
         assertEquals(listOf<Command>(Command.FindOnScreen("search option")), cmds("Find the search option"))
         assertEquals(listOf<Command>(Command.OpenResult(2)), cmds("Open the second result"))
         assertEquals(listOf<Command>(Command.Scroll(Direction.DOWN)), cmds("Scroll down"))

@@ -15,6 +15,10 @@ data class PhoneNotification(
     val key: String = "$packageName:$postedAtMs",
 )
 
+/** One call-log row. [type]: "missed" | "incoming" | "outgoing" | "rejected". */
+data class CallEntry(val name: String?, val number: String, val type: String, val timeMs: Long)
+data class CalEvent(val title: String, val beginMs: Long, val endMs: Long, val location: String? = null, val description: String? = null, val allDay: Boolean = false)
+
 data class FileItem(val name: String, val path: String, val mimeType: String?, val modifiedMs: Long, val sizeBytes: Long)
 
 enum class SystemSetting { WIFI, BLUETOOTH, FLASHLIGHT, MOBILE_DATA, AIRPLANE_MODE, DO_NOT_DISTURB, AUTO_ROTATE, LOCATION, HOTSPOT, DARK_MODE }
@@ -83,6 +87,17 @@ interface SystemActions {
      * (the same thing the Contacts app's WhatsApp buttons use). null = this contact has no WhatsApp entry.
      */
     suspend fun whatsappCall(contactId: String, number: String?, video: Boolean): SysResult? = null
+    // ---- everyday helpers. null = the permission isn't granted (NEXUS then says which one).
+    suspend fun callLog(limit: Int = 30): List<CallEntry>? = null
+    suspend fun calendarEvents(fromMs: Long, toMs: Long): List<CalEvent>? = null
+    /** Foreground time per package, in ms. */
+    suspend fun appUsage(fromMs: Long, toMs: Long): Map<String, Long>? = null
+    /** (latitude, longitude), or null. */
+    suspend fun currentLocation(): Pair<Double, Double>? = null
+    suspend fun saveContact(name: String?, number: String?): SysResult = SysResult.Failed("Contacts aren't available.")
+    suspend fun answerCall(accept: Boolean): SysResult = SysResult.Failed("There's no call to answer.")
+    /** Play a vibration pattern (off/on ms pairs). */
+    fun vibrate(pattern: LongArray) {}
     /** Short haptic patterns for silent feedback. */
     fun haptic(kind: String) {}
     suspend fun batteryPercent(): Int?

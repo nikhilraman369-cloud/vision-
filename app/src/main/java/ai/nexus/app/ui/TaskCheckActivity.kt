@@ -94,6 +94,13 @@ class TaskCheckActivity : AppCompatActivity() {
             r += Triple("Camera", handles(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)), "No camera app found.")
             val torch = runCatching { getSystemService(CameraManager::class.java)!!.let { cm -> cm.cameraIdList.any { cm.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true } } }.getOrDefault(false)
             r += Triple("Flashlight", torch, "No flash found.")
+            // Everyday helpers (2.14)
+            r += Triple("Call log (missed calls, call back)", granted(Manifest.permission.READ_CALL_LOG), "Tap \"Grant permissions\".")
+            r += Triple("Phone state (caller announced)", granted(Manifest.permission.READ_PHONE_STATE), "Tap \"Grant permissions\".")
+            r += Triple("Calendar (agenda, join meeting, briefing)", granted(Manifest.permission.READ_CALENDAR), "Tap \"Grant permissions\".")
+            r += Triple("Location (send my location)", granted(Manifest.permission.ACCESS_FINE_LOCATION) || granted(Manifest.permission.ACCESS_COARSE_LOCATION), "Tap \"Grant permissions\".")
+            r += Triple("Usage access (screen time)", app.systemActions.hasUsageAccess(), "Tap \"Grant permissions\", then switch NEXUS on in the Usage access list.")
+            r += Triple("Online conversation (summaries)", app.nexus.talker != null, "Settings → Voice & conversation → Online conversation, plus the Sarvam key.")
             results.clear(); results += r
             render()
         }
@@ -122,6 +129,7 @@ class TaskCheckActivity : AppCompatActivity() {
             row.addView(button("Check again") { runChecks() }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(6) })
             row.addView(button("Copy results", Ui.USER) { copy() }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(row, Ui.matchWrap().apply { topMargin = dp(12) })
+            addView(button("Grant permissions") { grant() }, Ui.matchWrap().apply { topMargin = dp(6) })
             addView(button("Open permissions", Ui.BG) { startActivity(Intent(this@TaskCheckActivity, PanelActivity::class.java).putExtra("section", "permissions")) }, Ui.matchWrap().apply { topMargin = dp(6) })
         }
 
@@ -151,6 +159,14 @@ class TaskCheckActivity : AppCompatActivity() {
                 "Flashlight off" to { "torch off" },
                 "Camera" to { "open camera" },
                 "Selfie camera" to { "take a selfie" },
+                "Who called me?" to { "who called me" },
+                "What's next on my calendar?" to { "what's my next meeting" },
+                "Today's calendar" to { "what's on my calendar today" },
+                "Screen time today" to { "what's my screen time" },
+                "Send my location (to the name above)" to { who()?.let { "send my location to $it" } },
+                "Earbuds briefing (say it now)" to { null.also { lifecycleScope.launch { app.voice.speak(app.nexus.briefingText()) } } ?: "" },
+                "Summarize this screen" to { "summarize this" },
+                "Read this page aloud (say stop to end)" to { "read this to me" },
             )
             for ((title, phrase) in tests) {
                 addView(button("▶  $title", Ui.BG) {
@@ -160,6 +176,22 @@ class TaskCheckActivity : AppCompatActivity() {
                 }.apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }, Ui.matchWrap().apply { topMargin = dp(6) })
             }
         }
+    }
+
+    /** Ask for the runtime permissions the everyday helpers need, then open Usage access if it's still off. */
+    private fun grant() {
+        val need = listOf(Manifest.permission.READ_CALL_LOG, Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_CALENDAR,
+            Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.READ_CONTACTS,
+            Manifest.permission.CALL_PHONE, Manifest.permission.ANSWER_PHONE_CALLS).filter { !granted(it) }
+        if (need.isNotEmpty()) requestPermissions(need.toTypedArray(), 7)
+        else if (!app.systemActions.hasUsageAccess()) startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+        else Toast.makeText(this, "Everything is already allowed", Toast.LENGTH_SHORT).show()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 7 && !app.systemActions.hasUsageAccess()) startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+        runChecks()
     }
 
     private fun copy() {

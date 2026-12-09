@@ -131,6 +131,32 @@ sealed interface Command {
     data object ListScheduled : Command
     /** Cancel scheduled actions matching [what] (null = all). */
     data class CancelScheduled(val what: String?) : Command
+    // ---- everyday helpers (2.14)
+    /** Open the phone's new-contact form, filled in. null number = the number on screen. */
+    data class SaveContact(val name: String?, val number: String?) : Command
+    data object MissedCalls : Command
+    /** Call back the last missed caller (or [contact]'s last call). */
+    data class CallBack(val contact: String? = null) : Command
+    /** Answer or decline the ringing call (phone or WhatsApp). */
+    data class AnswerCall(val accept: Boolean) : Command
+    /** "next" | "today" | "tomorrow" */
+    data class Agenda(val day: String = "today") : Command
+    data class FreeAt(val tomorrow: Boolean, val hour: Int, val minute: Int, val exact: Boolean = true) : Command
+    data object JoinMeeting : Command
+    /** [app] null = whole phone. */
+    data class ScreenTime(val app: String?, val days: Int = 1) : Command
+    data class SendLocation(val contact: String) : Command
+    /** Summarize what's on screen; [chat] = it's a conversation, gather a bit more of it. */
+    data class Summarize(val chat: Boolean = false) : Command
+    /** Read the page aloud, scrolling, until "stop". */
+    data object ReadAloud : Command
+    // ---- NEXUS 3 superpowers
+    /** "What was that café I saw yesterday?" – search what was on screen. [app] narrows to one app. */
+    data class Rewind(val query: String?, val minutesAgo: Int? = null, val dayOffset: Int? = null, val app: String? = null) : Command
+    data object ClearRewind : Command
+    data object DayRecap : Command
+    /** Play the vibration that means [name]. */
+    data class FeelWho(val name: String) : Command
     /** A question or conversation – answered, not executed. */
     data class Chat(val text: String) : Command
     /** A phone task the rule-based parser could not break down – handed to the LLM agent. */

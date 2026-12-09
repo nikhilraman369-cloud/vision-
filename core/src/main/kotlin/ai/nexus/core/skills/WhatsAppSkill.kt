@@ -34,6 +34,11 @@ class WhatsAppSkill : AppSkill {
      * success only when the call screen is really showing.
      */
     private suspend fun call(cmd: Command.Call, env: SkillEnv): Outcome {
+        cmd.number?.let { n ->
+            val opened = openChat(n, env, null)
+            if (opened !is Outcome.Success) return opened
+            return pressCall(env, ai.nexus.core.life.Everyday.spokenNumber(n), cmd.video)
+        }
         val name = (if (cmd.contact == IntentParser.SAME_CONTACT) env.ctx.currentContactName else cmd.contact) ?: env.ctx.currentContactName
             ?: return Outcome.Asked("Who should I call on WhatsApp?")
         val kind = if (cmd.video) "video" else "voice"
@@ -142,6 +147,18 @@ class WhatsAppSkill : AppSkill {
         val ops = env.ops
         val name = (if (nameIn == IntentParser.SAME_CONTACT) env.ctx.currentContactName else nameIn)
             ?: return Outcome.Asked("Whose chat should I open?")
+        // A phone number (saved or not): WhatsApp's own click-to-chat link opens it directly.
+        val digits = name.filter { it.isDigit() }
+        if (digits.length in 10..13 && name.none { it.isLetter() }) {
+            val full = if (digits.length == 10) "91$digits" else digits
+            val url = "https://wa.me/$full" + (prefill?.let { "?text=" + URLEncoder.encode(it, "UTF-8").replace("+", "%20") } ?: "")
+            if (!env.device.openUri(url, pkg(env))) return Outcome.Failed("WhatsApp didn't open.")
+            val chat = ops.waitFor(7000) { it.packageName in packages && ops.kind(it) == ScreenKind.WA_CHAT }
+                ?: return Outcome.Failed("WhatsApp didn't open a chat for ${ai.nexus.core.life.Everyday.spokenNumber(digits)}. The number may not be on WhatsApp.", blocking = false)
+            env.ctx.currentContactName = chatTitle(chat) ?: digits
+            env.ctx.currentChatApp = pkg(env)
+            return Outcome.Success()
+        }
 
         when (val lookup = env.contacts(name)) {
             is ContactLookup.Ambiguous -> return Outcome.Asked(

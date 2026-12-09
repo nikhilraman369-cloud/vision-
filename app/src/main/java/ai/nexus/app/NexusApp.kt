@@ -1,5 +1,6 @@
 package ai.nexus.app
 
+import kotlinx.coroutines.flow.first
 import android.app.Application
 import android.content.Context
 import android.content.Intent
@@ -107,6 +108,13 @@ class NexusApp : Application() {
         voice.cloudVoice = ai.nexus.app.voice.SarvamVoice(this)
         voice.cloudVoiceOn = { ai.nexus.app.voice.Persona.onlineVoice(this) }
         refreshTalker()
+        nexus.waitForSpeech = {
+            kotlinx.coroutines.withTimeoutOrNull(4000) { voice.state.first { it == ai.nexus.app.voice.VoiceState.SPEAKING } }
+            kotlinx.coroutines.withTimeoutOrNull(180_000) { voice.state.first { it != ai.nexus.app.voice.VoiceState.SPEAKING } }
+        }
+        watchEarbuds()
+        powers = ai.nexus.app.life.PowersRuntime(this)
+        powers.start()
         loadVoice()
         life.store.cleanup()
         scope.launch { refreshVocabulary() }
@@ -309,6 +317,8 @@ class NexusApp : Application() {
 
     fun ask(text: String) {
         val n = ai.nexus.core.nlu.Fuzzy.normalize(text)
+        // An SOS countdown is running: "cancel" / "stop" / "no" ends it, nothing else.
+        if (powersReady() && powers.sosPending && n in setOf("cancel", "stop", "no", "cancel sos", "stop sos", "i m fine", "im fine", "i am fine", "ruko", "band karo")) { add(ChatLine(true, text)); powers.cancelSos(); return }
         if (n in setOf("that s all", "thats all", "that is all", "bas", "bas itna hi", "thank you that s all", "ok that s all", "goodbye", "bye")) {
             voice.endConversation(); add(ChatLine(true, text)); speakProactive("Anytime, ${memory.settings.addressAs}."); return
         }
@@ -353,6 +363,55 @@ class NexusApp : Application() {
         if (prefs.getBoolean("migrated23", false)) return
         memory.updateSettings { it.copy(quietAcks = false, spokenAcks = true, speakResponses = true, voiceMuted = false) }
         prefs.edit().putBoolean("migrated23", true).apply()
+    }
+
+    // ------------------------------------------------------------ calls announced, earbuds briefing (2.14)
+
+    private fun prefs() = getSharedPreferences("nexus", MODE_PRIVATE)
+    private val headsetTypes = setOf(
+        android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO, android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET,
+        android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES, android.media.AudioDeviceInfo.TYPE_USB_HEADSET, 26 /* TYPE_BLE_HEADSET */,
+    )
+
+    fun headsetConnected(): Boolean = runCatching {
+        getSystemService(android.media.AudioManager::class.java)!!.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS).any { it.type in headsetTypes }
+    }.getOrDefault(false)
+
+    /** "Rahul calling." in your earbuds. Only with earbuds/headphones in, so it never speaks out loud in a room. */
+    fun announceCall(name: String, whatsapp: Boolean, video: Boolean) {
+        if (powersReady()) powers.feel(name)
+        if (!prefs().getBoolean("announce_calls", true) || memory.settings.voiceMuted || !headsetConnected()) return
+        voice.speak(ai.nexus.core.life.Everyday.callerAnnouncement(name, whatsapp, video) + " Say answer or decline.")
+    }
+
+    /** NEXUS 3 superpowers (Rewind, Feel who it is, Doomscroll Breaker, Next Move, SOS shake). */
+    lateinit var powers: ai.nexus.app.life.PowersRuntime
+    fun powersReady() = ::powers.isInitialized
+
+    @Volatile private var lastBriefing = 0L
+    @Volatile private var lastHeadset = 0L
+
+    /** When earbuds connect: a one-line briefing (time, next event, missed calls, low battery). At most every 3 hours, 6 AM–11 PM. */
+    private fun watchEarbuds() {
+        val am = getSystemService(android.media.AudioManager::class.java) ?: return
+        var initial = true
+        am.registerAudioDeviceCallback(object : android.media.AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(added: Array<out android.media.AudioDeviceInfo>) {
+                if (initial) { initial = false; return }   // the first call lists what was already connected
+                if (added.none { it.isSink && it.type in headsetTypes }) return
+                val now = System.currentTimeMillis()
+                if (now - lastHeadset < 20_000) return      // A2DP and SCO arrive together
+                lastHeadset = now
+                if (!prefs().getBoolean("earbuds_briefing", true) || memory.settings.voiceMuted) return
+                val h = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+                if (h < 6 || h >= 23 || now - lastBriefing < 3 * 3600_000L) return
+                lastBriefing = now
+                scope.launch {
+                    kotlinx.coroutines.delay(2500)   // let the earbuds finish connecting
+                    voice.speak(runCatching { nexus.briefingText() }.getOrNull() ?: return@launch)
+                }
+            }
+        }, android.os.Handler(android.os.Looper.getMainLooper()))
     }
 
     /** Online conversation (Sarvam) when it's on and the key is saved; otherwise the other brains answer. */

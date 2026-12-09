@@ -24,7 +24,7 @@ import kotlin.test.assertTrue
  * A phone with WhatsApp (chat list, chats, groups, call buttons, the "start call?" prompt, the call screen),
  * ChatGPT / Claude / Gemini (new-chat button, composer, send) and Chrome.
  */
-class CatAPhone : FakePhone() {
+open class CatAPhone : FakePhone() {
     // WhatsApp
     var waScreen = "list"            // list | chat | prompt | call
     var waChat: String? = null
@@ -70,8 +70,8 @@ class CatAPhone : FakePhone() {
     override fun onUri(uri: String, pkg: String?): Boolean {
         if (uri.startsWith("https://wa.me/")) {
             val num = uri.removePrefix("https://wa.me/").substringBefore('?')
-            val c = contactsDb.firstOrNull { it.numbers.any { n -> n.filter(Char::isDigit).takeLast(10) == num.takeLast(10) } } ?: return false
-            foreground = "com.whatsapp"; waScreen = "chat"; waChat = c.name
+            val c = contactsDb.firstOrNull { it.numbers.any { n -> n.filter(Char::isDigit).takeLast(10) == num.takeLast(10) } }
+            foreground = "com.whatsapp"; waScreen = "chat"; waChat = c?.name ?: "+$num"
             waDraft = uri.substringAfter("?text=", "").let { java.net.URLDecoder.decode(it, "UTF-8") }
             return true
         }
@@ -81,9 +81,24 @@ class CatAPhone : FakePhone() {
 
     override fun render(b: UiBuilder): Pair<String, UiNode> = when (foreground) {
         "com.whatsapp" -> foreground to whatsapp(b)
+        "com.android.chrome", "net.one97.paytm" -> foreground to page(b)
         in aiPkgs -> foreground to ai(b)
         else -> foreground to b.node(cls = "android.widget.FrameLayout", text = "Home screen")
     }
+
+    /** A web page (or any app) showing [pages][pageIndex]; scrolling down shows the next page. */
+    var pages: List<List<String>> = listOf(listOf("Nothing here"))
+    var pageIndex = 0
+    override fun onSwipe(d: ai.nexus.core.device.Direction) {
+        if (foreground == "com.android.chrome" || foreground == "net.one97.paytm") {
+            if (d == ai.nexus.core.device.Direction.UP && pageIndex < pages.lastIndex) pageIndex++
+            if (d == ai.nexus.core.device.Direction.DOWN && pageIndex > 0) pageIndex--
+        }
+    }
+    private fun page(b: UiBuilder): UiNode = b.node(b = Bounds(0, 0, 1080, 2400), children = listOf(
+        b.node(text = "Tabs", b = Bounds(0, 20, 200, 100), clickable = true, onClick = {}),
+        b.node(id = "page", scrollable = true, b = Bounds(0, 200, 1080, 2300), children = pages[pageIndex].mapIndexed { i, t -> b.node(text = t, b = Bounds(40, 300 + i * 250, 1040, 500 + i * 250)) }),
+    ))
 
     private fun whatsapp(b: UiBuilder): UiNode = when (waScreen) {
         "call" -> b.node(b = Bounds(0, 0, 1080, 2400), children = listOf(

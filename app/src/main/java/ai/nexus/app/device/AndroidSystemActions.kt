@@ -104,8 +104,133 @@ class AndroidSystemActions(private val context: Context) : SystemActions {
         start(Intent(Intent.ACTION_DIAL, number?.let { Uri.parse("tel:$it") })); return SysResult.Done("")
     }
 
+    // ------------------------------------------------------------ everyday helpers (2.14)
+
+    override suspend fun callLog(limit: Int): List<ai.nexus.core.device.CallEntry>? = withContext(Dispatchers.IO) {
+        if (!has(Manifest.permission.READ_CALL_LOG)) return@withContext null
+        val out = ArrayList<ai.nexus.core.device.CallEntry>()
+        runCatching {
+            context.contentResolver.query(android.provider.CallLog.Calls.CONTENT_URI,
+                arrayOf(android.provider.CallLog.Calls.CACHED_NAME, android.provider.CallLog.Calls.NUMBER, android.provider.CallLog.Calls.TYPE, android.provider.CallLog.Calls.DATE),
+                null, null, "${android.provider.CallLog.Calls.DATE} DESC")?.use { c ->
+                while (c.moveToNext() && out.size < limit) {
+                    val type = when (c.getInt(2)) {
+                        android.provider.CallLog.Calls.MISSED_TYPE -> "missed"
+                        android.provider.CallLog.Calls.INCOMING_TYPE -> "incoming"
+                        android.provider.CallLog.Calls.OUTGOING_TYPE -> "outgoing"
+                        android.provider.CallLog.Calls.REJECTED_TYPE -> "rejected"
+                        else -> null
+                    }
+                    val number = c.getString(1)
+                    if (type != null && !number.isNullOrBlank()) out += ai.nexus.core.device.CallEntry(c.getString(0)?.takeIf { it.isNotBlank() }, number, type, c.getLong(3))
+                }
+            }
+        }
+        out
+    }
+
+    override suspend fun calendarEvents(fromMs: Long, toMs: Long): List<ai.nexus.core.device.CalEvent>? = withContext(Dispatchers.IO) {
+        if (!has(Manifest.permission.READ_CALENDAR)) return@withContext null
+        val out = ArrayList<ai.nexus.core.device.CalEvent>()
+        val uri = android.provider.CalendarContract.Instances.CONTENT_URI.buildUpon().also { ContentUris.appendId(it, fromMs); ContentUris.appendId(it, toMs) }.build()
+        runCatching {
+            context.contentResolver.query(uri, arrayOf(
+                android.provider.CalendarContract.Instances.TITLE, android.provider.CalendarContract.Instances.BEGIN, android.provider.CalendarContract.Instances.END,
+                android.provider.CalendarContract.Instances.EVENT_LOCATION, android.provider.CalendarContract.Instances.DESCRIPTION, android.provider.CalendarContract.Instances.ALL_DAY,
+                android.provider.CalendarContract.Instances.SELF_ATTENDEE_STATUS,
+            ), null, null, "${android.provider.CalendarContract.Instances.BEGIN} ASC")?.use { c ->
+                while (c.moveToNext() && out.size < 60) {
+                    if (c.getInt(6) != android.provider.CalendarContract.Attendees.ATTENDEE_STATUS_DECLINED)
+                        out += ai.nexus.core.device.CalEvent(c.getString(0) ?: "", c.getLong(1), c.getLong(2), c.getString(3), c.getString(4), c.getInt(5) == 1)
+                }
+            }
+        }
+        out
+    }
+
+    /** Usage access is a special permission (Settings → Usage access), checked through AppOps. */
+    fun hasUsageAccess(): Boolean = runCatching {
+        val ops = context.getSystemService(android.app.AppOpsManager::class.java)!!
+        @Suppress("DEPRECATION")
+        ops.checkOpNoThrow(android.app.AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), context.packageName) == android.app.AppOpsManager.MODE_ALLOWED
+    }.getOrDefault(false)
+
+    /** Exact foreground time per app from the system's own resume/pause events (not the coarse daily buckets). */
+    override suspend fun appUsage(fromMs: Long, toMs: Long): Map<String, Long>? = withContext(Dispatchers.IO) {
+        if (!hasUsageAccess()) return@withContext null
+        val usm = context.getSystemService(android.app.usage.UsageStatsManager::class.java) ?: return@withContext null
+        val events = usm.queryEvents(fromMs, toMs)
+        val e = android.app.usage.UsageEvents.Event()
+        val openSince = HashMap<String, Long>()
+        val total = HashMap<String, Long>()
+        val home = runCatching { context.packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)?.activityInfo?.packageName }.getOrNull()
+        while (events.hasNextEvent()) {
+            events.getNextEvent(e)
+            val pkg = e.packageName ?: continue
+            when (e.eventType) {
+                android.app.usage.UsageEvents.Event.ACTIVITY_RESUMED -> openSince[pkg] = e.timeStamp
+                android.app.usage.UsageEvents.Event.ACTIVITY_PAUSED, android.app.usage.UsageEvents.Event.ACTIVITY_STOPPED ->
+                    openSince.remove(pkg)?.let { s -> total[pkg] = (total[pkg] ?: 0L) + (e.timeStamp - s) }
+                android.app.usage.UsageEvents.Event.SCREEN_NON_INTERACTIVE -> { for ((p, s) in openSince) total[p] = (total[p] ?: 0L) + (e.timeStamp - s); openSince.clear() }
+            }
+        }
+        for ((p, s) in openSince) total[p] = (total[p] ?: 0L) + (toMs - s)
+        total.filterKeys { it != context.packageName && it != home && it != "com.android.systemui" }
+    }
+
+    @SuppressLint("MissingPermission")
+    override suspend fun currentLocation(): Pair<Double, Double>? {
+        if (!has(Manifest.permission.ACCESS_FINE_LOCATION) && !has(Manifest.permission.ACCESS_COARSE_LOCATION)) return null
+        val lm = context.getSystemService(android.location.LocationManager::class.java) ?: return null
+        val providers = listOf(android.location.LocationManager.GPS_PROVIDER, android.location.LocationManager.NETWORK_PROVIDER, android.location.LocationManager.FUSED_PROVIDER)
+            .filter { runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) || it == android.location.LocationManager.FUSED_PROVIDER }
+        // A fresh fix (up to 10 s), else the newest known one from the last 10 minutes.
+        if (Build.VERSION.SDK_INT >= 30) {
+            for (p in providers) {
+                val fix = kotlinx.coroutines.withTimeoutOrNull(10_000) {
+                    kotlinx.coroutines.suspendCancellableCoroutine<android.location.Location?> { cont ->
+                        val cancel = android.os.CancellationSignal()
+                        cont.invokeOnCancellation { cancel.cancel() }
+                        runCatching { lm.getCurrentLocation(p, cancel, context.mainExecutor) { l -> if (cont.isActive) cont.resumeWith(Result.success(l)) } }
+                            .onFailure { if (cont.isActive) cont.resumeWith(Result.success(null)) }
+                    }
+                }
+                if (fix != null) return fix.latitude to fix.longitude
+            }
+        }
+        val last = providers.mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }.maxByOrNull { it.time }
+        return last?.takeIf { System.currentTimeMillis() - it.time < 10 * 60_000L }?.let { it.latitude to it.longitude }
+    }
+
+    override fun vibrate(pattern: LongArray) {
+        runCatching {
+            val v: android.os.Vibrator = if (Build.VERSION.SDK_INT >= 31) context.getSystemService(android.os.VibratorManager::class.java)!!.defaultVibrator
+            else @Suppress("DEPRECATION") context.getSystemService(android.os.Vibrator::class.java)!!
+            v.vibrate(android.os.VibrationEffect.createWaveform(pattern, -1))
+        }
+    }
+
+    override suspend fun saveContact(name: String?, number: String?): SysResult {
+        val i = Intent(ContactsContract.Intents.Insert.ACTION).setType(ContactsContract.RawContacts.CONTENT_TYPE)
+        name?.let { i.putExtra(ContactsContract.Intents.Insert.NAME, it) }
+        number?.let { i.putExtra(ContactsContract.Intents.Insert.PHONE, it) }
+        i.putExtra("finishActivityOnSaveCompleted", true)
+        return if (start(i)) SysResult.Done("") else SysResult.Failed("I couldn't open the contacts app.")
+    }
+
+    @SuppressLint("MissingPermission")
+    override suspend fun answerCall(accept: Boolean): SysResult {
+        // A ringing WhatsApp call: press its own Answer / Decline button.
+        NexusNotificationListener.pressCallAction(context, accept)?.let { return if (it) SysResult.Done(if (accept) "Answered." else "Declined.") else SysResult.Failed("WhatsApp didn't respond.") }
+        val tm = context.getSystemService(TelecomManager::class.java) ?: return SysResult.Failed("There's no call.")
+        if (!has(Manifest.permission.ANSWER_PHONE_CALLS)) return SysResult.NeedsPermission(Manifest.permission.ANSWER_PHONE_CALLS, "I need the phone-call permission to answer calls.")
+        return if (accept) { @Suppress("DEPRECATION") tm.acceptRingingCall(); SysResult.Done("Answered.") }
+        else { @Suppress("DEPRECATION") if (tm.endCall()) SysResult.Done("Declined.") else SysResult.Failed("There's no call to decline.") }
+    }
+
     @SuppressLint("MissingPermission")
     override suspend fun endCall(): SysResult {
+        NexusNotificationListener.pressCallAction(context, false)?.let { if (it) return SysResult.Done("Call ended.") }
         if (!has(Manifest.permission.ANSWER_PHONE_CALLS)) return SysResult.NeedsPermission(Manifest.permission.ANSWER_PHONE_CALLS, "I need the phone-call permission to hang up.")
         val tm = context.getSystemService(TelecomManager::class.java)
         @Suppress("DEPRECATION")

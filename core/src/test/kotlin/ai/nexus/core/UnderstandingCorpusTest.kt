@@ -27,6 +27,7 @@ class UnderstandingCorpusTest {
     @Test fun roughCasualSpeechIsUnderstood() = check("understanding_corpus_3.txt")
     @Test fun categoryATasksAreUnderstood() = check("category_a_corpus.txt")
     @Test fun categoryAInEverydayEnglish() = check("category_a_english.txt")
+    @Test fun everydayHelpers() = check("everyday_helpers.txt")
 
     private fun check(file: String) {
         val parser = IntentParser(knownContact = { it.lowercase() in CONTACTS })

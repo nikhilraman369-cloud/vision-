@@ -1,5 +1,7 @@
 package ai.nexus.core.agent
 
+import ai.nexus.core.life.Everyday
+
 import ai.nexus.core.device.Contact
 import ai.nexus.core.device.DeviceController
 import ai.nexus.core.device.Direction
@@ -905,6 +907,7 @@ class Nexus(
         is Command.OpenChat -> c.copy(contact = text)
         is Command.Write -> c.copy(text = text)
         is Command.Call -> c.copy(contact = text)
+        is Command.SaveContact -> c.copy(name = text)
         is Command.Email -> if (c.to == null) c.copy(to = text) else c.copy(body = text)
         else -> c
     }
@@ -934,7 +937,7 @@ class Nexus(
             is Command.OpenChat -> if (targetMessagingApp(c.app) in setOf(Packages.WHATSAPP, Packages.WHATSAPP_BUSINESS)) c.contact else null
             else -> null
         } ?: return null
-        if (name == IntentParser.SAME_CONTACT) return null
+        if (name == IntentParser.SAME_CONTACT || name == IntentParser.SCREEN_NUMBER || name.count(Char::isDigit) >= 8) return null
         val r = lookupContact(name)
         return if (r is ContactLookup.Ambiguous) name to r.options else null
     }
@@ -962,8 +965,26 @@ class Nexus(
             if (btn != null) { ops.tap(btn, s); Outcome.Success("Cleared.") } else { device.global(GlobalAction.BACK); Outcome.Success("No notifications to clear.") }
         }
         Command.OpenLatestNotification -> system.recentNotifications(1).firstOrNull()?.let { n -> sys(system.openNotification(n.key)) } ?: Outcome.Failed("There are no notifications.", blocking = false)
-        is Command.Call -> if (cmd.app == "whatsapp") appSkill(Packages.WHATSAPP)!!.handle(cmd, env)!! else call(cmd)
+        is Command.Call -> if (cmd.app == "whatsapp") {
+            val c = if (cmd.number == IntentParser.SCREEN_NUMBER) cmd.copy(number = screenNumber() ?: return Outcome.Failed("I don't see a phone number on the screen.", blocking = false)) else cmd
+            appSkill(Packages.WHATSAPP)!!.handle(c, env)!!
+        } else call(cmd)
         is Command.AskAi -> askAi(cmd)
+        is Command.SaveContact -> saveContact(cmd)
+        is Command.Rewind -> rewind(cmd)
+        Command.ClearRewind -> { screenMemory.clear(); onRewindCleared?.invoke(); Outcome.Success("Done. I've forgotten everything Rewind saved.") }
+        Command.DayRecap -> dayRecap()
+        is Command.FeelWho -> { system.vibrate(ai.nexus.core.life.Signatures.patternFor(cmd.name)); Outcome.Success("${cmd.name.replaceFirstChar { it.uppercase() }} feels like ${ai.nexus.core.life.Signatures.describe(cmd.name)}.") }
+        Command.MissedCalls -> system.callLog(40)?.let { Outcome.Success(Everyday.missedText(it, system.nowMs())) } ?: needPermission("call log")
+        is Command.CallBack -> callBack(cmd)
+        is Command.AnswerCall -> sys(system.answerCall(cmd.accept))
+        is Command.Agenda -> calendar { ev -> Everyday.agenda(ev, system.nowMs(), cmd.day) }
+        is Command.FreeAt -> calendar { ev -> Everyday.freeAt(ev, Everyday.at(system.nowMs(), alarmHour(Command.SetAlarm(cmd.hour, cmd.minute, exact = cmd.exact)), cmd.minute, cmd.tomorrow)) }
+        Command.JoinMeeting -> joinMeeting()
+        is Command.ScreenTime -> screenTime(cmd)
+        is Command.SendLocation -> sendLocation(cmd)
+        is Command.Summarize -> summarize(cmd)
+        Command.ReadAloud -> { startLoop("Reading aloud") { readAloudLoop() }; Outcome.Success() }
         Command.EndCall -> sys(system.endCall())
         is Command.FindContact -> when (val r = lookupContact(cmd.name)) {
             is ContactLookup.Found -> { ctx.currentContact = r.contact; ctx.currentContactName = r.contact.name
@@ -1201,6 +1222,10 @@ class Nexus(
     }
 
     private suspend fun sendMessage(cmd: Command.SendMessage): Outcome {
+        if (cmd.contact == IntentParser.SCREEN_NUMBER) {
+            val n = screenNumber() ?: return Outcome.Failed("I don't see a phone number on the screen.", blocking = false)
+            return sendMessage(cmd.copy(contact = n, app = cmd.app ?: "whatsapp"))
+        }
         val app = targetMessagingApp(cmd.app, cmd.contact)
         val text = cmd.text ?: return Outcome.Asked("What should I say${cmd.contact?.let { " to $it" } ?: ""}?")
         if (cmd.send && memory.settings.confirmBeforeSending && pendingConfirmed != cmd && !autoConfirm) {
@@ -1336,6 +1361,186 @@ class Nexus(
         return screenCommand(cmd)
     }
 
+    // ================================================================ NEXUS 3 superpowers
+
+    /** Rewind: what you saw on screen (fed by the app, kept on the phone only). */
+    val screenMemory = ai.nexus.core.life.ScreenMemory()
+    /** Next Move: which apps you open when. */
+    val predictor = ai.nexus.core.life.Predictor()
+    /** Doomscroll Breaker. */
+    val scrollGuard = ai.nexus.core.life.ScrollGuard()
+    @Volatile var onRewindCleared: (() -> Unit)? = null
+
+    private fun rewind(cmd: Command.Rewind): Outcome {
+        val now = system.nowMs()
+        if (screenMemory.size == 0) return Outcome.Success("Rewind is empty so far. From now on I'll remember the text on your screen, privately on this phone, so you can ask me later.")
+        if (cmd.app != null && cmd.query != null) {
+            val hits = screenMemory.search(cmd.query, now, cmd.dayOffset?.let { ai.nexus.core.life.Everyday.dayStart(now, it) }, cmd.dayOffset?.let { ai.nexus.core.life.Everyday.dayStart(now, it + 1) }, 20)
+                .filter { it.seen.app.contains(cmd.app, true) || it.seen.pkg.contains(cmd.app.replace(" ", ""), true) }
+            if (hits.isNotEmpty()) { val h = hits.first(); return Outcome.Success("In ${h.seen.app} ${ai.nexus.core.life.ScreenMemory.ago(now, h.seen.timeMs)}: \"${h.line.take(220)}\".") }
+        }
+        return Outcome.Success(screenMemory.answer(cmd.query, now, cmd.minutesAgo, cmd.dayOffset))
+    }
+
+    private suspend fun dayRecap(): Outcome {
+        val now = system.nowMs()
+        val start = ai.nexus.core.life.Everyday.dayStart(now)
+        val usage = runCatching { system.appUsage(start, now) }.getOrNull()
+        val calls = runCatching { system.callLog(80) }.getOrNull()
+        val events = runCatching { system.calendarEvents(start, ai.nexus.core.life.Everyday.dayStart(now, 1)) }.getOrNull()
+        val msgApps = setOf(Packages.WHATSAPP, Packages.WHATSAPP_BUSINESS, Packages.INSTAGRAM, "org.telegram.messenger", "com.google.android.apps.messaging")
+        val people = runCatching { system.recentNotifications(50) }.getOrDefault(emptyList())
+            .filter { it.packageName in msgApps && it.postedAtMs >= start }.map { it.title.substringBefore(":").substringBefore(" (").trim() }.filter { it.isNotBlank() }.distinct()
+        val screens = screenMemory.search("", now, start, null, 100_000).size
+        return Outcome.Success(ai.nexus.core.life.Recap.day(now, boss, usage, { apps.labelFor(it) }, calls, events, screens, people))
+    }
+
+    // ================================================================ everyday helpers
+
+    private fun needPermission(what: String) =
+        Outcome.Failed("I need the $what permission for that. Open NEXUS → Panel → ✅ Self-check and tap \"Grant permissions\".", blocking = false)
+
+    private suspend fun calendar(text: (List<ai.nexus.core.device.CalEvent>) -> String): Outcome {
+        val now = system.nowMs()
+        val ev = system.calendarEvents(Everyday.dayStart(now), Everyday.dayStart(now, 2)) ?: return needPermission("calendar")
+        return Outcome.Success(text(ev))
+    }
+
+    /** The phone number on screen (for "WhatsApp this number", "call this number", "save this number"). */
+    private suspend fun screenNumber(): String? = ops.screen()?.let { Everyday.phoneNumbers(it).firstOrNull() }
+
+    private suspend fun saveContact(cmd: Command.SaveContact): Outcome {
+        val number = cmd.number?.takeIf { it != IntentParser.SCREEN_NUMBER } ?: screenNumber() ?: return Outcome.Failed("I don't see a phone number on the screen.", blocking = false)
+        val name = cmd.name ?: return Outcome.Asked("What name should I save ${Everyday.spokenNumber(number)} as?")
+        return sys(system.saveContact(name, number)).let { if (it is Outcome.Success && it.message == null) Outcome.Success("I've filled in $name, ${Everyday.spokenNumber(number)}. Tap Save.") else it }
+    }
+
+    private suspend fun callBack(cmd: Command.CallBack): Outcome {
+        val log = system.callLog(60) ?: return needPermission("call log")
+        val now = system.nowMs()
+        val target = if (cmd.contact != null) log.filter { it.type != "outgoing" }.firstOrNull { it.name?.contains(cmd.contact, true) == true }
+            else Everyday.missed(log, now).firstOrNull() ?: log.filter { it.type != "outgoing" }.maxByOrNull { it.timeMs }
+        if (target == null) return if (cmd.contact != null) call(Command.Call(cmd.contact)) else Outcome.Failed("There's no recent call to return.", blocking = false)
+        ctx.currentContactName = target.name
+        return sys(system.call(target.number)).let { if (it is Outcome.Success && it.message == null) Outcome.Success("Calling back ${target.name ?: Everyday.spokenNumber(target.number)}.") else it }
+    }
+
+    private suspend fun joinMeeting(): Outcome {
+        val now = system.nowMs()
+        val ev = system.calendarEvents(now - 3 * 3600_000L, Everyday.dayStart(now, 1)) ?: return needPermission("calendar")
+        val m = Everyday.meetingToJoin(ev, now)
+        if (m == null) {
+            val later = ev.filter { it.beginMs > now && Everyday.meetingLink(it) != null }.minByOrNull { it.beginMs }
+            return Outcome.Failed("No online meeting right now." + (later?.let { " Your next one is ${it.title} at ${Everyday.clock(it.beginMs)}." } ?: ""), blocking = false)
+        }
+        val link = Everyday.meetingLink(m)!!
+        return if (device.openUri(link)) Outcome.Success("Joining ${m.title.ifBlank { "your meeting" }}.") else Outcome.Failed("I couldn't open the meeting link.", blocking = false)
+    }
+
+    private suspend fun screenTime(cmd: Command.ScreenTime): Outcome {
+        val now = system.nowMs()
+        val usage = system.appUsage(Everyday.dayStart(now, if (cmd.days > 1) -6 else 0), now) ?: return Outcome.Failed(
+            "I need \"Usage access\" for screen time. Open NEXUS → Panel → ✅ Self-check and tap \"Grant permissions\".", blocking = false)
+        val pkg = cmd.app?.let { apps.resolve(it)?.packageName }
+        if (cmd.app != null && pkg == null) return Outcome.Failed("I couldn't find an app called ${cmd.app}.", blocking = false)
+        return Outcome.Success(Everyday.usageText(usage, { p -> apps.labelFor(p) ?: p.substringAfterLast('.') }, pkg, cmd.app, cmd.days))
+    }
+
+    private suspend fun sendLocation(cmd: Command.SendLocation): Outcome {
+        val (lat, lng) = system.currentLocation() ?: return Outcome.Failed(
+            "I couldn't get your location. Check that location is on and NEXUS is allowed to use it (Self-check → Grant permissions).", blocking = false)
+        val link = "https://maps.google.com/?q=%.6f,%.6f".format(java.util.Locale.US, lat, lng)
+        return sendMessage(Command.SendMessage(cmd.contact, "Here's where I am: $link", null))
+    }
+
+    /** Stream a talker answer to the user sentence by sentence. Returns what was said. */
+    private suspend fun streamTalk(produce: suspend ((String) -> Unit) -> String): List<String> {
+        val parts = kotlinx.coroutines.channels.Channel<String>(32)
+        val work = scope.async { try { runCatching { produce { s -> parts.trySend(s) } } } finally { parts.close() } }
+        val spoken = ArrayList<String>()
+        kotlinx.coroutines.withTimeoutOrNull(ANSWER_TIMEOUT_MS) {
+            for (sentence in parts) {
+                emit(NexusEvent.Reply(sentence, memory.settings.speakResponses, continued = spoken.isNotEmpty()))
+                spoken += sentence
+            }
+        }
+        if (spoken.isEmpty()) (if (work.isCompleted) work.await().exceptionOrNull() else null)?.let { emit(NexusEvent.Error("Online conversation failed: ${it.message?.take(80)}")) }
+        return spoken
+    }
+
+    private fun bodyLines(s: ai.nexus.core.screen.ScreenSnapshot) = s.nodes
+        .filter { !it.editable && !it.text.isNullOrBlank() && it.bounds.top > s.screenHeight * 0.07 && it.bounds.bottom < s.screenHeight * 0.93 }
+        .sortedWith(compareBy({ it.bounds.top }, { it.bounds.left }))
+        .map { it.text!!.trim() }
+
+    /** "Summarize this", "catch me up on this chat": the visible text (a chat: plus two pages above) → the talker → 2–4 spoken sentences. */
+    private suspend fun summarize(cmd: Command.Summarize): Outcome {
+        val t = talker ?: return Outcome.Failed("Summaries need online conversation. Turn it on in Settings → Voice & conversation.", blocking = false)
+        val s = ops.screen() ?: return Outcome.Failed("I can't see the screen.")
+        val kind = ScreenClassifier.classify(s)
+        val chat = cmd.chat || kind == ScreenKind.WA_CHAT || kind == ScreenKind.IG_DM_THREAD
+        if (Everyday.isPrivate(s.packageName, s.readableText().joinToString(" "))) return Outcome.Failed("That screen looks private (banking, payments or a code), so I won't send it anywhere.", blocking = false)
+        val lines = LinkedHashSet<String>()
+        if (chat) {
+            val pages = arrayListOf(bodyLines(s))
+            var up = 0
+            repeat(2) { val (moved, snap) = ops.scrollAndWait(Direction.UP); if (moved && snap != null) { pages.add(0, bodyLines(snap)); up++ } }
+            repeat(up) { ops.scrollAndWait(Direction.DOWN) }
+            pages.flatten().forEach { lines += it }
+        } else {
+            Everyday.mainText(s).forEach { lines += it }
+            if (lines.joinToString(" ").length < 80) bodyLines(s).forEach { lines += it }
+        }
+        val text = lines.joinToString("\n").take(6000)
+        if (text.length < 20) return Outcome.Failed("There isn't enough text on this screen to summarize.", blocking = false)
+        if (Everyday.isPrivate(s.packageName, text)) return Outcome.Failed("That looks private (banking, payments or a code), so I won't send it anywhere.", blocking = false)
+        setState(AgentState.THINKING)
+        val app = apps.labelFor(s.packageName) ?: "this app"
+        val ask = (if (chat) "Catch me up on this chat from $app in two to four short spoken sentences: who said what that matters, and anything I need to reply to or do."
+            else "Summarize this screen from $app in two to four short spoken sentences, then mention anything I need to act on.") + "\n\nScreen text:\n" + text
+        val said = streamTalk { out -> t.talk(emptyList(), ask, "", out) }
+        return if (said.isNotEmpty()) Outcome.Success() else Outcome.Failed("I couldn't get a summary right now.", blocking = false)
+    }
+
+    /** Wait until NEXUS has finished saying what was emitted (set by the app; null in tests). */
+    @Volatile var waitForSpeech: (suspend () -> Unit)? = null
+
+    /** "Read this to me": read the page's text in chunks, scroll, continue, until the end or "stop". */
+    private suspend fun readAloudLoop() {
+        val seen = HashSet<String>()
+        var chunks = 0
+        var stale = 0
+        while (chunks < 80) {
+            waitWhilePaused()
+            val s = ops.screen() ?: break
+            if (Everyday.isPrivate(s.packageName, "")) { say("I won't read banking or payment screens aloud."); break }
+            val fresh = Everyday.mainText(s).filter { seen.add(Fuzzy.normalize(it)) }
+            if (fresh.isEmpty()) stale++ else stale = 0
+            // Paragraphs in pieces of about 500 characters.
+            val pieces = ArrayList<String>(); val sb = StringBuilder()
+            for (p in fresh) { if (sb.isNotEmpty() && sb.length + p.length > 500) { pieces += sb.toString(); sb.clear() }; if (sb.isNotEmpty()) sb.append(' '); sb.append(p) }
+            if (sb.isNotEmpty()) pieces += sb.toString()
+            for (piece in pieces) {
+                waitWhilePaused()
+                emit(NexusEvent.Reply(piece, speak = true))
+                chunks++
+                waitForSpeech?.invoke() ?: kotlinx.coroutines.delay(50)
+            }
+            if (stale >= 2) break
+            val (moved, _) = ops.scrollAndWait(Direction.DOWN)
+            if (!moved) { stale++; if (stale >= 2 || fresh.isEmpty()) break }
+        }
+        say(if (chunks == 0) "There's nothing on this screen I can read aloud." else "That's the end.")
+    }
+
+    /** The earbuds briefing: time, what's next on the calendar, missed calls, low battery. */
+    suspend fun briefingText(): String {
+        val now = system.nowMs()
+        val ev = runCatching { system.calendarEvents(now - 3600_000L, Everyday.dayStart(now, 1)) }.getOrNull()
+        val calls = runCatching { system.callLog(20) }.getOrNull()
+        return Everyday.briefing(now, boss, ev, runCatching { system.batteryPercent() }.getOrNull(), calls)
+    }
+
     /** "7 baje" without am/pm: the next 7 o'clock from now, morning or evening. */
     private fun alarmHour(c: Command.SetAlarm): Int {
         if (c.exact || c.hour !in 1..12) return c.hour
@@ -1386,6 +1591,10 @@ class Nexus(
         ai.nexus.core.screen.ElementFinder(s).byLabel("New chat", "New conversation", "Start new chat", "New Chat", requireClickable = true, minScore = 0.9)
 
     private suspend fun call(cmd: Command.Call): Outcome {
+        if (cmd.number == IntentParser.SCREEN_NUMBER) {
+            val n = screenNumber() ?: return Outcome.Failed("I don't see a phone number on the screen.", blocking = false)
+            return call(cmd.copy(number = n))
+        }
         val number = cmd.number ?: run {
             val name = cmd.contact ?: ctx.currentContact?.name ?: return Outcome.Asked("Who should I call?")
             val c = when (val r = lookupContact(name)) {
@@ -1767,22 +1976,8 @@ class Nexus(
     /** Online conversation, spoken sentence by sentence as it streams in. False = it failed: use the other brains. */
     private suspend fun talkOnline(t: Talker, text: String): Boolean {
         val history = ctx.conversation.toList().dropLast(1).takeLast(12).map { it.role to it.text }
-        val parts = kotlinx.coroutines.channels.Channel<String>(32)
-        val work = scope.async {
-            try { runCatching { t.talk(history, text, contextText()) { s -> parts.trySend(s) } } } finally { parts.close() }
-        }
-        val spoken = ArrayList<String>()
-        kotlinx.coroutines.withTimeoutOrNull(ANSWER_TIMEOUT_MS) {
-            for (sentence in parts) {
-                emit(NexusEvent.Reply(sentence, memory.settings.speakResponses, continued = spoken.isNotEmpty()))
-                spoken += sentence
-            }
-        }
-        if (spoken.isEmpty()) {
-            val err = if (work.isCompleted) work.await().exceptionOrNull() else null
-            if (err != null) emit(NexusEvent.Error("Online conversation failed: ${err.message?.take(80)}"))
-            return false
-        }
+        val spoken = streamTalk { out -> t.talk(history, text, contextText(), out) }
+        if (spoken.isEmpty()) return false
         val full = spoken.joinToString(" ")
         ctx.addTurn("assistant", full); memory.recordTurn("assistant", full)
         return true

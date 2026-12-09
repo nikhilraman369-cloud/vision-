@@ -122,6 +122,38 @@ class SettingsActivity : AppCompatActivity() {
             })
         }, Ui.matchWrap())
 
+        // ---- Superpowers (NEXUS 3)
+        val sp = getSharedPreferences("nexus", MODE_PRIVATE)
+        val pw = card("⚡  Superpowers", "All on this phone. Nothing leaves it, no API keys.")
+        pw.toggle("Rewind: remember what I see on screen (7 days, never banking or OTP screens)", sp.getBoolean("rewind", true)) { v -> sp.edit().putBoolean("rewind", v).apply() }
+        pw.toggle("Feel who it is: a unique vibration for each person", sp.getBoolean("feel_who", true)) { v -> sp.edit().putBoolean("feel_who", v).apply() }
+        pw.toggle("Announce callers in my earbuds", sp.getBoolean("announce_calls", true)) { v -> sp.edit().putBoolean("announce_calls", v).apply() }
+        pw.toggle("Briefing when I put my earbuds in", sp.getBoolean("earbuds_briefing", true)) { v -> sp.edit().putBoolean("earbuds_briefing", v).apply() }
+        pw.addView(label("Doomscroll Breaker (Reels / Shorts)", 13f, Ui.MUTED), Ui.matchWrap().apply { topMargin = dp(8) })
+        val limits = listOf(0 to "Off", 10 to "Nudge at 10 min, pull out at 20", 20 to "Nudge at 20 min, pull out at 40", 30 to "Nudge at 30 min, pull out at 60")
+        pw.addView(Spinner(this).apply {
+            adapter = ArrayAdapter(this@SettingsActivity, android.R.layout.simple_spinner_dropdown_item, limits.map { it.second })
+            setSelection(limits.indexOfFirst { it.first == sp.getInt("scroll_limit", 20) }.coerceAtLeast(0))
+            onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(p: android.widget.AdapterView<*>?, v: android.view.View?, pos: Int, id: Long) { sp.edit().putInt("scroll_limit", limits[pos].first).apply() }
+                override fun onNothingSelected(p: android.widget.AdapterView<*>?) {}
+            }
+        }, Ui.matchWrap())
+        pw.addView(label("SOS shake: shake the phone hard 3 times → 10-second countdown (say \"cancel\") → SMS with your location to these people. Works while the bubble is on.", 13f, Ui.MUTED), Ui.matchWrap().apply { topMargin = dp(8) })
+        val sos = EditText(this).apply {
+            setText(sp.getString("sos_contacts", "")); hint = "Names or numbers, comma separated (e.g. Mom, Papa)"
+            setTextColor(Ui.TEXT); setHintTextColor(Ui.MUTED); textSize = 13.5f
+            setOnFocusChangeListener { _, has -> if (!has) sp.edit().putString("sos_contacts", text.toString().trim()).apply() }
+        }
+        pw.addView(sos, Ui.matchWrap())
+        pw.addView(button("Save SOS contacts", Ui.BG) {
+            sp.edit().putString("sos_contacts", sos.text.toString().trim()).apply()
+            if (sos.text.isNotBlank() && checkSelfPermission(android.Manifest.permission.SEND_SMS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                requestPermissions(arrayOf(android.Manifest.permission.SEND_SMS, android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.READ_CONTACTS), 9)
+            Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
+        }, Ui.matchWrap().apply { topMargin = dp(4) })
+        pw.addView(button("Test SOS (nothing is sent)", Ui.BG) { if (app.powersReady()) app.powers.sosCountdown(dryRun = true) }, Ui.matchWrap().apply { topMargin = dp(4) })
+
         // ---- Listening
         val listen = card("🎙  Listening",
             "Tap the floating N, the mic button, or the NEXUS tile in your quick settings (swipe down, tap the pencil, drag NEXUS up). NEXUS listens, does it, then keeps listening 6 seconds for a follow-up and goes back to sleep. Your volume buttons are never touched.")

@@ -53,7 +53,11 @@ class NexusAccessibilityService : AccessibilityService() {
     private val cacheHandler = android.os.Handler(cacheThread.looper)
     private val refreshCache = Runnable {
         val v = changes.value
-        runCatching { takeSnapshot() }.getOrNull()?.let { cached = it to v; if (ai.nexus.app.learn.AppMapRecorder.recording) ai.nexus.app.learn.AppMapRecorder.onScreen(it) }
+        runCatching { takeSnapshot() }.getOrNull()?.let {
+            cached = it to v
+            if (ai.nexus.app.learn.AppMapRecorder.recording) ai.nexus.app.learn.AppMapRecorder.onScreen(it)
+            runCatching { NexusApp.get(this).let { a -> if (a.powersReady()) a.powers.onScreen(it) } }
+        }
     }
 
     /** The current screen: instant from the pre-built cache if nothing changed since, else read now. */
@@ -136,7 +140,10 @@ class NexusAccessibilityService : AccessibilityService() {
         event ?: return
         if (event.packageName == packageName) return // ignore our own overlay
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) event.packageName?.toString()
-            ?.takeIf { it != "com.vivo.card" && it != "com.android.systemui" }?.let { foregroundPackage = it }
+            ?.takeIf { it != "com.vivo.card" && it != "com.android.systemui" }?.let {
+                if (it != foregroundPackage) runCatching { NexusApp.get(this).let { a -> if (a.powersReady()) a.powers.onForeground(it) } }
+                foregroundPackage = it
+            }
         recordForTeaching(event)
         guardDistractions(event)
         // Re-index the screen 100 ms after it stops changing, so commands find nodes instantly.

@@ -1177,6 +1177,8 @@ class IntentParser(
             return QUESTION.containsMatchIn(l) || l.endsWith("?") || CONVERSATION.containsMatchIn(l)
         }
         const val SAME_CONTACT = "__same_contact__"
+        /** "this number": the phone number shown on screen. */
+        const val SCREEN_NUMBER = "__screen_number__"
         private val TEACH_STOP = Regex("^(?:done|stop watching|stop recording|that'?s it|ho gaya|bas ho gaya|finish(?:ed)?)[,.]?\\s*(?:save (?:it|this) as|call it|name it|naam rakho)\\s+(.+)$", RegexOption.IGNORE_CASE)
         private val PAYLOAD_START = Regex("^\\s*(?:(?:please|pls|can you|could you|just|hey nexus)\\s+)*(?:type|write|send|comment|reply|message|text|note|post|likho)\\b|\\b(?:saying|that says)\\b", RegexOption.IGNORE_CASE)
         const val PREVIOUS_APP = "__previous_app__"

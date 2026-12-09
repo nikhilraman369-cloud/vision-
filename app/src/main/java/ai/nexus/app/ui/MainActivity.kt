@@ -43,13 +43,19 @@ class MainActivity : AppCompatActivity() {
     private lateinit var mic: TextView
     private lateinit var input: EditText
     private lateinit var bubbleBtn: TextView
+    private lateinit var core: NexusCoreView
+    private lateinit var chips: LinearLayout
+    private var shownLines = 0
 
     private fun refreshBubbleBtn() { bubbleBtn.text = if (OverlayService.running) "Hide bubble" else "Show bubble" }
     private var brainJob: kotlinx.coroutines.Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val root = vbox(0).apply { setBackgroundColor(Ui.BG) }
+        val root = vbox(0).apply {
+            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0xFF0B0B1A.toInt(), 0xFF14142B.toInt(), 0xFF0B0B14.toInt()))
+        }
 
         // Header: name + live status on the left, settings on the right.
         val header = LinearLayout(this).apply {
@@ -66,6 +72,15 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) }
         }, LinearLayout.LayoutParams(dp(44), dp(44)))
         root.addView(header, Ui.matchWrap())
+
+        // The living core: tap to talk.
+        core = NexusCoreView(this).apply {
+            contentDescription = "Talk to NEXUS"
+            setOnClickListener { if (ensureMic()) app.talk() }
+            alpha = 0f; scaleX = 0.6f; scaleY = 0.6f
+            animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(700).setInterpolator(android.view.animation.OvershootInterpolator(1.2f)).start()
+        }
+        root.addView(core, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(190)))
 
         // Three equal buttons — nothing cut off at the edge.
         val nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(14), dp(8), dp(14), dp(6)) }
@@ -90,11 +105,10 @@ class MainActivity : AppCompatActivity() {
         chatScroll.addView(chatBox)
         root.addView(chatScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        // Suggestion chips
-        val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(8), 0, dp(8), 0) }
-        listOf("What should I do now?", "Open Instagram and go to Reels", "Read my notifications", "Study mode", "Quiz me", "Morning brief")
-            .forEach { s -> chips.addView(button(s, Ui.CARD) { app.ask(s) }.apply { textSize = 13f }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(6) }) }
+        // Next Move (what you're about to do) + superpowers
+        chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(8), 0, dp(8), 0) }
         root.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chips) }, Ui.matchWrap())
+        renderChips()
 
         // Input row
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(12)) }
@@ -118,6 +132,16 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch { app.chat.collect { render(it) } }
         lifecycleScope.launch { app.status.collect { status.text = it } }
         lifecycleScope.launch {
+            kotlinx.coroutines.flow.combine(app.voice.state, app.nexus.state) { v, s -> v to s }.collect { (v, s) ->
+                core.mode = when {
+                    v == VoiceState.LISTENING || v == VoiceState.HEARING -> NexusCoreView.Mode.LISTENING
+                    v == VoiceState.SPEAKING -> NexusCoreView.Mode.SPEAKING
+                    s == ai.nexus.core.agent.AgentState.THINKING || s == ai.nexus.core.agent.AgentState.EXECUTING -> NexusCoreView.Mode.THINKING
+                    else -> NexusCoreView.Mode.IDLE
+                }
+            }
+        }
+        lifecycleScope.launch {
             app.voice.state.collect { v ->
                 mic.background = Ui.rounded(if (v == VoiceState.LISTENING || v == VoiceState.HEARING) Ui.OK else Ui.ACCENT, dp(26).toFloat())
                 if (v == VoiceState.LISTENING) status.text = "Listening…"
@@ -133,8 +157,36 @@ class MainActivity : AppCompatActivity() {
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); handleAction(intent) }
 
+    /** Glass chips: Next Move predictions first (tap = open the app), then the superpowers. */
+    private fun renderChips() {
+        if (!::chips.isInitialized) return
+        chips.removeAllViews()
+        fun chip(text: String, accent: Boolean, onClick: () -> Unit) = TextView(this).apply {
+            this.text = text; textSize = 13f; setTextColor(Ui.TEXT)
+            setPadding(dp(14), dp(9), dp(14), dp(9))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat(); setColor(if (accent) 0x336C5CE7 else 0x22FFFFFF)
+                setStroke(dp(1), if (accent) 0xAA8E7DFF.toInt() else 0x33FFFFFF)
+            }
+            setOnClickListener { animate().scaleX(0.92f).scaleY(0.92f).setDuration(80).withEndAction { animate().scaleX(1f).scaleY(1f).setDuration(120).start(); onClick() }.start() }
+        }
+        val lp = { LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(8) } }
+        val predictions = runCatching { app.nexus.predictor.predict(System.currentTimeMillis(), null, 3, setOf(packageName)) }.getOrDefault(emptyList())
+        predictions.forEach { (pkg, _) ->
+            val label = app.nexus.apps.labelFor(pkg)
+            chips.addView(chip("↗ $label", true) { packageManager.getLaunchIntentForPackage(pkg)?.let { startActivity(it) } }, lp())
+        }
+        listOf("How was my day?", "What did I see today?", "Catch me up", "Who called me?", "What's next?", "Read this to me", "Feel Mom")
+            .forEach { s ->
+                val ask = when (s) { "What did I see today?" -> "what was I looking at an hour ago"; "What's next?" -> "what's my next meeting"; "Feel Mom" -> "what does Mom feel like"; else -> s }
+                chips.addView(chip(s, false) { app.ask(ask) }, lp())
+            }
+        chips.alpha = 0f; chips.translationX = dp(40).toFloat()
+        chips.animate().alpha(1f).translationX(0f).setDuration(450).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+    }
+
     override fun onResume() {
-        super.onResume(); renderSetup(); renderHome(); refreshBubbleBtn(); app.ensureHandsFree(this)
+        super.onResume(); renderSetup(); renderHome(); refreshBubbleBtn(); app.ensureHandsFree(this); renderChips()
         if (app.brainManager.state.value is ai.nexus.app.brain.PhoneBrainManager.State.Downloading) watchBrain()
     }
 
@@ -208,7 +260,16 @@ class MainActivity : AppCompatActivity() {
         if (lines.isEmpty()) {
             chatBox.addView(label("Good to see you, ${app.memory.settings.addressAs}.\n\nTap 🎤, the floating N, or the NEXUS tile in your quick settings, and just talk. Ask me anything, or tell me what to do on your phone. English, Hindi or Hinglish.\n\nTry: “Open YouTube and play the first video”, “Rahul ko WhatsApp pe bolo main 10 minute mein aa raha hoon”, or “Explain GST in simple words”.", 15f, Ui.MUTED))
         }
-        lines.forEach { chatBox.addView(bubble(it.text, it.fromUser, it.detail)) }
+        lines.forEachIndexed { i, l ->
+            val v = bubble(l.text, l.fromUser, l.detail)
+            chatBox.addView(v)
+            if (i >= shownLines) {   // new lines slide and fade in
+                v.alpha = 0f; v.translationY = dp(18).toFloat(); v.translationX = (if (l.fromUser) dp(24) else -dp(24)).toFloat()
+                v.animate().alpha(1f).translationY(0f).translationX(0f).setStartDelay(((i - shownLines) * 60L).coerceAtMost(240)).setDuration(320)
+                    .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
+            }
+        }
+        shownLines = lines.size
         chatScroll.post { chatScroll.fullScroll(View.FOCUS_DOWN) }
     }
 
