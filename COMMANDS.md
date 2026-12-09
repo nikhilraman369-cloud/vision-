@@ -1,9 +1,24 @@
-# NEXUS 3 — everything you can say
+# JARVIS (NEXUS 4) — everything you can say
 
 Tap the glowing core (or the bubble) and talk. English, Hinglish or Hindi. Everything below is free and works without any API key.
 (Sarvam is optional, for better hearing, voice and conversation.)
 
-## ⚡ Superpowers (new in 3.0)
+## 🤖 Jarvis (new in 4.0)
+| | How |
+|---|---|
+| **Wake** | Say **"Hey Jarvis"** (or "OK Jarvis") from anywhere, even with the screen off. Then talk. Works offline, on the phone only. |
+| **Keeps listening** | After a reply Jarvis keeps listening for a follow-up ("and message Rahul too"). After **play / watch** it goes back to sleep so your song or video isn't interrupted. |
+| **Knock to talk** | Knock twice on the back of the phone. |
+| **Wave** | Music playing, phone flat: wave over the screen = next song, hold your hand there = pause / play. |
+| **Name alert** | Earbuds in and someone says your name: Jarvis whispers "someone said your name". |
+| **Auto-duck** | Earbuds in, music on: other people talk or a loud sound → music dips; only you talking → stays normal (after "Teach Jarvis my voice" in Settings). |
+| **Learns** | Say something it doesn't get, then say it the way it understands. It learns the pattern for good ("hit up {anyone} with {anything}"). Settings → Jarvis → See what Jarvis learned. |
+| **Protocols** | "Activate focus protocol" · "party protocol" · "night protocol" · "stealth protocol" · "chill protocol" · "movie protocol" · "clean slate protocol" |
+| **Ask anything (free, no key)** | "What's the weather tomorrow?" · "Will it rain in Mumbai?" · "Who is Ratan Tata?" · "What is a black hole?" · "Define serendipity" · "What's the news?" |
+| **Banter** | "How are you?" · "Tell me a joke" · "Roast me" · "Motivate me" · "Flip a coin" · "What should I eat?" · "I'm bored" · "Who made you?" |
+| **Slang** | "Hit up Rahul saying …" · "Ring up Mom" · "Fire up YouTube" · "Bump some lo-fi" · "Kill the lights" · "Change the song" · "Crank it up" |
+
+## ⚡ Superpowers (3.0)
 | Superpower | Say | What happens |
 |---|---|---|
 | **Rewind** | "What was that café I saw on Instagram yesterday?" · "Where did I see the shoes?" · "Rewind Goa trip" · "What was I looking at an hour ago?" | NEXUS remembers the text of everything you saw on screen (7 days, only on this phone, never banking/payment/OTP screens) and finds it. "Clear my screen history" wipes it. |

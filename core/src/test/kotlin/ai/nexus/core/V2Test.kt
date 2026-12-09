@@ -148,24 +148,21 @@ class V2Test {
         assertEquals(1, Briefs.rank(listOf(TaskItem(title = "a", priority = 3), TaskItem(title = "b", priority = 1, dueMs = System.currentTimeMillis() + 3600_000)), null, System.currentTimeMillis()).indexOfFirst { it.title == "a" })
     }
 
-    @Test fun offlineBrainAnswersQuestionsWithoutAnyApiKey() {
+    @Test fun freeKnowledgeAnswersQuestionsWithoutAnyApiKey() {
         val (n, out, _) = setup(ScreenPhone())
-        var prompts = 0
-        n.phoneBrain = ai.nexus.core.agent.PhoneBrain(ai.nexus.core.agent.TextGenerator { p ->
-            prompts++
-            if (p.contains("British butler")) "GST is a single tax on goods and services across India, Boss.<|im_end|>" else "unknown"
-        })
-        run(n, "explain GST in simple words")
+        n.knowledge = { q -> if (q.contains("GST", true)) "GST is a single tax on goods and services across India." else null }
+        run(n, "explain GST")
         assertTrue(out.any { it.contains("single tax") }, out.toString())
         assertTrue(out.none { it.contains("API", true) }, out.toString())
         run(n, "can you talk to me?")
         assertTrue(out.last().contains("right here"), out.toString())
     }
 
-    @Test fun withoutBrainItSaysHowToGetOneNotApiKey() {
+    @Test fun unknownQuestionsOfferASearchNeverAnApiKey() {
         val (n, out, _) = setup(ScreenPhone())
         run(n, "why is the sky blue?")
-        assertTrue(out.any { it.contains("Download brain") }, out.toString())
+        assertTrue(out.any { it.contains("search", true) || it.contains("look it up", true) || it.contains("Google", true) }, out.toString())
+        assertTrue(out.none { it.contains("API", true) || it.contains("Download brain") }, out.toString())
     }
 
     private fun one(text: String): Command = IntentParser().parse(text).steps.single().command
@@ -230,11 +227,11 @@ class V2Test {
     @Test fun taskIsAnnouncedStartToFinish() {
         val (n, out, _) = setup(ScreenPhone())
         run(n, "open YouTube")
-        assertTrue(out.first().startsWith("On it") || out.first().startsWith("Right away") || out.first().startsWith("Certainly"), out.toString())
+        assertTrue(out.size >= 2 && out.first().isNotBlank(), out.toString())     // a short witty "on it"
         assertTrue(out.last().startsWith("Opened"), out.toString())
         out.clear()
         run(n, "turn on the torch and set volume to 40")
-        assertTrue(out.first().contains("Boss"), out.toString())
+        assertTrue(out.first().isNotBlank(), out.toString())
         assertTrue(out.last().startsWith("All done"), out.toString())
     }
 

@@ -67,6 +67,8 @@ class TaskCheckActivity : AppCompatActivity() {
             val r = ArrayList<Triple<String, Boolean, String>>()
             val acc = NexusAccessibilityService.instance != null || (Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: "")
                 .contains(ComponentName(this@TaskCheckActivity, NexusAccessibilityService::class.java).flattenToString())
+            r += Triple("\"Hey Jarvis\" listening", ai.nexus.app.voice.NexusVoiceService.instance != null, "Turn it on: Settings → Jarvis → Listen for \"Hey Jarvis\" (needs the microphone).")
+            r += Triple("Jarvis knows your voice (auto-duck)", ai.nexus.app.voice.VoiceId(this@TaskCheckActivity).enrolled(), "Settings → Jarvis → Teach Jarvis my voice.")
             r += Triple("Screen control (Accessibility)", acc, if (acc) "On" else "Needed to type and tap in apps. Fix: Permissions → Accessibility → NEXUS.")
             r += Triple("Display over other apps", Settings.canDrawOverlays(this@TaskCheckActivity), "Needed so NEXUS can open apps from the bubble.")
             r += Triple("Hearing (Sarvam key)", SpeechKeys.get(this@TaskCheckActivity, SpeechKeys.SARVAM) != null, "Settings → Listening → Sarvam API key.")

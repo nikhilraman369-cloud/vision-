@@ -4,15 +4,23 @@ import android.Manifest
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -24,15 +32,20 @@ import androidx.lifecycle.lifecycleScope
 import ai.nexus.app.NexusApp
 import ai.nexus.app.service.NexusAccessibilityService
 import ai.nexus.app.service.OverlayService
-import ai.nexus.app.ui.Ui.bubble
-import ai.nexus.app.ui.Ui.button
 import ai.nexus.app.ui.Ui.dp
-import ai.nexus.app.ui.Ui.label
-import ai.nexus.app.ui.Ui.vbox
+import ai.nexus.app.voice.NexusVoiceService
 import ai.nexus.app.voice.VoiceState
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-/** Conversation screen + setup checklist for the permissions NEXUS needs. */
+/**
+ * JARVIS: the home screen. A boot sequence, a living holographic core (tap to talk), live telemetry, one-tap
+ * system switches, glass conversation cards with typed-out replies, and a glass command dock.
+ */
 class MainActivity : AppCompatActivity() {
     private val app by lazy { NexusApp.get(this) }
     private lateinit var chatBox: LinearLayout
@@ -40,213 +53,249 @@ class MainActivity : AppCompatActivity() {
     private lateinit var status: TextView
     private lateinit var homeBox: LinearLayout
     private lateinit var setupBox: LinearLayout
-    private lateinit var mic: TextView
     private lateinit var input: EditText
-    private lateinit var bubbleBtn: TextView
     private lateinit var core: NexusCoreView
     private lateinit var chips: LinearLayout
+    private lateinit var toggles: LinearLayout
+    private lateinit var clock: TextView
+    private lateinit var telemetry: TextView
+    private lateinit var micOrb: TextView
     private var shownLines = 0
+    private var typing: Job? = null
 
-    private fun refreshBubbleBtn() { bubbleBtn.text = if (OverlayService.running) "Hide bubble" else "Show bubble" }
-    private var brainJob: kotlinx.coroutines.Job? = null
+    private val prefs by lazy { getSharedPreferences("nexus", MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val root = vbox(0).apply {
-            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(0xFF0B0B1A.toInt(), 0xFF14142B.toInt(), 0xFF0B0B14.toInt()))
-        }
+        window.statusBarColor = Color.BLACK
+        window.navigationBarColor = Color.BLACK
+        val frame = FrameLayout(this)
+        frame.addView(HudBackground(this), FrameLayout.LayoutParams(-1, -1))
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; fitsSystemWindows = true }
+        frame.addView(root, FrameLayout.LayoutParams(-1, -1))
 
-        // Header: name + live status on the left, settings on the right.
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(20), dp(14), dp(12), dp(4))
-        }
-        val titles = vbox(0).apply {
-            addView(label("NEXUS", 26f, bold = true).apply { letterSpacing = 0.12f })
-            status = label("Ready", 13f, Ui.MUTED).apply { isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END }; addView(status)
-        }
-        header.addView(titles, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        header.addView(label("⚙", 22f).apply {
-            gravity = Gravity.CENTER; background = Ui.rounded(Ui.CARD, dp(22).toFloat()); contentDescription = "Settings"
-            setOnClickListener { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) }
-        }, LinearLayout.LayoutParams(dp(44), dp(44)))
-        root.addView(header, Ui.matchWrap())
+        // ---- top bar: wordmark + status, telemetry, settings
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(20), dp(14), dp(14), 0) }
+        val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        titles.addView(TextView(this).apply {
+            text = "J A R V I S"; textSize = 22f; setTextColor(Color.WHITE); typeface = Hud.THIN; letterSpacing = 0.18f
+            setShadowLayer(18f, 0f, 0f, Hud.CYAN)
+        })
+        status = TextView(this).apply { textSize = 11.5f; setTextColor(Hud.CYAN); typeface = Hud.MONO; letterSpacing = 0.08f; isSingleLine = true; ellipsize = TextUtils.TruncateAt.END; text = "● ONLINE" }
+        titles.addView(status)
+        top.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
+        val clocks = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END; setPadding(0, 0, dp(10), 0) }
+        clock = TextView(this).apply { textSize = 24f; setTextColor(Color.WHITE); typeface = Hud.THIN; gravity = Gravity.END }
+        telemetry = TextView(this).apply { textSize = 10f; setTextColor(Ui.MUTED); typeface = Hud.MONO; gravity = Gravity.END; letterSpacing = 0.06f }
+        clocks.addView(clock); clocks.addView(telemetry)
+        top.addView(clocks)
+        top.addView(glassIcon("☰") { startActivity(Intent(this, PanelActivity::class.java)) }, LinearLayout.LayoutParams(dp(42), dp(42)).apply { rightMargin = dp(8) })
+        top.addView(glassIcon("⚙") { startActivity(Intent(this, SettingsActivity::class.java)) }, LinearLayout.LayoutParams(dp(42), dp(42)))
+        root.addView(top, LinearLayout.LayoutParams(-1, -2))
 
-        // The living core: tap to talk.
+        // ---- the core
         core = NexusCoreView(this).apply {
-            contentDescription = "Talk to NEXUS"
+            contentDescription = "Talk to Jarvis"
             setOnClickListener { if (ensureMic()) app.talk() }
-            alpha = 0f; scaleX = 0.6f; scaleY = 0.6f
-            animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(700).setInterpolator(android.view.animation.OvershootInterpolator(1.2f)).start()
+            setOnLongClickListener { startActivity(Intent(this@MainActivity, PanelActivity::class.java)); true }
+            alpha = 0f; scaleX = 0.5f; scaleY = 0.5f
         }
-        root.addView(core, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(190)))
+        root.addView(core, LinearLayout.LayoutParams(-1, dp(230)))
 
-        // Three equal buttons — nothing cut off at the edge.
-        val nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(14), dp(8), dp(14), dp(6)) }
-        fun navBtn(t: String, color: Int, f: () -> Unit) = button(t, color, f).apply { textSize = 13.5f; isAllCaps = false; minHeight = 0; minimumHeight = 0; setPadding(dp(6), dp(12), dp(6), dp(12)) }
-        bubbleBtn = navBtn("Bubble", Ui.CARD) {
-            if (OverlayService.running) OverlayService.stop(this) else if (Settings.canDrawOverlays(this)) startBubble() else renderSetup()
-            bubbleBtn.postDelayed({ refreshBubbleBtn() }, 300)
-        }
-        nav.addView(bubbleBtn, LinearLayout.LayoutParams(0, -2, 1f))
-        nav.addView(navBtn("🎓 Teach", Ui.ACCENT) { startActivity(Intent(this, TeachActivity::class.java)) }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(6) })
-        nav.addView(navBtn("Panel", Ui.CARD) { startActivity(Intent(this, PanelActivity::class.java)) }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(6) })
-        nav.addView(navBtn("Help", Ui.CARD) { startActivity(Intent(this, HelpActivity::class.java)) }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(6) })
-        root.addView(nav, Ui.matchWrap())
+        // ---- system switches
+        toggles = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(dp(10), 0, dp(10), dp(4)) }
+        root.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(toggles) }, LinearLayout.LayoutParams(-1, -2))
 
-        setupBox = vbox(12)
-        root.addView(setupBox, Ui.matchWrap())
-        homeBox = vbox(0).apply { setPadding(dp(12), 0, dp(12), 0) }
-        root.addView(homeBox, Ui.matchWrap())
+        setupBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(14), 0) }
+        root.addView(setupBox, LinearLayout.LayoutParams(-1, -2))
+        homeBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(14), 0) }
+        root.addView(homeBox, LinearLayout.LayoutParams(-1, -2))
 
-        chatScroll = ScrollView(this)
-        chatBox = vbox(12)
+        // ---- conversation
+        chatScroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false; isVerticalFadingEdgeEnabled = true; setFadingEdgeLength(dp(40)) }
+        chatBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(6), dp(14), dp(6)) }
         chatScroll.addView(chatBox)
-        root.addView(chatScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(chatScroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        // Next Move (what you're about to do) + superpowers
-        chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(8), 0, dp(8), 0) }
-        root.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chips) }, Ui.matchWrap())
-        renderChips()
+        // ---- Next Move + quick commands
+        chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(12), 0, dp(12), 0) }
+        root.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chips) }, LinearLayout.LayoutParams(-1, -2))
 
-        // Input row
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(12)) }
+        // ---- command dock
+        val dock = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(6), dp(8), dp(6))
+            background = GradientDrawable().apply { cornerRadius = dp(30).toFloat(); setColor(0x22FFFFFF); setStroke(dp(1), Hud.GLASS_EDGE) }
+        }
         input = EditText(this).apply {
-            hint = "Ask or tell NEXUS anything…"; setTextColor(Ui.TEXT); setHintTextColor(Ui.MUTED)
-            background = Ui.rounded(Ui.CARD, dp(22).toFloat()); setPadding(dp(16), dp(12), dp(16), dp(12))
-            imeOptions = EditorInfo.IME_ACTION_SEND; isSingleLine = true
+            hint = "Ask Jarvis anything…"; setTextColor(Color.WHITE); setHintTextColor(0x88B8C7DD.toInt()); textSize = 15f
+            background = null; imeOptions = EditorInfo.IME_ACTION_SEND; isSingleLine = true; typeface = Hud.LIGHT
             setOnEditorActionListener { _, id, ev -> if (id == EditorInfo.IME_ACTION_SEND || ev?.keyCode == KeyEvent.KEYCODE_ENTER) { send(); true } else false }
         }
-        row.addView(input, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        mic = label("🎤", 22f).apply {
-            gravity = Gravity.CENTER; background = Ui.rounded(Ui.ACCENT, dp(26).toFloat())
-            contentDescription = "Talk to NEXUS"
-            setOnClickListener { if (ensureMic()) app.talk() }
+        dock.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
+        micOrb = TextView(this).apply {
+            text = "🎙"; textSize = 20f; gravity = Gravity.CENTER; contentDescription = "Talk to Jarvis"
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF00E5FF.toInt(), 0xFF7C4DFF.toInt())).apply { shape = GradientDrawable.OVAL }
+            elevation = dp(8).toFloat()
+            setOnClickListener { if (ensureMic()) { pop(this); app.talk() } }
         }
-        row.addView(mic, LinearLayout.LayoutParams(dp(52), dp(52)).apply { leftMargin = dp(8) })
-        root.addView(row, Ui.matchWrap())
-        root.fitsSystemWindows = true
-        setContentView(root)
+        dock.addView(micOrb, LinearLayout.LayoutParams(dp(48), dp(48)).apply { leftMargin = dp(8) })
+        root.addView(dock, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(12), dp(8), dp(12), dp(14)) })
+        setContentView(frame)
 
         lifecycleScope.launch { app.chat.collect { render(it) } }
-        lifecycleScope.launch { app.status.collect { status.text = it } }
+        lifecycleScope.launch { app.status.collect { if (it.isNotBlank() && it != "Ready") status.text = "● " + it.uppercase(Locale.ENGLISH) } }
         lifecycleScope.launch {
-            kotlinx.coroutines.flow.combine(app.voice.state, app.nexus.state) { v, s -> v to s }.collect { (v, s) ->
+            kotlinx.coroutines.flow.combine(app.voice.state, app.nexus.state, NexusVoiceService.ui) { v, s, e -> Triple(v, s, e) }.collect { (v, s, e) ->
                 core.mode = when {
-                    v == VoiceState.LISTENING || v == VoiceState.HEARING -> NexusCoreView.Mode.LISTENING
+                    v == VoiceState.LISTENING || v == VoiceState.HEARING || e.phase == NexusVoiceService.Phase.LISTENING -> NexusCoreView.Mode.LISTENING
                     v == VoiceState.SPEAKING -> NexusCoreView.Mode.SPEAKING
-                    s == ai.nexus.core.agent.AgentState.THINKING || s == ai.nexus.core.agent.AgentState.EXECUTING -> NexusCoreView.Mode.THINKING
+                    s == ai.nexus.core.agent.AgentState.THINKING || s == ai.nexus.core.agent.AgentState.EXECUTING || e.phase == NexusVoiceService.Phase.THINKING -> NexusCoreView.Mode.THINKING
                     else -> NexusCoreView.Mode.IDLE
+                }
+                status.text = when (core.mode) {
+                    NexusCoreView.Mode.LISTENING -> "● LISTENING"
+                    NexusCoreView.Mode.THINKING -> "● PROCESSING"
+                    NexusCoreView.Mode.SPEAKING -> "● SPEAKING"
+                    NexusCoreView.Mode.IDLE -> if (NexusVoiceService.instance != null) "● SAY \"HEY JARVIS\"" else "● ONLINE · TAP THE CORE"
+                }
+                core.ringText = when (core.mode) {
+                    NexusCoreView.Mode.LISTENING -> "LISTENING  ·  GO AHEAD  ·  LISTENING  ·  GO AHEAD  ·  "
+                    NexusCoreView.Mode.THINKING -> "PROCESSING  ·  CORTEX ACTIVE  ·  PROCESSING  ·  "
+                    NexusCoreView.Mode.SPEAKING -> "RESPONDING  ·  VOICE ONLINE  ·  RESPONDING  ·  "
+                    NexusCoreView.Mode.IDLE -> "HEY JARVIS  ·  ONLINE  ·  CORTEX ${app.nexus.cortex.size} PATTERNS  ·  ALL SYSTEMS NOMINAL  ·  "
                 }
             }
         }
-        lifecycleScope.launch {
-            app.voice.state.collect { v ->
-                mic.background = Ui.rounded(if (v == VoiceState.LISTENING || v == VoiceState.HEARING) Ui.OK else Ui.ACCENT, dp(26).toFloat())
-                if (v == VoiceState.LISTENING) status.text = "Listening…"
-            }
-        }
-        lifecycleScope.launch { app.voice.partial.collect { if (it.isNotBlank()) status.text = "“$it”" } }
+        lifecycleScope.launch { NexusVoiceService.level.collect { core.level = it } }
+        lifecycleScope.launch { while (true) { tickTelemetry(); delay(15_000) } }
 
-        if (intent?.action == Intent.ACTION_ASSIST && ensureMic()) app.voice.startListening()
+        if (intent?.action == Intent.ACTION_ASSIST && ensureMic()) app.talk()
         handleAction(intent)
         lifecycleScope.launch { app.mode.collect { renderHome() } }
-        offerVoicePack()
+        boot(frame)
     }
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); handleAction(intent) }
 
-    /** Glass chips: Next Move predictions first (tap = open the app), then the superpowers. */
+    override fun onResume() {
+        super.onResume(); renderSetup(); renderHome(); app.ensureHandsFree(this); renderChips(); renderToggles(); tickTelemetry()
+    }
+
+    // ------------------------------------------------------------ boot sequence
+
+    private fun boot(frame: FrameLayout) {
+        val first = savedBoot
+        savedBoot = true
+        if (first) { core.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(350).start(); return }
+        val overlay = FrameLayout(this).apply { setBackgroundColor(0xFF020306.toInt()); isClickable = true }
+        val lines = TextView(this).apply { setTextColor(Hud.CYAN); typeface = Hud.MONO; textSize = 12.5f; setPadding(dp(28), 0, dp(28), 0); letterSpacing = 0.05f }
+        overlay.addView(lines, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_VERTICAL))
+        frame.addView(overlay, FrameLayout.LayoutParams(-1, -1))
+        val ears = if (NexusVoiceService.instance != null || prefs.getBoolean("jarvis_on", true)) "ONLINE" else "STANDBY"
+        val script = listOf(
+            "> INITIALIZING J.A.R.V.I.S.", "> EARS ............ $ears", "> VOICE ........... ONLINE", "> CORTEX .......... ${app.nexus.cortex.size} PATTERNS",
+            "> SENSES .......... KNOCK · WAVE · NAME", "> REWIND .......... ${app.nexus.screenMemory.size} MEMORIES", "> ALL SYSTEMS NOMINAL.",
+        )
+        var done = false
+        fun finish() {
+            if (done) return; done = true
+            overlay.animate().alpha(0f).setDuration(380).withEndAction { frame.removeView(overlay) }.start()
+            core.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(700).setInterpolator(OvershootInterpolator(1.1f)).start()
+        }
+        overlay.setOnClickListener { finish() }
+        lifecycleScope.launch {
+            val sb = StringBuilder()
+            for (l in script) {
+                for (ch in l) { if (done) return@launch; sb.append(ch); lines.text = sb.toString() + "▌"; delay(9) }
+                sb.append('\n'); delay(70)
+            }
+            lines.text = sb.toString()
+            delay(260); finish()
+        }
+    }
+
+    // ------------------------------------------------------------ telemetry & switches
+
+    private fun tickTelemetry() {
+        if (!::clock.isInitialized) return
+        val now = Date()
+        clock.text = SimpleDateFormat("HH:mm", Locale.ENGLISH).format(now)
+        val batt = getSystemService(BatteryManager::class.java)?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        val buds = if (runCatching { app.headsetConnected() }.getOrDefault(false)) "◉ BUDS" else "○ BUDS"
+        telemetry.text = SimpleDateFormat("EEE d MMM", Locale.ENGLISH).format(now).uppercase(Locale.ENGLISH) + "  ·  " + (batt?.let { "$it%" } ?: "") + "  ·  " + buds
+    }
+
+    private fun renderToggles() {
+        if (!::toggles.isInitialized) return
+        toggles.removeAllViews()
+        data class T(val key: String, val label: String, val def: Boolean)
+        val ts = listOf(T("jarvis_on", "HEY JARVIS", true), T("knock_on", "KNOCK", true), T("wave_on", "WAVE", true), T("name_alert_on", "NAME ALERT", true), T("duck_on", "AUTO-DUCK", true), T("edge_glow", "EDGE GLOW", true))
+        for (t in ts) {
+            val on = prefs.getBoolean(t.key, t.def)
+            val v = TextView(this).apply {
+                text = (if (on) "◉ " else "○ ") + t.label; textSize = 10.5f; typeface = Hud.MONO; letterSpacing = 0.1f
+                setTextColor(if (on) Hud.CYAN else Ui.MUTED); setPadding(dp(12), dp(7), dp(12), dp(7))
+                background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(if (on) 0x1A00E5FF else 0x0FFFFFFF); setStroke(dp(1), if (on) 0x8800E5FF.toInt() else 0x22FFFFFF) }
+                setOnClickListener {
+                    pop(this)
+                    prefs.edit().putBoolean(t.key, !on).apply()
+                    when (t.key) {
+                        "jarvis_on" -> if (!on) { if (ensureMic()) NexusVoiceService.start(this@MainActivity) } else NexusVoiceService.stop(this@MainActivity)
+                        "name_alert_on" -> NexusVoiceService.restart(this@MainActivity)
+                    }
+                    renderToggles()
+                }
+            }
+            toggles.addView(v, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) })
+        }
+        val bubbleOn = OverlayService.running
+        toggles.addView(TextView(this).apply {
+            text = (if (bubbleOn) "◉ " else "○ ") + "BUBBLE"; textSize = 10.5f; typeface = Hud.MONO; letterSpacing = 0.1f
+            setTextColor(if (bubbleOn) Hud.CYAN else Ui.MUTED); setPadding(dp(12), dp(7), dp(12), dp(7))
+            background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(if (bubbleOn) 0x1A00E5FF else 0x0FFFFFFF); setStroke(dp(1), if (bubbleOn) 0x8800E5FF.toInt() else 0x22FFFFFF) }
+            setOnClickListener {
+                pop(this)
+                if (OverlayService.running) OverlayService.stop(this@MainActivity) else if (Settings.canDrawOverlays(this@MainActivity)) startBubble() else startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                postDelayed({ renderToggles() }, 400)
+            }
+        }, LinearLayout.LayoutParams(-2, -2))
+    }
+
+    /** Glass chips: Next Move predictions first (tap = open the app), then quick commands. */
     private fun renderChips() {
         if (!::chips.isInitialized) return
         chips.removeAllViews()
         fun chip(text: String, accent: Boolean, onClick: () -> Unit) = TextView(this).apply {
-            this.text = text; textSize = 13f; setTextColor(Ui.TEXT)
-            setPadding(dp(14), dp(9), dp(14), dp(9))
-            background = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = dp(18).toFloat(); setColor(if (accent) 0x336C5CE7 else 0x22FFFFFF)
-                setStroke(dp(1), if (accent) 0xAA8E7DFF.toInt() else 0x33FFFFFF)
+            this.text = text; textSize = 12.5f; setTextColor(if (accent) Color.WHITE else 0xFFCFE9F5.toInt()); typeface = Hud.LIGHT
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat(); setColor(if (accent) 0x2600E5FF else 0x14FFFFFF)
+                setStroke(dp(1), if (accent) 0x9900E5FF.toInt() else 0x22FFFFFF)
             }
-            setOnClickListener { animate().scaleX(0.92f).scaleY(0.92f).setDuration(80).withEndAction { animate().scaleX(1f).scaleY(1f).setDuration(120).start(); onClick() }.start() }
+            setOnClickListener { pop(this); onClick() }
         }
-        val lp = { LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(8) } }
+        val lp = { LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8); bottomMargin = dp(2) } }
         val predictions = runCatching { app.nexus.predictor.predict(System.currentTimeMillis(), null, 3, setOf(packageName)) }.getOrDefault(emptyList())
-        predictions.forEach { (pkg, _) ->
-            val label = app.nexus.apps.labelFor(pkg)
-            chips.addView(chip("↗ $label", true) { packageManager.getLaunchIntentForPackage(pkg)?.let { startActivity(it) } }, lp())
-        }
-        listOf("How was my day?", "What did I see today?", "Catch me up", "Who called me?", "What's next?", "Read this to me", "Feel Mom")
+        predictions.forEach { (pkg, _) -> chips.addView(chip("↗ " + app.nexus.apps.labelFor(pkg), true) { packageManager.getLaunchIntentForPackage(pkg)?.let { startActivity(it) } }, lp()) }
+        listOf("What's the weather?", "How was my day?", "Tell me a joke", "What's next?", "Who called me?", "Catch me up", "Read this to me", "Latest news")
             .forEach { s ->
-                val ask = when (s) { "What did I see today?" -> "what was I looking at an hour ago"; "What's next?" -> "what's my next meeting"; "Feel Mom" -> "what does Mom feel like"; else -> s }
+                val ask = when (s) { "What's next?" -> "what's my next meeting"; "Latest news" -> "what's the news"; else -> s }
                 chips.addView(chip(s, false) { app.ask(ask) }, lp())
             }
         chips.alpha = 0f; chips.translationX = dp(40).toFloat()
-        chips.animate().alpha(1f).translationX(0f).setDuration(450).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+        chips.animate().alpha(1f).translationX(0f).setDuration(450).setInterpolator(DecelerateInterpolator()).start()
     }
 
-    override fun onResume() {
-        super.onResume(); renderSetup(); renderHome(); refreshBubbleBtn(); app.ensureHandsFree(this); renderChips()
-        if (app.brainManager.state.value is ai.nexus.app.brain.PhoneBrainManager.State.Downloading) watchBrain()
+    private fun glassIcon(t: String, onClick: () -> Unit) = TextView(this).apply {
+        text = t; textSize = 18f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
+        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x1AFFFFFF); setStroke(dp(1), Hud.GLASS_EDGE) }
+        setOnClickListener { pop(this); onClick() }
     }
 
-    /** The bubble's stuck card sends "Type instruction" here. */
-    private fun handleAction(i: Intent?) {
-        i?.getStringExtra("runScheduled")?.let { id -> i.removeExtra("runScheduled"); app.runScheduledAction(id, force = true); moveTaskToBack(true); return }
-        if (i?.getStringExtra("action") != "instruct") return
-        i.removeExtra("action")
-        val e = EditText(this).apply { hint = "e.g. tap the three dots, then Settings" }
-        android.app.AlertDialog.Builder(this).setTitle("Tell NEXUS what to do").setView(e)
-            .setPositiveButton("Go") { _, _ -> val t = e.text.toString().trim(); if (t.isNotEmpty()) { app.clearStuck(); app.nexus.stuckInstruction(t) ; moveTaskToBack(true) } }
-            .setNegativeButton("Cancel", null).show()
-    }
+    private fun pop(v: View) { v.animate().scaleX(0.9f).scaleY(0.9f).setDuration(70).withEndAction { v.animate().scaleX(1f).scaleY(1f).setDuration(140).setInterpolator(OvershootInterpolator(2f)).start() }.start() }
 
-    /** Mode, next deadline and top tasks at a glance. */
-    private fun renderHome() {
-        if (!::homeBox.isInitialized) return
-        homeBox.removeAllViews()
-        val now = System.currentTimeMillis()
-        val d = app.life.data
-        val top = ai.nexus.core.life.Briefs.rank(app.life.store.openTasks(), d.activeMode, now).take(3)
-        if (d.activeMode == null && top.isEmpty()) return
-        val card = vbox(0).apply { background = Ui.rounded(Ui.CARD, dp(12).toFloat()); setPadding(dp(12), dp(8), dp(12), dp(8)) }
-        d.activeMode?.let { m -> card.addView(label("● $m mode is on", 14f, Ui.OK, bold = true)) }
-        top.forEach { t -> card.addView(label("• ${t.title}" + (t.dueMs?.let { " — " + ai.nexus.core.life.Briefs.whenText(it, now) } ?: ""), 13.5f)) }
-        card.setOnClickListener { startActivity(Intent(this, PanelActivity::class.java).putExtra("section", "tasks")) }
-        homeBox.addView(card, Ui.matchWrap().apply { topMargin = dp(4); bottomMargin = dp(4) })
-    }
-
-    /** First run (and once after updating to 2.1): offer the brain and the butler voice in one go. */
-    private fun offerVoicePack() {
-        val prefs = getSharedPreferences("nexus", MODE_PRIVATE)
-        val id = app.memory.settings.voicePack
-        val needVoice = !app.voicePacks.installed(id)
-        val needBrain = app.brainManager.installedModel() == null && app.brainManager.state.value !is ai.nexus.app.brain.PhoneBrainManager.State.Downloading
-        if (prefs.getBoolean("offered21", false) || (!needVoice && !needBrain)) return
-        prefs.edit().putBoolean("offered21", true).apply()
-        val what = listOfNotNull(if (needBrain) "• Brain — answers your questions and chats (1.6 GB)" else null, if (needVoice) "• Butler voice — natural British voice (≈64 MB)" else null)
-        android.app.AlertDialog.Builder(this).setTitle("Finish setting up NEXUS")
-            .setMessage("One-time free downloads, then everything works offline:\n\n" + what.joinToString("\n") + "\n\nWi-Fi recommended.")
-            .setPositiveButton("Download") { _, _ ->
-                if (needBrain) { app.brainManager.download(ai.nexus.app.brain.PhoneBrainManager.MODELS.first { it.id == "smart" }); watchBrain() }
-                if (needVoice) app.voicePacks.download(id, wifiOnly = false) { app.loadVoice() }
-            }
-            .setNegativeButton("Later", null).show()
-    }
-
-    /**
-     * Copies what NEXUS saw on the last app screen plus the recent conversation,
-     * so you can paste it to whoever is helping you improve NEXUS.
-     */
-    private fun copyDebug() {
-        lifecycleScope.launch {
-            val screen = app.lastAppScreen ?: "(no app screen captured yet — use NEXUS in another app first)"
-            val chat = app.chat.value.takeLast(15).joinToString("\n") { (if (it.fromUser) "You: " else "NEXUS: ") + it.text }
-            val text = "NEXUS ${packageManager.getPackageInfo(packageName, 0).versionName} debug\n--- last screen ---\n$screen\n--- recent ---\n$chat"
-            getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(android.content.ClipData.newPlainText("NEXUS debug", text))
-            android.widget.Toast.makeText(this@MainActivity, "Copied. Paste it in your chat with Claude.", android.widget.Toast.LENGTH_LONG).show()
-        }
-    }
+    // ------------------------------------------------------------ conversation
 
     private fun send() {
         val t = input.text.toString().trim()
@@ -255,22 +304,84 @@ class MainActivity : AppCompatActivity() {
         app.ask(t)
     }
 
+    private fun card(text: String, fromUser: Boolean, detail: Boolean): Pair<View, TextView> {
+        val wrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = if (fromUser) Gravity.END else Gravity.START; setPadding(if (fromUser) dp(48) else 0, dp(5), if (fromUser) 0 else dp(36), dp(5)) }
+        if (!fromUser && !detail) wrap.addView(TextView(this).apply { this.text = "JARVIS"; textSize = 9.5f; typeface = Hud.MONO; letterSpacing = 0.3f; setTextColor(Hud.CYAN); setPadding(dp(4), 0, 0, dp(3)) })
+        val tv = TextView(this).apply {
+            this.text = text; textSize = if (detail) 12.5f else 15.5f; setTextIsSelectable(true)
+            setTextColor(if (detail) Ui.MUTED else if (fromUser) 0xFFE2E8F0.toInt() else Color.WHITE)
+            typeface = if (fromUser) Hud.LIGHT else Hud.MEDIUM
+            setLineSpacing(0f, 1.12f)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = GradientDrawable().apply {
+                cornerRadii = if (fromUser) floatArrayOf(dp(18).f, dp(18).f, dp(4).f, dp(4).f, dp(18).f, dp(18).f, dp(18).f, dp(18).f)
+                else floatArrayOf(dp(4).f, dp(4).f, dp(18).f, dp(18).f, dp(18).f, dp(18).f, dp(18).f, dp(18).f)
+                setColor(if (fromUser) 0x26FFFFFF else 0x1A00E5FF); setStroke(dp(1), if (fromUser) 0x1FFFFFFF else 0x4400E5FF)
+            }
+        }
+        wrap.addView(tv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        return wrap to tv
+    }
+
+    private val Int.f get() = this.toFloat()
+
     private fun render(lines: List<ai.nexus.app.ChatLine>) {
         chatBox.removeAllViews()
         if (lines.isEmpty()) {
-            chatBox.addView(label("Good to see you, ${app.memory.settings.addressAs}.\n\nTap 🎤, the floating N, or the NEXUS tile in your quick settings, and just talk. Ask me anything, or tell me what to do on your phone. English, Hindi or Hinglish.\n\nTry: “Open YouTube and play the first video”, “Rahul ko WhatsApp pe bolo main 10 minute mein aa raha hoon”, or “Explain GST in simple words”.", 15f, Ui.MUTED))
+            chatBox.addView(TextView(this).apply {
+                text = "Say \"Hey Jarvis\", knock twice on the back of your phone, or tap the core.\n\nTry: \"Hey Jarvis, play Kesariya\" · \"Hit up Rahul saying I'm 10 minutes away\" · \"What's the weather tomorrow?\" · \"Who is Ratan Tata?\" · \"Roast me\""
+                textSize = 13.5f; setTextColor(Ui.MUTED); typeface = Hud.LIGHT; gravity = Gravity.CENTER; setPadding(dp(18), dp(10), dp(18), dp(10)); setLineSpacing(0f, 1.2f)
+            })
         }
         lines.forEachIndexed { i, l ->
-            val v = bubble(l.text, l.fromUser, l.detail)
+            val (v, tv) = card(l.text, l.fromUser, l.detail)
             chatBox.addView(v)
-            if (i >= shownLines) {   // new lines slide and fade in
-                v.alpha = 0f; v.translationY = dp(18).toFloat(); v.translationX = (if (l.fromUser) dp(24) else -dp(24)).toFloat()
-                v.animate().alpha(1f).translationY(0f).translationX(0f).setStartDelay(((i - shownLines) * 60L).coerceAtMost(240)).setDuration(320)
-                    .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
+            if (i >= shownLines) {
+                v.alpha = 0f; v.translationY = dp(16).toFloat()
+                v.animate().alpha(1f).translationY(0f).setStartDelay(((i - shownLines) * 60L).coerceAtMost(240)).setDuration(300).setInterpolator(DecelerateInterpolator(1.6f)).start()
+                // Jarvis's newest reply types itself out.
+                if (!l.fromUser && !l.detail && i == lines.lastIndex && l.text.length < 600) {
+                    typing?.cancel()
+                    val full = l.text
+                    typing = lifecycleScope.launch {
+                        val step = maxOf(1, full.length / 70)
+                        var n = 0
+                        while (n < full.length) { n = minOf(full.length, n + step); tv.text = full.substring(0, n); delay(14) }
+                    }
+                }
             }
         }
         shownLines = lines.size
         chatScroll.post { chatScroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    /** Mode, next deadline and top tasks at a glance. */
+    private fun renderHome() {
+        if (!::homeBox.isInitialized) return
+        homeBox.removeAllViews()
+        val now = System.currentTimeMillis()
+        val d = app.life.data
+        val top = ai.nexus.core.life.Briefs.rank(app.life.store.openTasks(), d.activeMode, now).take(2)
+        if (d.activeMode == null && top.isEmpty()) return
+        val c = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(8), dp(14), dp(8))
+            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(0x14FFFFFF); setStroke(dp(1), 0x22FFFFFF) }
+        }
+        d.activeMode?.let { m -> c.addView(TextView(this).apply { text = "◉ ${m.uppercase(Locale.ENGLISH)} MODE"; setTextColor(Ui.OK); typeface = Hud.MONO; textSize = 11f; letterSpacing = 0.15f }) }
+        top.forEach { t -> c.addView(TextView(this).apply { text = "▸ ${t.title}" + (t.dueMs?.let { " — " + ai.nexus.core.life.Briefs.whenText(it, now) } ?: ""); setTextColor(0xFFDDE7F2.toInt()); textSize = 13f }) }
+        c.setOnClickListener { startActivity(Intent(this, PanelActivity::class.java).putExtra("section", "tasks")) }
+        homeBox.addView(c, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4); bottomMargin = dp(4) })
+    }
+
+    /** The bubble's stuck card sends "Type instruction" here. */
+    private fun handleAction(i: Intent?) {
+        i?.getStringExtra("runScheduled")?.let { id -> i.removeExtra("runScheduled"); app.runScheduledAction(id, force = true); moveTaskToBack(true); return }
+        if (i?.getStringExtra("action") != "instruct") return
+        i.removeExtra("action")
+        val e = EditText(this).apply { hint = "e.g. tap the three dots, then Settings" }
+        android.app.AlertDialog.Builder(this).setTitle("Tell Jarvis what to do").setView(e)
+            .setPositiveButton("Go") { _, _ -> val t = e.text.toString().trim(); if (t.isNotEmpty()) { app.clearStuck(); app.nexus.stuckInstruction(t); moveTaskToBack(true) } }
+            .setNegativeButton("Cancel", null).show()
     }
 
     // ------------------------------------------------------------ setup checklist
@@ -283,73 +394,44 @@ class MainActivity : AppCompatActivity() {
         return enabled.contains(ComponentName(this, NexusAccessibilityService::class.java).flattenToString())
     }
 
-    private fun notificationsOn(): Boolean =
-        (Settings.Secure.getString(contentResolver, "enabled_notification_listeners") ?: "").contains(packageName)
+    private fun notificationsOn(): Boolean = (Settings.Secure.getString(contentResolver, "enabled_notification_listeners") ?: "").contains(packageName)
 
     private fun renderSetup() {
+        if (!::setupBox.isInitialized) return
         setupBox.removeAllViews()
         data class Step(val title: String, val why: String, val ok: Boolean, val fix: () -> Unit)
         val steps = listOf(
-            Step("Phone control", "Accessibility service, so NEXUS can see and operate the screen", accessibilityOn()) {
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            },
-            Step("Microphone", "To hear you", granted(Manifest.permission.RECORD_AUDIO)) { ensureMic() },
-            Step("Floating bubble", "Display over other apps", Settings.canDrawOverlays(this)) {
-                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-            },
-            Step("Contacts, calls & SMS", "To call and message people by name", granted(Manifest.permission.READ_CONTACTS) && granted(Manifest.permission.CALL_PHONE)) {
+            Step("Microphone", "So Jarvis can hear \"Hey Jarvis\"", granted(Manifest.permission.RECORD_AUDIO)) { ensureMic() },
+            Step("Phone control", "Accessibility, so Jarvis can operate apps", accessibilityOn()) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+            Step("Display over apps", "For the edge glow and the bubble", Settings.canDrawOverlays(this)) { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) },
+            Step("Contacts & calls", "To call and message people by name", granted(Manifest.permission.READ_CONTACTS) && granted(Manifest.permission.CALL_PHONE)) {
                 ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE, Manifest.permission.SEND_SMS, Manifest.permission.ANSWER_PHONE_CALLS), 2)
             },
-            Step("Notifications", "To read notifications and control media", notificationsOn()) {
-                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-            },
-            Step("Files", "To find your photos, videos and documents", if (Build.VERSION.SDK_INT >= 33) granted(Manifest.permission.READ_MEDIA_IMAGES) else granted(Manifest.permission.READ_EXTERNAL_STORAGE)) {
-                val perms = if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO) else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-                ActivityCompat.requestPermissions(this, perms, 3)
-            },
-            Step("Brain (free)", brainText(), app.brainManager.installedModel() != null) {
-                app.brainManager.download(ai.nexus.app.brain.PhoneBrainManager.MODELS.first { it.id == "smart" })
-                watchBrain()
-            },
+            Step("Notifications", "To read messages and control music", notificationsOn()) { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
         )
         val missing = steps.filter { !it.ok }
         if (missing.isEmpty()) return
-        setupBox.setPadding(dp(14), dp(4), dp(14), dp(4))
-        setupBox.addView(label("Set up NEXUS · ${steps.size - missing.size} of ${steps.size} done", 13f, Ui.MUTED, bold = true))
-        for (s in missing.take(3)) {
+        setupBox.addView(TextView(this).apply { text = "SETUP · ${steps.size - missing.size}/${steps.size}"; setTextColor(Hud.CYAN); typeface = Hud.MONO; textSize = 10.5f; letterSpacing = 0.2f; setPadding(dp(2), dp(2), 0, dp(4)) })
+        for (s in missing.take(2)) {
             val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                background = Ui.rounded(Ui.CARD, dp(12).toFloat()); setPadding(dp(12), dp(8), dp(8), dp(8))
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), dp(8), dp(8), dp(8))
+                background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(0x14FFFFFF); setStroke(dp(1), 0x33FF6E4A) }
             }
-            val txt = vbox(0).apply { addView(label(s.title, 15f, bold = true)); addView(label(s.why, 12.5f, Ui.MUTED)) }
-            row.addView(txt, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            val downloading = s.title.startsWith("Brain") && app.brainManager.state.value is ai.nexus.app.brain.PhoneBrainManager.State.Downloading
-            row.addView(button(if (s.title.startsWith("Brain")) (if (downloading) "…" else "Download") else "Allow") { if (!downloading) s.fix() }.apply { isAllCaps = false })
-            setupBox.addView(row, Ui.matchWrap().apply { topMargin = dp(6) })
-        }
-    }
-
-    private fun brainText(): String = when (val st = app.brainManager.state.value) {
-        is ai.nexus.app.brain.PhoneBrainManager.State.Downloading -> "Downloading… ${st.percent}% (keep NEXUS open on Wi-Fi)"
-        is ai.nexus.app.brain.PhoneBrainManager.State.Error -> st.message
-        else -> "So NEXUS can answer your questions and chat. 1.6 GB, once, works offline."
-    }
-
-    /** Live download progress on the setup card. */
-    private fun watchBrain() {
-        if (brainJob?.isActive == true) return
-        brainJob = lifecycleScope.launch {
-            app.brainManager.state.collect { st ->
-                renderSetup()
-                if (st is ai.nexus.app.brain.PhoneBrainManager.State.Ready) { status.text = "Brain ready"; brainJob?.cancel() }
-            }
+            val txt = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            txt.addView(TextView(this).apply { text = s.title; setTextColor(Color.WHITE); textSize = 14f; typeface = Hud.MEDIUM })
+            txt.addView(TextView(this).apply { text = s.why; setTextColor(Ui.MUTED); textSize = 12f })
+            row.addView(txt, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(TextView(this).apply {
+                text = "ALLOW"; setTextColor(Color.BLACK); typeface = Hud.MONO; textSize = 11f; letterSpacing = 0.1f; setPadding(dp(14), dp(8), dp(14), dp(8))
+                background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(Hud.CYAN) }
+                setOnClickListener { s.fix() }
+            })
+            setupBox.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         }
     }
 
     private fun startBubble() {
-        if (Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS)) {
-            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 4)
-        }
+        if (Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS)) ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 4)
         OverlayService.start(this)
     }
 
@@ -362,6 +444,9 @@ class MainActivity : AppCompatActivity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         renderSetup()
+        if (requestCode == 1 && granted(Manifest.permission.RECORD_AUDIO)) app.ensureHandsFree(this)
     }
+
+    companion object { @Volatile private var savedBoot = false }
 
 }

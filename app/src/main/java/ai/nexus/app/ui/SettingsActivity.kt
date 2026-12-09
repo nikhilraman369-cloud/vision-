@@ -15,7 +15,6 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import ai.nexus.app.NexusApp
-import ai.nexus.app.brain.PhoneBrainManager
 import ai.nexus.app.ui.Ui.button
 import ai.nexus.app.ui.Ui.dp
 import ai.nexus.app.ui.Ui.label
@@ -54,28 +53,46 @@ class SettingsActivity : AppCompatActivity() {
         val name = you.field("Your name", s.name)
         val callMe = you.field("What should NEXUS call you? (e.g. Boss)", s.addressAs)
 
-        // ---- Brain
-        val brain = card("🧠  Brain", "Answers your questions and understands rough commands. Free, private, runs on your phone. Download once.")
-        val bm = app.brainManager
-        val status = label("", 14.5f)
-        brain.addView(status, Ui.matchWrap().apply { topMargin = dp(8) })
-        val smart = PhoneBrainManager.MODELS.first { it.id == "smart" }
-        val fast = PhoneBrainManager.MODELS.first { it.id == "fast" }
-        brain.addView(button("Download brain — Smart (${smart.sizeLabel}, best answers)") { bm.download(smart) }, Ui.matchWrap().apply { topMargin = dp(8) })
-        brain.addView(button("Lighter brain — Fast (${fast.sizeLabel})", Ui.BG) { bm.download(fast) }, Ui.matchWrap().apply { topMargin = dp(6) })
-        val ask = brain.field("Ask your brain something…", null)
-        brain.addView(button("Ask", Ui.BG) { val q = ask.text.toString().trim(); if (q.isNotEmpty()) { app.ask(q); finish() } }, Ui.matchWrap())
-        lifecycleScope.launch {
-            bm.state.collect { st ->
-                status.text = when (st) {
-                    PhoneBrainManager.State.NotDownloaded -> "Not downloaded yet. Use Wi-Fi; it resumes if interrupted."
-                    is PhoneBrainManager.State.Downloading -> "Downloading ${st.model.title}… ${st.percent}%"
-                    PhoneBrainManager.State.Loading -> "Waking up…"
-                    is PhoneBrainManager.State.Ready -> "✅ Ready — ${st.model.title}"
-                    is PhoneBrainManager.State.Error -> "⚠ ${st.message}"
-                }
-            }
+        // ---- Jarvis (wake word, senses, voice, brain)
+        val jp = getSharedPreferences("nexus", MODE_PRIVATE)
+        val jv = card("🤖  Jarvis", "\"Hey Jarvis\" runs on your phone only (offline, no key). Knock twice on the back to talk. Wave over the screen to skip a song, hold to pause.")
+        jv.toggle("Listen for \"Hey Jarvis\"", jp.getBoolean("jarvis_on", true)) { v ->
+            jp.edit().putBoolean("jarvis_on", v).apply()
+            if (v) ai.nexus.app.voice.NexusVoiceService.start(this) else ai.nexus.app.voice.NexusVoiceService.stop(this)
         }
+        jv.toggle("Also with the screen off (uses a little more battery)", jp.getBoolean("listen_screen_off", true)) { v -> jp.edit().putBoolean("listen_screen_off", v).apply(); ai.nexus.app.voice.NexusVoiceService.restart(this) }
+        jv.addView(label("Wake word sensitivity", 13f, Ui.MUTED), Ui.matchWrap().apply { topMargin = dp(8) })
+        val sens = listOf("Strict (fewer false wakes)", "Balanced", "Eager (hears you from further)")
+        jv.addView(Spinner(this).apply {
+            adapter = ArrayAdapter(this@SettingsActivity, android.R.layout.simple_spinner_dropdown_item, sens)
+            setSelection(jp.getInt("wake_sensitivity", 1))
+            onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(p: android.widget.AdapterView<*>?, v: android.view.View?, pos: Int, id: Long) {
+                    if (pos != jp.getInt("wake_sensitivity", 1)) { jp.edit().putInt("wake_sensitivity", pos).apply(); ai.nexus.app.voice.NexusVoiceService.restart(this@SettingsActivity) }
+                }
+                override fun onNothingSelected(p: android.widget.AdapterView<*>?) {}
+            }
+        }, Ui.matchWrap())
+        jv.toggle("Knock twice on the back to talk", jp.getBoolean("knock_on", true)) { v -> jp.edit().putBoolean("knock_on", v).apply() }
+        jv.toggle("Wave to skip a song, hold to pause", jp.getBoolean("wave_on", true)) { v -> jp.edit().putBoolean("wave_on", v).apply() }
+        jv.toggle("Name alert in my earbuds", jp.getBoolean("name_alert_on", true)) { v -> jp.edit().putBoolean("name_alert_on", v).apply(); ai.nexus.app.voice.NexusVoiceService.restart(this) }
+        val alertName = jv.field("Name to listen for (default: your first name)", jp.getString("alert_name", null))
+        jv.toggle("Lower my music when other people talk (earbuds in)", jp.getBoolean("duck_on", true)) { v -> jp.edit().putBoolean("duck_on", v).apply() }
+        jv.toggle("Glowing screen edges while Jarvis listens", jp.getBoolean("edge_glow", true)) { v -> jp.edit().putBoolean("edge_glow", v).apply() }
+        val vid = ai.nexus.app.voice.VoiceId(this)
+        val vidStatus = label(if (vid.enrolled()) "✅ Jarvis knows your voice: your own voice won't lower the music." else "Teach Jarvis your voice so only OTHER people's voices lower the music (26 MB, once).", 12.5f, Ui.MUTED)
+        jv.addView(vidStatus, Ui.matchWrap().apply { topMargin = dp(8) })
+        jv.addView(button(if (vid.enrolled()) "Re-teach my voice" else "Teach Jarvis my voice") { teachVoice(vid, vidStatus) }, Ui.matchWrap().apply { topMargin = dp(6) })
+        val brainInfo = label("🧠 Cortex: ${app.nexus.cortex.size} things learned. Say something it doesn't get, then say it the way it understands: it learns the pattern and remembers it for good.", 12.5f, Ui.MUTED)
+        jv.addView(brainInfo, Ui.matchWrap().apply { topMargin = dp(10) })
+        jv.addView(button("See what Jarvis learned", Ui.BG) {
+            val rules = app.nexus.cortex.all()
+            val msg = if (rules.isEmpty()) "Nothing yet. Teach it by rephrasing, or say \"when I say X, do Y\"." else rules.joinToString("\n\n") { "\"${it.pattern()}\"\n→ ${it.output()}" }
+            android.app.AlertDialog.Builder(this).setTitle("What Jarvis learned").setMessage(msg)
+                .setPositiveButton("OK", null)
+                .setNeutralButton("Forget all") { _, _ -> app.nexus.cortex.clear(); app.memory.items.filter { it.kind == ai.nexus.core.memory.MemoryKind.REWRITE }.forEach { app.memory.forget(it.id) }; brainInfo.text = "🧠 Cortex: 0 things learned." }
+                .show()
+        }, Ui.matchWrap().apply { topMargin = dp(6) })
 
         // ---- Voice
         val voice = card("🔊  Voice & conversation", "NEXUS's voice and character. Online through Sarvam (same key as hearing).")
@@ -204,11 +221,50 @@ class SettingsActivity : AppCompatActivity() {
         box.addView(button("Memory — what NEXUS knows about you", Ui.CARD) { startActivity(Intent(this, MemoryActivity::class.java)) }.apply { gravity = Gravity.CENTER }, Ui.matchWrap().apply { topMargin = dp(14) })
         box.addView(button("Save") {
             update { it.copy(name = name.text.toString().trim().ifBlank { null }, addressAs = callMe.text.toString().trim().ifBlank { "Boss" }) }
+            val newAlert = alertName.text.toString().trim().ifBlank { null }
+            if (newAlert != jp.getString("alert_name", null)) { jp.edit().putString("alert_name", newAlert).apply(); ai.nexus.app.voice.NexusVoiceService.restart(this) }
             if (sarvamKey.text.isNotBlank()) { ai.nexus.app.hearing.SpeechKeys.set(this, ai.nexus.app.hearing.SpeechKeys.SARVAM, sarvamKey.text.toString()); app.refreshTalker() }
             Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
             finish()
         }, Ui.matchWrap().apply { topMargin = dp(10) })
 
         setContentView(ScrollView(this).apply { fitsSystemWindows = true; setBackgroundColor(Ui.BG); addView(box, LinearLayout.LayoutParams(-1, -2)) })
+    }
+
+    /** Teach Jarvis your voice: download the speaker model once, record three short sentences, save your voiceprint. */
+    private fun teachVoice(vid: ai.nexus.app.voice.VoiceId, status: android.widget.TextView) {
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 11); return
+        }
+        val lines = listOf("Hey Jarvis, what's the weather like today?", "Play some music and call Mom after that.", "I'm on my way, I'll be there in ten minutes.")
+        val dlg = android.app.AlertDialog.Builder(this).setTitle("Teach Jarvis your voice").setMessage("Getting ready…").setCancelable(false).create()
+        dlg.show()
+        lifecycleScope.launch {
+            val wasOn = ai.nexus.app.voice.NexusVoiceService.instance != null
+            try {
+                if (!vid.modelReady()) {
+                    val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        vid.download { p -> runOnUiThread { dlg.setMessage("Downloading the voice model… $p%") } }
+                    }
+                    if (!ok) { dlg.setMessage("Download failed. Check the internet and try again."); kotlinx.coroutines.delay(2500); return@launch }
+                }
+                if (wasOn) { ai.nexus.app.voice.NexusVoiceService.stop(this@SettingsActivity); kotlinx.coroutines.delay(500) }
+                val rec = ai.nexus.app.hearing.WavRecorder(this@SettingsActivity)
+                val clips = ArrayList<FloatArray>()
+                for ((i, l) in lines.withIndex()) {
+                    dlg.setMessage("${i + 1} of ${lines.size}. Say, in your normal voice:\n\n\"$l\"")
+                    val pcm = rec.record(useEarbuds = false, waitForSpeechMs = 8000, endSilenceMs = 900)
+                    if (pcm.size > 16000) clips += ai.nexus.app.voice.pcmToFloats(pcm)
+                }
+                dlg.setMessage("Learning your voice…")
+                val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { clips.size >= 2 && vid.enroll(clips) }
+                status.text = if (ok) "✅ Jarvis knows your voice: your own voice won't lower the music." else "Couldn't learn it. Try again somewhere quieter."
+                dlg.setMessage(if (ok) "Done. Jarvis knows your voice now." else "Couldn't learn it. Try again somewhere quieter.")
+                kotlinx.coroutines.delay(1600)
+            } finally {
+                dlg.dismiss()
+                if (wasOn) ai.nexus.app.voice.NexusVoiceService.start(this@SettingsActivity)
+            }
+        }
     }
 }

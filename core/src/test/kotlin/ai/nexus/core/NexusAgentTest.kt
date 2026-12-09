@@ -144,6 +144,6 @@ class NexusAgentTest {
     @Test fun offlineChatWithoutBrain() {
         val (_, nexus, replies) = setup()
         run(nexus, "hello")
-        assertTrue(replies.any { it.startsWith("Hey") }, replies.toString())
+        assertTrue(replies.any { it.contains(Regex("morning|afternoon|evening|Hey|Still up|night", RegexOption.IGNORE_CASE)) }, replies.toString())
     }
 }

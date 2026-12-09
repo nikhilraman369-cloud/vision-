@@ -128,3 +128,13 @@ Spec: `core/src/test/resources/category_a_corpus.txt` (217 phrases, English + Hi
 - Includes 2.14's 10 everyday helpers (numbers, contacts, missed calls, caller announce + answer, calendar, screen time, location, earbuds briefing, summarize, read aloud).
 - New main screen: living animated core (idle / listening ripples / thinking spin / speaking waveform), glass chips, animated chat bubbles.
 - COMMANDS.md: everything you can say. Tests: SuperpowersTest, EverydayTest, everyday_helpers.txt.
+
+## 4.0.0 — JARVIS
+- "Hey Jarvis" (also OK/Hi Jarvis): offline keyword spotting (sherpa-onnx zipformer KWS, 5 MB int8, bundled in assets/kws). Command recorded by Jarvis itself (no media pause), cut by Silero VAD (assets/vad), transcribed by Sarvam (if key) or the phone recogniser via EXTRA_AUDIO_SOURCE. Sleeps after play/watch commands (Nexus.quietAfter), keeps listening otherwise.
+- Name alert (keyword = your first name, tokenized on the phone by a unigram SentencePiece port that matches the model's tokenizer exactly, tested on 25 names), earbuds only.
+- Auto-duck: VAD + speaker verification (3D-Speaker ERes2Net, 26 MB, downloaded on "Teach Jarvis my voice") → other voices / loud sounds dip music, the owner's voice doesn't.
+- Knock to talk (accelerometer double-knock detector), wave to skip / hold to pause (proximity), only with music playing and phone flat.
+- Cortex: self-learning pattern brain (learns "said → meant" with slots, exact + loose matching), stored as MemoryKind.REWRITE. Phone brain (MediaPipe LLM) and Vosk removed: smaller, faster app.
+- Jarvis personality (Wit), free knowledge with no key (Wikipedia, Open-Meteo, dictionaryapi.dev, Google News RSS), phonetic contact matching, slang, protocols, wrong-app fix.
+- New UI: boot sequence, HUD background, holographic core with dial/text ring, telemetry, system switches, glass cards with typed replies, glass dock; system-wide edge glow while listening/thinking/speaking.
+- Tests: JarvisTest (BPE, knock, wave, ducking, Cortex, phonetics, Wit, Knowledge, slang/protocols). 143 tests pass.

@@ -4,7 +4,6 @@ import kotlinx.coroutines.flow.first
 import android.app.Application
 import android.content.Context
 import android.content.Intent
-import ai.nexus.app.brain.PhoneBrainManager
 import ai.nexus.app.device.AndroidDevice
 import ai.nexus.app.service.OverlayService
 import ai.nexus.app.device.AndroidSystemActions
@@ -44,12 +43,8 @@ class NexusApp : Application() {
     lateinit var nexus: Nexus
     lateinit var voice: VoiceEngine
     lateinit var device: AndroidDevice
-    lateinit var brainManager: PhoneBrainManager
-    lateinit var voskModels: ai.nexus.app.voice.VoskModelManager
     lateinit var haptics: ai.nexus.app.voice.HapticEngine
-
-    /** Set while hands-free ("Hey Nexus") is running: opens its command window. */
-    @Volatile var handsFreeActivate: (() -> Unit)? = null
+    lateinit var edgeGlow: ai.nexus.app.ui.EdgeGlow
 
     private val _teaching = MutableStateFlow(false)
     val teaching: StateFlow<Boolean> = _teaching
@@ -81,25 +76,12 @@ class NexusApp : Application() {
         migrateTo23()
         applySettings()
 
-        // Free on-device brain: load it in the background if it has been downloaded.
-        brainManager = PhoneBrainManager(this, scope)
-        scope.launch {
-            brainManager.state.collect { st ->
-                nexus.phoneBrain = if (st is PhoneBrainManager.State.Ready) brainManager.brain else null
-            }
-        }
-        brainManager.warmUp()
-        nexus.phoneBrainMissing = {
-            val boss = memory.settings.addressAs
-            when (val st = brainManager.state.value) {
-                is PhoneBrainManager.State.Downloading -> "My brain is still downloading, $boss. ${st.percent}% done. Ask me again when it finishes."
-                PhoneBrainManager.State.Loading -> "Give me a few seconds, $boss. I'm still waking my brain up."
-                else -> null
-            }
-        }
+        // Real answers without any key: Wikipedia, weather, dictionary, news.
+        val free = ai.nexus.app.brain.FreeKnowledge(this, systemActions)
+        nexus.knowledge = { q -> free.answer(q) }
         haptics = ai.nexus.app.voice.HapticEngine(this)
-        voskModels = ai.nexus.app.voice.VoskModelManager(this, scope)
-        voskModels.refresh(memory.settings.speechModel)
+        edgeGlow = ai.nexus.app.ui.EdgeGlow(this)
+        watchGlow()
         nexus.selfPackage = packageName
         _mode.value = life.data.activeMode
         voicePacks = ai.nexus.app.voice.VoicePackManager(this, scope)
@@ -182,8 +164,9 @@ class NexusApp : Application() {
         return options.firstOrNull(::understood) ?: options.first()
     }
 
-    /** Bubble tap / mic button: listen (tap again to stop). */
+    /** Bubble tap / mic button: listen (tap again to stop). With "Hey Jarvis" on, Jarvis's own ears listen (music keeps playing). */
     fun talk() {
+        ai.nexus.app.voice.NexusVoiceService.instance?.let { it.wakeNow(); return }
         if (voice.listening) { voice.stopListening(); return }
         if (memory.settings.earcons) sounds.activate()
         voice.startListening()
@@ -191,6 +174,7 @@ class NexusApp : Application() {
 
     /** Quick-settings tile / any external trigger: start listening from anywhere. */
     fun quickListen() {
+        ai.nexus.app.voice.NexusVoiceService.instance?.let { it.wakeNow(); return }
         haptics.success()
         if (memory.settings.earcons) sounds.activate()
         voice.startListening()
@@ -209,8 +193,9 @@ class NexusApp : Application() {
 
     /** Start "Hey Nexus" if the user turned it on (must be called while the app is in front). */
     fun ensureHandsFree(context: android.content.Context) {
-        // Always-on "Hey Nexus" was replaced by bubble tap / quick-settings tile (simpler, no flicker).
-        val want = false
+        // "Hey Jarvis": on unless you turned it off (needs the microphone permission).
+        val want = getSharedPreferences("nexus", MODE_PRIVATE).getBoolean("jarvis_on", true) &&
+            checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
         if (want && ai.nexus.app.voice.NexusVoiceService.instance == null) ai.nexus.app.voice.NexusVoiceService.start(context)
         if (!want && ai.nexus.app.voice.NexusVoiceService.instance != null) ai.nexus.app.voice.NexusVoiceService.stop(context)
     }
@@ -414,6 +399,23 @@ class NexusApp : Application() {
         }, android.os.Handler(android.os.Looper.getMainLooper()))
     }
 
+    /** The edge glow follows Jarvis: cyan listening, violet thinking, amber speaking; gone when idle. */
+    private fun watchGlow() {
+        scope.launch(Dispatchers.Main) {
+            kotlinx.coroutines.flow.combine(ai.nexus.app.voice.NexusVoiceService.ui, voice.state, nexus.state) { e, v, s -> Triple(e, v, s) }.collect { (e, v, s) ->
+                val m = when {
+                    e.phase == ai.nexus.app.voice.NexusVoiceService.Phase.LISTENING || v == ai.nexus.app.voice.VoiceState.LISTENING || v == ai.nexus.app.voice.VoiceState.HEARING -> ai.nexus.app.ui.EdgeGlow.Mode.LISTENING
+                    v == ai.nexus.app.voice.VoiceState.SPEAKING -> ai.nexus.app.ui.EdgeGlow.Mode.SPEAKING
+                    e.phase == ai.nexus.app.voice.NexusVoiceService.Phase.THINKING || s == AgentState.THINKING || s == AgentState.EXECUTING -> ai.nexus.app.ui.EdgeGlow.Mode.THINKING
+                    else -> ai.nexus.app.ui.EdgeGlow.Mode.OFF
+                }
+                if (getSharedPreferences("nexus", MODE_PRIVATE).getBoolean("edge_glow", true)) edgeGlow.show(m, e.text.takeIf { m != ai.nexus.app.ui.EdgeGlow.Mode.LISTENING } ?: voice.partial.value)
+            }
+        }
+        scope.launch(Dispatchers.Main) { ai.nexus.app.voice.NexusVoiceService.level.collect { edgeGlow.level(it) } }
+        scope.launch(Dispatchers.Main) { voice.partial.collect { p -> if (p.isNotBlank()) edgeGlow.show(ai.nexus.app.ui.EdgeGlow.Mode.LISTENING, p) } }
+    }
+
     /** Online conversation (Sarvam) when it's on and the key is saved; otherwise the other brains answer. */
     fun refreshTalker() {
         val on = ai.nexus.app.voice.Persona.onlineTalk(this) && ai.nexus.app.hearing.SpeechKeys.get(this, ai.nexus.app.hearing.SpeechKeys.SARVAM) != null
@@ -430,8 +432,9 @@ class NexusApp : Application() {
         voice.speechRate = s.speechRate
         voice.accurate = s.accurateListening
         voice.followUpMs = s.followUpSeconds * 1000L
-        voice.pitch = s.voicePitch
-        voice.effects = s.voiceEffects
+        // Clean voice: no pitch shifting, no reverb or bass effects, just the voice itself.
+        voice.pitch = 1f
+        voice.effects = false
         voice.muted = s.voiceMuted
     }
 

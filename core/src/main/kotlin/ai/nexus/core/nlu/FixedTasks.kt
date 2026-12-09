@@ -73,7 +73,25 @@ internal class FixedTasks(
     private fun dayOf(w: String): Int? = when (w.lowercase()) { "yesterday", "last night" -> -1; "today", "earlier today", "this morning", "tonight" -> 0; else -> null }
 
     /** NEXUS 3: Rewind, day recap, feel who it is. */
+    /** Jarvis protocols: one phrase, a whole scene. */
+    private fun protocol(c: String): List<Command>? {
+        val m = rx("^(?:activate |engage |start |initiate |run |enable )?(?:the )?(focus|study|party|night|sleep|stealth|silent|morning|wake up|chill|gym|workout|clean slate|movie) (?:protocol|mode protocol)$").matchEntire(c) ?: return null
+        return when (m.groupValues[1].lowercase()) {
+            "focus", "study" -> listOf(Command.StartMode("Study"))
+            "night", "sleep" -> listOf(Command.StartMode("Sleep"))
+            "gym", "workout" -> listOf(Command.StartMode("Gym"))
+            "party" -> listOf(Command.SetLevel(Level.VOLUME, 100, null), Command.PlayMedia("party hits bollywood", "youtube music"))
+            "stealth", "silent" -> listOf(Command.Ringer("silent"), Command.SetLevel(Level.VOLUME, 0, null))
+            "morning", "wake up" -> listOf(Command.Brief("morning"), Command.PlayMedia("morning motivation songs", "youtube music"))
+            "chill" -> listOf(Command.SetLevel(Level.VOLUME, 40, null), Command.PlayMedia("lofi chill", "youtube music"))
+            "movie" -> listOf(Command.SetToggle(SystemSetting.DO_NOT_DISTURB, true), Command.SetLevel(Level.BRIGHTNESS, 30, null))
+            "clean slate" -> listOf(Command.ClearNotifications)
+            else -> null
+        }
+    }
+
     private fun superpowers(c: String): List<Command>? {
+        protocol(c)?.let { return it }
         val seen = "(?:saw|seen|was looking at|looked at|read|was reading|was watching|watched|came across|noticed)"
         fun rewind(q: String, w: String, app: String?) = listOf(Command.Rewind(clean(q.replace(rx("^(?:name of (?:the |that )?)"), "")), null, dayOf(w), clean(app)))
         rx("^what(?:'s| is| was) (?:that|the|this) (.+?) (?:i|that i|which i) $seen(?: (?:on|in) (.+?))?(?: $WHEN_WORD)?(?: (?:on|in) (.+?))?\\??$").matchEntire(c)?.let { m ->
@@ -177,8 +195,26 @@ internal class FixedTasks(
 
     // ------------------------------------------------------------ everyday English
 
+    /** Everyday slang → the plain words the rules know ("hit up Rahul" = "message Rahul"). */
+    private val SLANG: List<Pair<Regex, String>> = listOf(
+        rx("^(?:hit up|hmu|drop a line to|ping up|shoot a (?:text|message|msg) to|holler at|buzz) ") to "message ",
+        rx("^(?:give (.+?) a (?:ring|buzz|shout))$") to "call $1",
+        rx("^(?:ring up|phone up|dial up|get on the phone with) (.+?)$") to "call $1",
+        rx("^(?:fire up|boot up|pull up|bring up|start up|load up|jump into|hop on) ") to "open ",
+        rx("^(?:bump|queue up|chuck on|stick on|spin up) ") to "play ",
+        rx("^(?:crank (?:it|the volume|the music) up|pump (?:it|the volume) up|turn it up|louder please|max it out)$") to "volume up",
+        rx("^(?:turn it down|keep it down|tone it down|lower it|quieter please)$") to "volume down",
+        rx("^(?:kill the (?:music|song|audio|sound)|shut the music off|hold the music|cut the music)$") to "pause the music",
+        rx("^(?:skip it|skip that|nah next|next one please|change the song|change song|another song|different song)$") to "next song",
+        rx("^(?:kill the (?:light|lights|torch|flashlight)|lights off|lights out)$") to "torch off",
+        rx("^(?:lights on|light it up|i need light|it s dark|its dark)$") to "torch on",
+        rx("^(?:wake me (?:up )?at) ") to "wake me up at ",
+        rx("^(?:search up|google up|find me info on|dig up info on) ") to "google ",
+        rx("^(?:snap a (?:pic|photo|picture)|click a (?:pic|photo|picture)|take a pic)$") to "take a photo",
+    )
+
     /** Rephrasings that mean the same as a form the rules already know. */
-    private fun englishRewrite(c: String): String = c
+    private fun englishRewrite(c0: String): String = SLANG.fold(c0) { acc, (r, rep) -> if (r.containsMatchIn(acc)) acc.replace(r, rep).trim() else acc }
         .replace(rx("^send (?:a |an )?$WA (message|msg|text)\\b"), "send a $1")
         .replace(rx("^send (?:a |an )?$WA to\\b"), "send a message to")
         .replace(rx("^(make|start|place|give) (?:a |an )?group (video |voice |audio )?call\\b"), "$1 a $2call")

@@ -13,14 +13,14 @@ import android.widget.TextView
 
 /** Tiny helpers for building the (deliberately simple) screens in code. */
 object Ui {
-    const val BG = 0xFF14141F.toInt()
-    const val CARD = 0xFF1F1F2E.toInt()
-    const val ACCENT = 0xFF6C5CE7.toInt()
-    const val USER = 0xFF3D3D5C.toInt()
-    const val TEXT = 0xFFECECF4.toInt()
-    const val MUTED = 0xFF9A9AB0.toInt()
-    const val OK = 0xFF00B894.toInt()
-    const val WARN = 0xFFE17055.toInt()
+    const val BG = 0xFF05070D.toInt()
+    const val CARD = 0xFF10141F.toInt()
+    const val ACCENT = 0xFF00A3C4.toInt()
+    const val USER = 0xFF16202E.toInt()
+    const val TEXT = 0xFFE8F7FF.toInt()
+    const val MUTED = 0xFF7F8CA6.toInt()
+    const val OK = 0xFF00E5A0.toInt()
+    const val WARN = 0xFFFF6E4A.toInt()
 
     fun Context.dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 

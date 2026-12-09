@@ -45,6 +45,11 @@ class NexusCoreView(context: Context) : View(context) {
     private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
     private val oval = RectF()
+    private val tick = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 2f; strokeCap = Paint.Cap.ROUND }
+    private val hudText = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = android.graphics.Typeface.MONOSPACE; letterSpacing = 0.35f }
+    private val textPath = Path()
+    /** Words orbiting the core. */
+    var ringText: String = "HEY JARVIS  ·  ONLINE  ·  ALL SYSTEMS NOMINAL  ·  "
 
     init { setLayerType(LAYER_TYPE_HARDWARE, null) }
 
@@ -72,6 +77,33 @@ class NexusCoreView(context: Context) : View(context) {
         // Outer glow
         glow.shader = RadialGradient(cx, cy, r * 3.2f, intArrayOf(withAlpha(a, 110), withAlpha(b, 40), Color.TRANSPARENT), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
         c.drawCircle(cx, cy, r * 3.2f, glow)
+
+        // HUD: a rotating tick dial, segmented arcs and orbiting text.
+        val dialR = min(w, h) * 0.46f
+        c.save(); c.rotate((t * (if (mode == Mode.THINKING) 40f else 8f)) % 360f, cx, cy)
+        for (i in 0 until 72) {
+            val ang = (i * 5f) * (PI.toFloat() / 180f)
+            val long = i % 6 == 0
+            val r1 = dialR - (if (long) 12f else 6f); val r2 = dialR
+            tick.color = withAlpha(if (long) b else a, if (long) 170 else 70)
+            c.drawLine(cx + r1 * cos(ang), cy + r1 * sin(ang), cx + r2 * cos(ang), cy + r2 * sin(ang), tick)
+        }
+        c.restore()
+        ring.shader = null; ring.strokeWidth = 3f
+        for (k in 0 until 3) {
+            ring.color = withAlpha(if (k == 1) b else a, 150)
+            val rr = dialR * (0.86f - k * 0.06f)
+            oval.set(cx - rr, cy - rr, cx + rr, cy + rr)
+            val startA = (t * (30f + k * 25f) * (if (k % 2 == 0) 1 else -1) + k * 90f) % 360f
+            c.drawArc(oval, startA, 50f + 20f * sin(t * 0.7f + k), false, ring)
+            c.drawArc(oval, startA + 180f, 25f, false, ring)
+        }
+        hudText.textSize = min(w, h) * 0.034f
+        hudText.color = withAlpha(b, 190)
+        textPath.reset(); textPath.addCircle(cx, cy, dialR * 0.94f, Path.Direction.CW)
+        c.save(); c.rotate((-t * 10f) % 360f, cx, cy)
+        c.drawTextOnPath(ringText, textPath, 0f, 0f, hudText)
+        c.restore()
 
         // Listening ripples
         if (mode == Mode.LISTENING) {

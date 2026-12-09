@@ -34,20 +34,26 @@ jobs:
           mkdir -p app/src/main/java/com/k2fsa/sherpa/onnx app/src/main/jniLibs/arm64-v8a /tmp/sherpa
           ok=0
           tags=$(gh release list -R k2-fsa/sherpa-onnx --limit 30 --json tagName -q '.[].tagName' | grep -E '^v1\.[0-9]+\.[0-9]+$')
-          for tag in $tags v1.12.14 v1.12.10 v1.12.0 v1.11.5; do
+          # v1.13.8 first: its Kotlin API (Tts, KeywordSpotter, Vad, Speaker…) is the one NEXUS is written against.
+          for tag in v1.13.8 $tags v1.12.14 v1.12.10 v1.12.0 v1.11.5; do
             rm -rf /tmp/sherpa/*
             gh release download "$tag" -R k2-fsa/sherpa-onnx -p "sherpa-onnx-$tag-android.tar.bz2" -D /tmp/sherpa || continue
-            curl -fsSL "https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/$tag/sherpa-onnx/kotlin-api/Tts.kt" -o /tmp/sherpa/Tts.kt || continue
+            api_ok=1
+            mkdir -p /tmp/sherpa/api
+            for f in Tts.kt KeywordSpotter.kt OnlineRecognizer.kt OnlineStream.kt FeatureConfig.kt Vad.kt Speaker.kt SpeakerEmbeddingExtractorConfig.kt HomophoneReplacerConfig.kt QnnConfig.kt; do
+              curl -fsSL "https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/$tag/sherpa-onnx/kotlin-api/$f" -o /tmp/sherpa/api/$f || api_ok=0
+            done
+            [ "$api_ok" = 1 ] || continue
             tar -xjf /tmp/sherpa/*.tar.bz2 -C /tmp/sherpa || continue
             libs=$(find /tmp/sherpa -path '*arm64-v8a*' -name '*.so')
             [ -n "$libs" ] || continue
             cp $libs app/src/main/jniLibs/arm64-v8a/
-            cp /tmp/sherpa/Tts.kt app/src/main/java/com/k2fsa/sherpa/onnx/Tts.kt
+            cp /tmp/sherpa/api/*.kt app/src/main/java/com/k2fsa/sherpa/onnx/
             echo "Using sherpa-onnx $tag"; echo "VOICE_RUNTIME=sherpa-onnx $tag" >> "$GITHUB_ENV"; ok=1; break
           done
           if [ "$ok" != 1 ]; then
             echo "sherpa-onnx unavailable; using fallback stub"
-            cp ci/sherpa-stub/Tts.kt app/src/main/java/com/k2fsa/sherpa/onnx/Tts.kt
+            cp ci/sherpa-stub/*.kt app/src/main/java/com/k2fsa/sherpa/onnx/
             rm -f app/src/main/jniLibs/arm64-v8a/*.so
             echo "VOICE_RUNTIME=system voice only (neural runtime not bundled)" >> "$GITHUB_ENV"
           fi
@@ -58,7 +64,8 @@ jobs:
         run: |
           if ! ./gradlew :app:assembleDebug --no-daemon; then
             echo "Build with the neural runtime failed; retrying with the fallback stub"
-            cp ci/sherpa-stub/Tts.kt app/src/main/java/com/k2fsa/sherpa/onnx/Tts.kt
+            rm -f app/src/main/java/com/k2fsa/sherpa/onnx/*.kt
+            cp ci/sherpa-stub/*.kt app/src/main/java/com/k2fsa/sherpa/onnx/
             rm -f app/src/main/jniLibs/arm64-v8a/*.so
             echo "VOICE_RUNTIME=system voice only (neural runtime failed to compile)" >> "$GITHUB_ENV"
             ./gradlew :app:assembleDebug --no-daemon

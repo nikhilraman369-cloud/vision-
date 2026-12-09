@@ -35,7 +35,6 @@ import ai.nexus.app.voice.NexusVoiceService
 import ai.nexus.app.voice.VoiceState
 import ai.nexus.core.agent.AgentState
 import ai.nexus.core.life.Briefs
-import ai.nexus.core.voice.HandsFreeState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -85,8 +84,8 @@ class OverlayService : Service() {
         screenW = resources.displayMetrics.widthPixels; screenH = resources.displayMetrics.heightPixels
         if (Settings.canDrawOverlays(this)) { addBubble(); addFullscreenProbe() }
         scope.launch {
-            combine(app.voice.state, app.nexus.state, NexusVoiceService.state) { v, a, h -> Triple(v, a, h) }.collect { (v, a, h) ->
-                handsFreeActive = h == HandsFreeState.ACTIVE_COMMAND_WINDOW
+            combine(app.voice.state, app.nexus.state, NexusVoiceService.ui) { v, a, h -> Triple(v, a, h) }.collect { (v, a, h) ->
+                handsFreeActive = h.phase == NexusVoiceService.Phase.LISTENING
                 renderBubble(v, a)
                 if (card != null && cardMode == "main") renderCard()
             }

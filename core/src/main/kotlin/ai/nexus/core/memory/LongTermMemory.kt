@@ -17,6 +17,8 @@ enum class MemoryKind {
     /** A task taught with "watch me", stored as action lines. */
     ROUTINE,
     NOTE,
+    /** Cortex: a learned way of saying things. key = pattern ("yo hit up {1}"), value = what it means ("message {1}"). */
+    REWRITE,
 }
 
 @Serializable

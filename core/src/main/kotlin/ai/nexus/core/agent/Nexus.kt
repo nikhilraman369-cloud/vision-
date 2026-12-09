@@ -76,6 +76,7 @@ class Nexus(
     fun refreshVocabulary(extraNames: Collection<String>, contactsOnly: Collection<String> = emptyList()) {
         val mem = memory.items
         val names = extraNames + mem.filter { it.kind == MemoryKind.CONTACT_ALIAS || it.kind == MemoryKind.APP_ALIAS }.flatMap { listOfNotNull(it.key, it.value) }
+        contactFull = (contactsOnly + mem.filter { it.kind == MemoryKind.CONTACT_ALIAS }.mapNotNull { it.key }).distinct()
         contactNames = buildSet {
             for (n in contactsOnly + mem.filter { it.kind == MemoryKind.CONTACT_ALIAS }.mapNotNull { it.key }) { val f = Fuzzy.normalize(n); if (f.isNotBlank()) { add(f); add(f.substringBefore(' ')) } }
         }
@@ -88,6 +89,16 @@ class Nexus(
         private set
     @Volatile private var teachTrigger: String? = null
 
+    /** Jarvis's own brain: learned ways of saying things, generalized (no AI model). */
+    val cortex = ai.nexus.core.nlu.Cortex().also { cx ->
+        memory.items.filter { it.kind == MemoryKind.REWRITE && it.key != null }.forEach { cx.load(it.key!!, it.value, it.createdMs) }
+        cx.onLearn = { r -> memory.remember(MemoryKind.REWRITE, r.pattern(), r.output()) }
+    }
+    /** Free lookups with no key (Wikipedia, weather, dictionary, news), set by the app. null = offline. */
+    @Volatile var knowledge: (suspend (String) -> String?)? = null
+    /** The last request started music or a video: listening should go back to sleep (so it isn't paused). */
+    @Volatile var quietAfter = false
+        private set
     /** Online conversation (questions, chat). When set, it answers before any other brain. */
     @Volatile var talker: Talker? = null
     /** Free on-device model for rough commands (null until downloaded/loaded). */
@@ -99,6 +110,7 @@ class Nexus(
     val apps = AppDirectory(device, memory)
     /** Saved contact names (full and first names, normalized): lets "message rahul hi kaise ho" split name from text. */
     @Volatile private var contactNames: Set<String> = emptySet()
+    @Volatile private var contactFull: List<String> = emptyList()
     val parser = IntentParser({ apps.isKnown(it) }, { contactNames.contains(Fuzzy.normalize(it)) || memory.contactAlias(it) != null })
     private val ops = Ops(device, ctx)
     private val generic = GenericSkill()
@@ -131,7 +143,16 @@ class Nexus(
                 n in setOf("teach me", "i will show you", "i ll show you", "let me show you", "let me teach you", "watch me", "main dikhata hoon", "sikhata hoon") -> { stuckTeach(); return }
             }
         }
-        val parsed = parser.parse(text)
+        var parsed = parser.parse(text)
+        quietAfter = false
+        // Not understood: Jarvis's own brain may have learned this way of saying it.
+        var cortexUsed: String? = null
+        if (parsed.steps.isNotEmpty() && parsed.steps.all { it.command is Command.Agentic || it.command is Command.Chat }) {
+            cortex.rewrite(text, fuzzy = parsed.steps.all { it.command is Command.Agentic })?.let { rw ->
+                val p2 = parser.parse(rw)
+                if (p2.steps.isNotEmpty() && p2.steps.none { it.command is Command.Agentic || it.command is Command.Chat }) { parsed = p2; cortexUsed = rw }
+            }
+        }
 
         // Stuck and waiting: whatever you say next (that isn't stop/cancel) is the instruction for the stuck step.
         if (stuck != null && !parsed.isControl) {
@@ -203,9 +224,10 @@ class Nexus(
             val cloudReady = brain != null && memory.settings.useCloudAi
             // Real questions go to the conversation brain (chat); rough commands go to the translator.
             val talkReady = talker != null
-            fun isQuestion(st: ParsedStep) = st.command is Command.Chat && (cloudReady || talkReady || IntentParser.isConversational(st.source))
+            fun answerable(s: String) = IntentParser.isConversational(s) || Knowledge.classify(s) != null || Wit.chat(s, boss, null, 0) != null || OfflineChat.handles(s)
+            fun isQuestion(st: ParsedStep) = st.command is Command.Chat && (cloudReady || talkReady || answerable(st.source))
             fun unclearStep(st: ParsedStep) = !isQuestion(st) && (st.command is Command.Agentic || st.confidence < 0.55 ||
-                (st.command is Command.Chat && !cloudReady && !talkReady && !OfflineChat.handles(st.source) && !Calc.looksLikeMath(st.source)))
+                (st.command is Command.Chat && !cloudReady && !talkReady && !answerable(st.source) && !Calc.looksLikeMath(st.source)))
             if (request.steps.any(::unclearStep)) {
                 val pb = phoneBrain?.takeIf { memory.settings.usePhoneBrain }
                 val newSteps = ArrayList<ParsedStep>()
@@ -242,7 +264,7 @@ class Nexus(
                         ask("$boss, I heard \"$text\". Did you mean \"$guess\"?", listOf("yes", "no")) { idx ->
                             if (idx == 0) {
                                 val steps = parser.parse(guess).steps
-                                if (runSteps(steps) && steps.all { CommandDsl.toLine(it.command) != null }) memory.remember(MemoryKind.LEARNED, key, CommandDsl.toLines(steps.map { it.command }))
+                                if (runSteps(steps)) cortex.learn(key, guess)?.let { emit(NexusEvent.Reply(Wit.learned(key, guess), speak = false)) }
                             } else say("Okay $boss, say it another way, or say \"teach me\" and show me once.")
                         }
                     } else if (!offerScreenChoices(text)) {
@@ -272,9 +294,15 @@ class Nexus(
             val missed = lastMiss?.takeIf { (_, at) -> System.currentTimeMillis() - at < 15_000 }?.first
             runJob {
                 val ok = runSteps(finalSteps)
+                quietAfter = finalSteps.any { startsMedia(it.command) }
                 if (!ok && finalSteps.size == 1) lastMiss = key to System.currentTimeMillis()
                 if (ok) {
                     lastMiss = null
+                    // Jarvis learns the pattern: what you said before (not understood) → what you said now.
+                    if (missed != null && missed != key && cortexUsed == null &&
+                        (Fuzzy.similarity(missed, key) >= 0.3 || missed.split(' ').any { w -> w.length >= 4 && key.split(' ').contains(w) })) {
+                        cortex.learn(missed, key)?.let { emit(NexusEvent.Reply(Wit.learned(missed, key), speak = false)) }
+                    }
                     // You said X, NEXUS didn't get it, you rephrased as Y and it worked: X now means Y.
                     if (missed != null && missed != key && Fuzzy.similarity(missed, key) >= 0.45 && finalSteps.size <= 3 && finalSteps.all { CommandDsl.toLine(it.command) != null }) {
                         memory.remember(MemoryKind.LEARNED, missed, CommandDsl.toLines(finalSteps.map { it.command }))
@@ -480,7 +508,7 @@ class Nexus(
             else -> {
                 val only = steps[0].command
                 if (needsAck(only) && !saidSomething) acknowledge(ack(only))
-                else if (slow(only) && !saidSomething) acknowledge("Done, $boss.")
+                else if (slow(only) && !saidSomething) acknowledge(Wit.done(boss))
                 else if (!saidSomething) emit(NexusEvent.Ack(""))
             }
         }
@@ -489,7 +517,7 @@ class Nexus(
 
     private var openerIdx = 0
     /** What NEXUS says the moment it starts a task. */
-    private fun opener() = listOf("On it, $boss.", "Right away, $boss.", "On it, $boss.", "Certainly, $boss.")[openerIdx++ % 4]
+    private fun opener() = Wit.onIt(boss)
 
     /** Result of a task: always a tick/vibration, and spoken ("Opened YouTube.", "All done, Boss.") unless confirmations are off. */
     private fun acknowledge(text: String) {
@@ -915,8 +943,14 @@ class Nexus(
     // ================================================================ contacts
 
     private suspend fun lookupContact(name: String): ContactLookup {
-        val aliased = memory.contactAlias(name) ?: name
-        val found = runCatching { system.contacts(aliased) }.getOrDefault(emptyList())
+        var aliased = memory.contactAlias(name) ?: name
+        var found = runCatching { system.contacts(aliased) }.getOrDefault(emptyList())
+        if (found.isEmpty()) {
+            // Not spelled the way it's saved ("Vansika" for "Vanshika Pandey"): match by how it sounds.
+            val best = contactFull.map { it to maxOf(ai.nexus.core.nlu.Phonetic.similarity(name, it), ai.nexus.core.nlu.Phonetic.similarity(name, it.substringBefore(' '))) }
+                .filter { it.second >= 0.82 }.maxByOrNull { it.second }?.first
+            if (best != null) { aliased = best; found = runCatching { system.contacts(best) }.getOrDefault(emptyList()) }
+        }
         if (found.isEmpty()) return ContactLookup.NotFound
         val n = Fuzzy.normalize(aliased)
         // Exactly the name you said (even if two contacts share it): just use the first, don't ask.
@@ -1207,8 +1241,12 @@ class Nexus(
         return screenCommand(cmd)
     }
 
+    private val MESSAGING = setOf(Packages.WHATSAPP, Packages.WHATSAPP_BUSINESS, Packages.INSTAGRAM, "org.telegram.messenger", "com.facebook.orca", "com.snapchat.android", "org.thoughtcrime.securesms", "com.google.android.apps.messaging")
+
     private fun targetMessagingApp(app: String?, contact: String? = null): String? {
-        val a = app?.lowercase() ?: contact?.let { c -> memory.preference("app for ${Fuzzy.normalize(c)}")?.lowercase() }
+        // "Send hello to Rahul on YouTube": you can't message on YouTube, so it's WhatsApp.
+        val sane = app?.takeIf { a -> a.lowercase() in setOf("sms", "text", "messages", "whatsapp") || (BuiltInPackages.of(a.lowercase())?.let { it in MESSAGING } ?: true) }
+        val a = sane?.lowercase() ?: contact?.let { c -> memory.preference("app for ${Fuzzy.normalize(c)}")?.lowercase() }
         return when {
             a == "sms" || a == "text" || a == "messages" -> "sms"
             a == "whatsapp" -> Packages.WHATSAPP
@@ -1539,6 +1577,17 @@ class Nexus(
         val ev = runCatching { system.calendarEvents(now - 3600_000L, Everyday.dayStart(now, 1)) }.getOrNull()
         val calls = runCatching { system.callLog(20) }.getOrNull()
         return Everyday.briefing(now, boss, ev, runCatching { system.batteryPercent() }.getOrNull(), calls)
+    }
+
+    /** Commands after which listening should go back to sleep, so the music or video isn't paused. */
+    private fun startsMedia(c: Command): Boolean = when (c) {
+        is Command.PlayMedia, is Command.Seek, Command.ReadAloud -> true
+        is Command.Media -> c.key != ai.nexus.core.device.MediaKey.PAUSE && c.key != ai.nexus.core.device.MediaKey.STOP
+        is Command.GoTo -> c.section == Section.REELS || c.section == Section.SHORTS
+        is Command.OpenResult -> c.kind == "video" || c.kind == "song" || ctx.currentPackage in setOf(Packages.YOUTUBE, Packages.YT_MUSIC, Packages.SPOTIFY, Packages.INSTAGRAM)
+        is Command.NextItem, is Command.PreviousItem -> ctx.currentPackage in setOf(Packages.YOUTUBE, Packages.YT_MUSIC, Packages.SPOTIFY, Packages.INSTAGRAM)
+        is Command.OpenApp -> ai.nexus.core.nlu.BuiltInApps.packageFor(c.app.lowercase()) in setOf(Packages.YOUTUBE, Packages.YT_MUSIC, Packages.SPOTIFY, "com.netflix.mediaclient", "com.hotstar.android", "com.jio.media.jiobeats")
+        else -> false
     }
 
     /** "7 baje" without am/pm: the next 7 o'clock from now, morning or evening. */
@@ -1936,41 +1985,25 @@ class Nexus(
         setState(AgentState.THINKING)
         talker?.let { t -> if (talkOnline(t, text)) return }
         val b = brain
-        val reply = if (b != null && memory.settings.useCloudAi) {
+        if (b != null && memory.settings.useCloudAi) {
             val history = ctx.conversation.toList().dropLast(1)
             val screen = ops.screen()
             val extra = screen?.let { "\nOn screen now (${ScreenClassifier.classify(it)}):\n" + it.toPromptText(40) } ?: ""
-            runCatching { b.chat(history, text, contextText() + extra) }.getOrElse { "I couldn't reach the AI service (${it.message}). Phone controls still work offline." }
-        } else {
-            val pb = phoneBrain
-            if (OfflineChat.factual(text) || (pb == null && OfflineChat.handles(text))) OfflineChat.reply(text, memory, system)
-            else if (pb == null) phoneBrainMissing?.invoke() ?: OfflineChat.reply(text, memory, system)
-            else {
-                val history = ctx.conversation.toList().dropLast(1).map { it.role to it.text }
-                val now = SimpleDateFormat("EEEE d MMMM, h:mm a", Locale.ENGLISH).format(Date(system.nowMs()))
-                val facts = memory.relevant(text, 700).joinToString("\n") { (it.key?.let { k -> "$k: " } ?: "") + it.value }
-                // Stream: speak each sentence the moment the model finishes it.
-                val parts = kotlinx.coroutines.channels.Channel<String>(16)
-                val work = scope.async {
-                    try { runCatching { pb.answer(text, facts, history, boss, now) { parts.trySend(it) } }.getOrNull() } finally { parts.close() }
-                }
-                val spoken = ArrayList<String>()
-                kotlinx.coroutines.withTimeoutOrNull(ANSWER_TIMEOUT_MS) {
-                    for (sentence in parts) {
-                        emit(NexusEvent.Reply(sentence, memory.settings.speakResponses, continued = spoken.isNotEmpty()))
-                        spoken += sentence
-                    }
-                }
-                if (spoken.isNotEmpty()) {
-                    val full = spoken.joinToString(" ")
-                    ctx.addTurn("assistant", full); memory.recordTurn("assistant", full)
-                    return
-                }
-                (if (work.isCompleted) work.await() else null)
-                    ?: "Sorry $boss, I'm still thinking about the last thing. Ask me again in a moment."
-            }
+            say(runCatching { b.chat(history, text, contextText() + extra) }.getOrElse { "I couldn't reach the AI service (${it.message}). Phone controls still work offline." })
+            return
         }
-        say(reply)
+        // Jarvis's own personality: banter, jokes, moods. Instant, offline.
+        Wit.chat(text, boss, memory.settings.name, system.nowMs())?.let { say(it); return }
+        // Time, date, battery.
+        if (OfflineChat.factual(text) || OfflineChat.handles(text)) { say(OfflineChat.reply(text, memory, system)); return }
+        // Real answers from free public sources (Wikipedia, weather, dictionary, news). No key, no cost.
+        knowledge?.let { k -> kotlinx.coroutines.withTimeoutOrNull(9000) { runCatching { k(text) }.getOrNull() }?.let { say(it); return } }
+        Calc.evaluate(text)?.let { say("That's ${Calc.format(it)}."); return }
+        // Honest: no made-up answers. Offer to look it up instead.
+        ask(Wit.dontKnow(boss), listOf("yes", "no")) { idx ->
+            if (idx == 0) report(search(Command.Search(text.trimEnd('?', '.'), "web")), "search") else say(Wit.pick("noq", listOf("Fair enough.", "Okay, moving on.", "Noted.")))
+        }
+        return
     }
 
     /** Online conversation, spoken sentence by sentence as it streams in. False = it failed: use the other brains. */
@@ -2093,10 +2126,10 @@ class Nexus(
             Reaction.FOLLOW -> if (c.on) "Following." else "Unfollowed."
             Reaction.DISLIKE -> "Disliked."
         }
-        is Command.SendMessage -> if (c.send) "Sent." else "Drafted."
+        is Command.SendMessage -> if (c.send) Wit.pick("sent", listOf("Sent.", "Message delivered.", "Sent. Off it goes.", "Done, it's sent.")) else "Drafted."
         is Command.Call -> if (c.app == "whatsapp") "Calling on WhatsApp." else "Calling."
         is Command.PlayMedia -> "Playing ${c.query}."
-        else -> "Done."
+        else -> Wit.done(boss)
     }
 
     private suspend fun report(o: Outcome, what: String) {

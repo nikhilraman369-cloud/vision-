@@ -66,9 +66,9 @@ class CinematicVoice(private val context: Context, private val packs: VoicePackM
                 val espeak = files.firstOrNull { it.isDirectory && it.name == "espeak-ng-data" }?.absolutePath ?: ""
                 val model = if (p.kind == "kokoro") {
                     val voices = files.firstOrNull { it.isFile && it.name == "voices.bin" }?.absolutePath ?: ""
-                    OfflineTtsModelConfig(kokoro = OfflineTtsKokoroModelConfig(model = onnx, voices = voices, tokens = tokens, dataDir = espeak), numThreads = 2, debug = false, provider = "cpu")
+                    OfflineTtsModelConfig(kokoro = OfflineTtsKokoroModelConfig(model = onnx, voices = voices, tokens = tokens, dataDir = espeak), numThreads = 4, debug = false, provider = "cpu")
                 } else {
-                    OfflineTtsModelConfig(vits = OfflineTtsVitsModelConfig(model = onnx, tokens = tokens, dataDir = espeak), numThreads = 2, debug = false, provider = "cpu")
+                    OfflineTtsModelConfig(vits = OfflineTtsVitsModelConfig(model = onnx, tokens = tokens, dataDir = espeak), numThreads = 4, debug = false, provider = "cpu")
                 }
                 val engine = OfflineTts(config = OfflineTtsConfig(model = model, maxNumSentences = 1))
                 tts?.release()
@@ -82,9 +82,17 @@ class CinematicVoice(private val context: Context, private val packs: VoicePackM
 
     fun unload() { loader.execute { tts?.release(); tts = null; loadedId = null } }
 
-    private fun sentences(text: String): List<String> =
-        text.split(Regex("(?<=[.!?।])\\s+|\\n+")).map { it.trim() }.filter { it.isNotEmpty() }
-            .flatMap { s -> if (s.length <= 220) listOf(s) else s.split(Regex("(?<=[,;:])\\s+")) }
+    private fun sentences(text: String): List<String> {
+        val parts = text.split(Regex("(?<=[.!?।])\\s+|\\n+")).map { it.trim() }.filter { it.isNotEmpty() }
+            .flatMap { s -> if (s.length <= 220) listOf(s) else s.split(Regex("(?<=[,;:])\\s+")) }.toMutableList()
+        // Fast start: a long first sentence is spoken from its first natural pause, so sound begins sooner.
+        val first = parts.firstOrNull() ?: return parts
+        if (first.length > 70) {
+            val cut = Regex("(?<=[,;:])\\s+|\\s+(?=(?:and|but|so|because|which|while)\\s)").findAll(first).map { it.range.first }.firstOrNull { it in 18..70 }
+            if (cut != null) { parts[0] = first.substring(0, cut).trim(); parts.add(1, first.substring(cut).trim()) }
+        }
+        return parts
+    }
 
     private fun synthOne(s: String, speed: Float): Pair<FloatArray, Int>? {
         synchronized(cache) { cache["$speed|$s"] }?.let { return it }
