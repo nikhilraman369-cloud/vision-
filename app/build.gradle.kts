@@ -17,7 +17,22 @@ android {
         ndk { abiFilters += setOf("arm64-v8a") }
     }
 
+    // Permanent signing key (from the NEXUS_SIGNING_KEY secret in CI), so each update installs over the last one.
+    val nexusKey = System.getenv("NEXUS_KEYSTORE")?.let { file(it) }?.takeIf { it.exists() }
+    signingConfigs {
+        if (nexusKey != null) create("nexus") {
+            storeFile = nexusKey
+            storeType = "pkcs12"
+            storePassword = "nexus-signing"
+            keyAlias = "nexus"
+            keyPassword = "nexus-signing"
+        }
+    }
+
     buildTypes {
+        debug {
+            if (nexusKey != null) signingConfig = signingConfigs.getByName("nexus")
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
