@@ -87,6 +87,8 @@ class SettingsActivity : AppCompatActivity() {
         jv.toggle("Double-tap the back of the phone to wake him", jp.getBoolean("knock_on", true)) { v -> jp.edit().putBoolean("knock_on", v).apply() }
         jv.addView(button("Set double-tap strength", Ui.BG) { calibrateTap() }, Ui.matchWrap().apply { topMargin = dp(4) })
         jv.toggle("Wave over the screen to skip a song (hold to pause)", jp.getBoolean("wave_on", true)) { v -> jp.edit().putBoolean("wave_on", v).apply() }
+        val waveLive = label("", 13f, Ui.MUTED).also { jv.addView(it, Ui.matchWrap().apply { topMargin = dp(2) }) }
+        lifecycleScope.launch { while (true) { waveLive.text = NexusVoiceService.waveStatus(); delay(300) } }
 
         // ---- Earbuds
         val eb = card("🎧  Earbuds", "These only work while your earbuds are in.")

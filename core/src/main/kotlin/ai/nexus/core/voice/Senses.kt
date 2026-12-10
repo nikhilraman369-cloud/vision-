@@ -69,7 +69,7 @@ class WaveDetector {
         nearAt = -1
         if (start < 0 || heldFired) return null
         val d = t - start
-        if (d in 60..700 && t - lastAction > 900) { lastAction = t; return Action.NEXT }
+        if (d in 40..950 && t - lastAction > 900) { lastAction = t; return Action.NEXT }
         return null
     }
 

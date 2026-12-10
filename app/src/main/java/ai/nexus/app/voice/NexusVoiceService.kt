@@ -98,7 +98,7 @@ class NexusVoiceService : Service() {
     private var calPeaks = ArrayList<Float>()
     private var calUntil = 0L
     private val wave = WaveDetector()
-    private var gz = 9.8f
+    @Volatile internal var gz = 9.8f
     private var lastNameAt = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -367,8 +367,12 @@ class NexusVoiceService : Service() {
                     if (prefs.getBoolean("wave_on", true)) wave.tick(now)?.let { waveAction(it) }
                 }
                 Sensor.TYPE_PROXIMITY -> {
-                    if (!prefs.getBoolean("wave_on", true)) return
                     val near = e.values[0] < (e.sensor.maximumRange.coerceAtMost(5f))
+                    // Live readout for Settings, so you can see whether the sensor feels your hand at all.
+                    if (near) proxNearAt = now
+                    else if (proxNearAt > 0) { waveLast = "hand covered it for ${now - proxNearAt} ms"; proxNearAt = 0 }
+                    proxNear = near; proxEvents++
+                    if (!prefs.getBoolean("wave_on", true)) return
                     wave.onProximity(near, now)?.let { waveAction(it) }
                 }
             }
@@ -379,8 +383,11 @@ class NexusVoiceService : Service() {
     private fun waveAction(a: WaveDetector.Action) {
         // Only while music plays, the phone lies flat (screen up), and no call is on.
         val inCall = am.mode == AudioManager.MODE_IN_CALL || am.mode == AudioManager.MODE_IN_COMMUNICATION || am.mode == AudioManager.MODE_RINGTONE
-        if (!am.isMusicActive && a == WaveDetector.Action.NEXT) return
-        if (gz < 8.3f || inCall) return
+        val name = if (a == WaveDetector.Action.NEXT) "next song" else "pause/play"
+        if (inCall) { waveLast = "$name ignored: a call is on"; return }
+        if (gz < 7.5f) { waveLast = "$name ignored: phone isn't lying flat, screen up"; return }
+        if (!am.isMusicActive && a == WaveDetector.Action.NEXT) { waveLast = "next song ignored: no music playing"; return }
+        waveLast = "✓ $name"
         app.haptics.tick()
         app.scope.launch { app.systemActions.mediaKey(if (a == WaveDetector.Action.NEXT) MediaKey.NEXT else MediaKey.PLAY_PAUSE) }
     }
@@ -394,7 +401,9 @@ class NexusVoiceService : Service() {
     private fun startSensors() {
         val sm = getSystemService(SensorManager::class.java) ?: return
         sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sm.registerListener(sensorListener, it, 5000) }   // 200 Hz
-        sm.getDefaultSensor(Sensor.TYPE_PROXIMITY)?.let { sm.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_NORMAL) }
+        val prox = sm.getDefaultSensor(Sensor.TYPE_PROXIMITY)
+        proxPresent = prox != null
+        prox?.let { sm.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_FASTEST) }
     }
 
     // ------------------------------------------------------------ battery, ui
@@ -432,6 +441,20 @@ class NexusVoiceService : Service() {
         private val _lastHeard = MutableStateFlow("")
         val lastHeard: StateFlow<String> = _lastHeard
         private val _knockPeak = MutableStateFlow(0f)
+        @Volatile private var proxPresent = true
+        @Volatile private var proxNear = false
+        @Volatile private var proxNearAt = 0L
+        @Volatile private var proxEvents = 0
+        @Volatile private var waveLast = ""
+
+        /** Live wave-sensor line for Settings: does the phone feel your hand, is it flat, what happened last. */
+        fun waveStatus(): String {
+            val svc = instance ?: return "Wave sensor: Jarvis is off, turn \"Hey Jarvis\" on first."
+            if (!proxPresent) return "Wave sensor: this phone doesn't give apps a proximity sensor, so wave can't work."
+            val flat = svc.gz >= 7.5f
+            val hand = when { proxEvents == 0 -> "no reading yet (cover the top of the screen)"; proxNear -> "✋ hand detected"; else -> "clear" }
+            return "Wave sensor: $hand · phone ${if (flat) "flat ✓" else "not flat"}" + (if (waveLast.isNotBlank()) "\nLast: $waveLast" else "")
+        }
 
         /** What you just said (shown on the glowing edge while Jarvis works on it). */
         fun showHeard(text: String) { _ui.value = _ui.value.copy(text = text) }

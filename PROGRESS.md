@@ -156,3 +156,7 @@ Spec: `core/src/test/resources/category_a_corpus.txt` (217 phrases, English + Hi
 - **Understanding:** new `Paraphrase` layer (complaints → actions: "it's too dark" = torch on, "I can't hear anything" = volume up; "get Rahul on the phone", "did Mom message me?", "wake me up in 20 minutes", "write this down", "how do I get to …", "book an Uber", …), gerunds ("would you mind turning…"), interjections ("okay so…", "alright, …"), more fillers, ASR fixes (torch light, hot spot, a.m.), "Hey ChatGPT" still goes to ChatGPT. Knowledge: "how tall/old/far is X", "who wrote/founded X", rain/hot/cold phrasings; maths: percent of, square/cube roots, powers. Weather/news questions with "today" no longer answer with the date.
 - Measured on 351 everyday phrasings: 79% → 99%; on 144 phrasings written before the fixes (held out): 72% → 100%. About 4 ms per phrase. Both sets are now tests (`EverydayPhrasingTest`). 146 tests pass; all 1,012 regexes compiled during the tests are valid on Android's ICU engine.
 - Not verified on a phone: the recogniser hand-over on vivo/Funtouch, and wake-word accuracy on the owner's voice (use "Train Jarvis to my voice").
+
+## 4.1.1 — wave you can check
+- Settings → Jarvis shows a live wave-sensor line: whether the proximity sensor feels your hand, whether the phone counts as flat, and what happened to the last gesture (done, or why it was ignored: not flat, no music, in a call).
+- Proximity read at the fastest rate; quick wave accepted from 40 to 950 ms (was 60–700); "flat" loosened slightly.
