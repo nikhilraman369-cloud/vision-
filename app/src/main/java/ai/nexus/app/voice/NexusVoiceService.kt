@@ -367,13 +367,18 @@ class NexusVoiceService : Service() {
                     if (prefs.getBoolean("wave_on", true)) wave.tick(now)?.let { waveAction(it) }
                 }
                 Sensor.TYPE_PROXIMITY -> {
-                    val near = e.values[0] < (e.sensor.maximumRange.coerceAtMost(5f))
-                    // Live readout for Settings, so you can see whether the sensor feels your hand at all.
-                    if (near) proxNearAt = now
-                    else if (proxNearAt > 0) { waveLast = "hand covered it for ${now - proxNearAt} ms"; proxNearAt = 0 }
-                    proxNear = near; proxEvents++
-                    if (!prefs.getBoolean("wave_on", true)) return
-                    wave.onProximity(near, now)?.let { waveAction(it) }
+                    proxEvents++
+                    handChanged(e.values[0] < (e.sensor.maximumRange.coerceAtMost(5f)), now, fromLight = false)
+                }
+                // Many vivo/iQOO phones never give apps proximity readings (their sensor is "virtual" and only works in
+                // calls). The light sensor sits next to it: a hand over the top of the screen makes it suddenly dark.
+                Sensor.TYPE_LIGHT -> {
+                    val lux = e.values[0]
+                    lightLux = lux; lightEvents++
+                    if (proxEvents >= 2) return   // proximity really reports (not just its first value): use it
+                    val covered = if (lightNear) lux < lightBase * 0.55f else lightBase >= 6f && lux < lightBase * 0.35f
+                    if (!covered) lightBase = if (lightBase <= 0f) lux else lightBase * 0.85f + lux * 0.15f
+                    if (covered != lightNear) { lightNear = covered; handChanged(covered, now, fromLight = true) }
                 }
             }
         }
@@ -398,12 +403,25 @@ class NexusVoiceService : Service() {
     /** Double-tap a few times within 4 seconds; Jarvis measures how your phone feels a tap and sets the trigger to match. */
     fun calibrateKnock(done: (Float) -> Unit) { calPeaks = ArrayList(); calUntil = System.currentTimeMillis() + 4000; calibrating = done }
 
+    /** Your hand covered or uncovered the top of the screen (proximity sensor, or the light sensor as a stand-in). */
+    private fun handChanged(near: Boolean, now: Long, fromLight: Boolean) {
+        if (near) proxNearAt = now
+        else if (proxNearAt > 0) { waveLast = "hand covered it for ${now - proxNearAt} ms" + if (fromLight) " (light sensor)" else ""; proxNearAt = 0 }
+        proxNear = near
+        if (!prefs.getBoolean("wave_on", true)) return
+        wave.onProximity(near, now)?.let { waveAction(it) }
+    }
+
     private fun startSensors() {
         val sm = getSystemService(SensorManager::class.java) ?: return
         sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sm.registerListener(sensorListener, it, 5000) }   // 200 Hz
-        val prox = sm.getDefaultSensor(Sensor.TYPE_PROXIMITY)
-        proxPresent = prox != null
-        prox?.let { sm.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_FASTEST) }
+        // Every proximity sensor the phone lists (wake-up and normal): some phones only feed one of them.
+        val prox = runCatching { sm.getSensorList(Sensor.TYPE_PROXIMITY) }.getOrDefault(emptyList())
+        proxPresent = prox.isNotEmpty()
+        prox.forEach { sm.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_FASTEST) }
+        val light = sm.getDefaultSensor(Sensor.TYPE_LIGHT)
+        lightPresent = light != null
+        light?.let { sm.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_FASTEST) }
     }
 
     // ------------------------------------------------------------ battery, ui
@@ -446,14 +464,25 @@ class NexusVoiceService : Service() {
         @Volatile private var proxNearAt = 0L
         @Volatile private var proxEvents = 0
         @Volatile private var waveLast = ""
+        @Volatile private var lightPresent = false
+        @Volatile private var lightEvents = 0
+        @Volatile private var lightLux = 0f
+        @Volatile private var lightBase = 0f
+        @Volatile private var lightNear = false
 
         /** Live wave-sensor line for Settings: does the phone feel your hand, is it flat, what happened last. */
         fun waveStatus(): String {
             val svc = instance ?: return "Wave sensor: Jarvis is off, turn \"Hey Jarvis\" on first."
-            if (!proxPresent) return "Wave sensor: this phone doesn't give apps a proximity sensor, so wave can't work."
             val flat = svc.gz >= 7.5f
-            val hand = when { proxEvents == 0 -> "no reading yet (cover the top of the screen)"; proxNear -> "✋ hand detected"; else -> "clear" }
-            return "Wave sensor: $hand · phone ${if (flat) "flat ✓" else "not flat"}" + (if (waveLast.isNotBlank()) "\nLast: $waveLast" else "")
+            val source = when {
+                proxEvents >= 2 -> "proximity sensor ✓"
+                lightEvents > 0 -> "light sensor (proximity gives no readings on this phone)" + " · ${lightLux.toInt()} lux" +
+                    (if (lightBase < 6f) " · too dark to see your hand, needs some light" else "")
+                !proxPresent && !lightPresent -> "no usable sensor on this phone, wave can't work"
+                else -> "no readings yet"
+            }
+            val hand = when { proxEvents == 0 && lightEvents == 0 -> "cover the top of the screen"; proxNear -> "✋ hand detected"; else -> "clear" }
+            return "Wave sensor: $hand · phone ${if (flat) "flat ✓" else "not flat"}\nUsing: $source" + (if (waveLast.isNotBlank()) "\nLast: $waveLast" else "")
         }
 
         /** What you just said (shown on the glowing edge while Jarvis works on it). */

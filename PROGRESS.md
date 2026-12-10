@@ -160,3 +160,6 @@ Spec: `core/src/test/resources/category_a_corpus.txt` (217 phrases, English + Hi
 ## 4.1.1 — wave you can check
 - Settings → Jarvis shows a live wave-sensor line: whether the proximity sensor feels your hand, whether the phone counts as flat, and what happened to the last gesture (done, or why it was ignored: not flat, no music, in a call).
 - Proximity read at the fastest rate; quick wave accepted from 40 to 950 ms (was 60–700); "flat" loosened slightly.
+
+## 4.1.2 — wave without a proximity sensor
+- On the owner's iQOO the proximity sensor gives apps no readings at all (Settings showed "no reading yet"). Wave now listens to every proximity sensor the phone lists and, when none reports, uses the light sensor next to it: a hand over the top of the screen makes it suddenly dark (needs some room light). Settings shows which sensor is in use and the live light level.
