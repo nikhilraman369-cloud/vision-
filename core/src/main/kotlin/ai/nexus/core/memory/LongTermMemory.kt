@@ -114,10 +114,27 @@ data class MemoryData(
     val appUsage: Map<String, Int> = emptyMap(),
     /** recent conversation turns kept across sessions (only when memory is enabled). */
     val recentTurns: List<Turn> = emptyList(),
+    /** The last 50 conversations with Jarvis: what you said, what he did, who/what it was about. */
+    val conversations: List<Exchange> = emptyList(),
     /** "package|intent" → view id that worked last time (learned UI selectors). */
     val selectors: Map<String, String> = emptyMap(),
     /** package → typical time (ms) for the app to open, learned from use. */
     val loadMs: Map<String, Int> = emptyMap(),
+)
+
+/** One conversation: you said something, Jarvis answered or did it. Kept on the phone only. */
+@Serializable
+data class Exchange(
+    val atMs: Long,
+    val said: String,
+    val reply: String = "",
+    val did: String = "",
+    val contact: String? = null,
+    val media: String? = null,
+    val app: String? = null,
+    /** What a question was about ("ratan tata", or "weather"). */
+    val topic: String? = null,
+    val place: String? = null,
 )
 
 @Serializable
@@ -297,7 +314,10 @@ class LongTermMemory(private val storage: MemoryStorage) {
 
     fun topApps(n: Int = 8): List<String> = data.appUsage.entries.sortedByDescending { it.value }.take(n).map { it.key }
 
-    fun recordTurn(role: String, text: String, keep: Int = 40) {
+    val conversations: List<Exchange> get() = data.conversations
+    fun saveConversations(list: List<Exchange>) { if (enabled) mutate { it.copy(conversations = list) } }
+
+    fun recordTurn(role: String, text: String, keep: Int = 100) {
         if (!enabled || looksSensitive(text)) return
         mutate { d -> d.copy(recentTurns = (d.recentTurns + Turn(role, text.take(2000))).takeLast(keep)) }
     }

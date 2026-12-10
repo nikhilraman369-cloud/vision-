@@ -101,6 +101,7 @@ class SettingsActivity : AppCompatActivity() {
         // ---- Voice
         val voice = card("🔊  Voice")
         voice.toggle("Speak replies", s.speakResponses) { v -> update { it.copy(speakResponses = v) } }
+        voice.toggle("Say \"done\" after a task (off: just a vibration)", s.spokenAcks) { v -> update { it.copy(spokenAcks = v) } }
         val packTitle = VoicePackManager.PACKS.firstOrNull { it.id == s.voicePack }?.title
         voice.addView(label("Voice: " + if (s.voiceEngine == "neural" && packTitle != null && app.voicePacks.installed(s.voicePack)) packTitle else "the phone's own voice", 12.5f, Ui.MUTED), Ui.matchWrap().apply { topMargin = dp(6) })
         voice.addView(button("Choose Jarvis's voice →", Ui.BG) { startActivity(Intent(this, PanelActivity::class.java).putExtra("section", "voice")) }, Ui.matchWrap().apply { topMargin = dp(6) })

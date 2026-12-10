@@ -98,6 +98,10 @@ class NexusVoiceService : Service() {
     private var calPeaks = ArrayList<Float>()
     private var calUntil = 0L
     private val wave = WaveDetector()
+    private var lightBaseAt = 0L
+    private var lightNearSince = 0L
+    private var lightCoverAt = 0L
+    private var lastWaveAt = 0L
     @Volatile internal var gz = 9.8f
     private var lastNameAt = 0L
 
@@ -370,22 +374,19 @@ class NexusVoiceService : Service() {
                     proxEvents++
                     handChanged(e.values[0] < (e.sensor.maximumRange.coerceAtMost(5f)), now, fromLight = false)
                 }
-                // Many vivo/iQOO phones never give apps proximity readings (their sensor is "virtual" and only works in
-                // calls). The light sensor sits next to it: a hand over the top of the screen makes it suddenly dark.
-                Sensor.TYPE_LIGHT -> {
-                    val lux = e.values[0]
-                    lightLux = lux; lightEvents++
-                    if (proxEvents >= 2) return   // proximity really reports (not just its first value): use it
-                    val covered = if (lightNear) lux < lightBase * 0.55f else lightBase >= 6f && lux < lightBase * 0.35f
-                    if (!covered) lightBase = if (lightBase <= 0f) lux else lightBase * 0.85f + lux * 0.15f
-                    if (covered != lightNear) { lightNear = covered; handChanged(covered, now, fromLight = true) }
-                }
+                // Many vivo/iQOO phones never give apps real proximity readings (their sensor is "virtual"), so the light
+                // sensor next to it is always watched too: a hand over the top of the screen makes it suddenly dark.
+                Sensor.TYPE_LIGHT -> lightReading(e.values[0], now)
             }
         }
         override fun onAccuracyChanged(s: Sensor?, a: Int) {}
     }
 
     private fun waveAction(a: WaveDetector.Action) {
+        // Both sensors may see the same wave: act once.
+        val t = System.currentTimeMillis()
+        if (t - lastWaveAt < 900) return
+        lastWaveAt = t
         // Only while music plays, the phone lies flat (screen up), and no call is on.
         val inCall = am.mode == AudioManager.MODE_IN_CALL || am.mode == AudioManager.MODE_IN_COMMUNICATION || am.mode == AudioManager.MODE_RINGTONE
         val name = if (a == WaveDetector.Action.NEXT) "next song" else "pause/play"
@@ -403,13 +404,43 @@ class NexusVoiceService : Service() {
     /** Double-tap a few times within 4 seconds; Jarvis measures how your phone feels a tap and sets the trigger to match. */
     fun calibrateKnock(done: (Float) -> Unit) { calPeaks = ArrayList(); calUntil = System.currentTimeMillis() + 4000; calibrating = done }
 
-    /** Your hand covered or uncovered the top of the screen (proximity sensor, or the light sensor as a stand-in). */
+    /**
+     * Light sensor → "is a hand over it?". The normal light level is learned slowly (over ~2 s) from uncovered
+     * readings, so a lamp switching on or off or the phone moving doesn't break it; a sudden drop to under 40%
+     * is a hand; back over 60% is the hand gone. Covered for more than 4 s = the room got darker: re-learn.
+     */
+    private fun lightReading(lux: Float, now: Long) {
+        lightLux = lux; lightEvents++; lightAt = now
+        val dt = (now - lightBaseAt).coerceIn(0, 5000); lightBaseAt = now
+        if (lightNear) {
+            if (lux > lightBase * 0.6f) { lightNear = false; handChanged(false, now, fromLight = true) }
+            else if (now - lightNearSince > 4000) { lightBase = lux.coerceAtLeast(0.1f); lightNear = false; handChanged(false, now, fromLight = true) }
+            return
+        }
+        if (lightBase >= 5f && lux < lightBase * 0.4f) { lightNear = true; lightNearSince = now; handChanged(true, now, fromLight = true); return }
+        lightBase = if (lightBase <= 0f) lux else lightBase + (lux - lightBase) * (dt / 2000f).coerceIn(0.02f, 1f)
+    }
+
+    /** Your hand covered or uncovered the top of the screen (proximity sensor, or the light sensor). */
     private fun handChanged(near: Boolean, now: Long, fromLight: Boolean) {
-        if (near) proxNearAt = now
-        else if (proxNearAt > 0) { waveLast = "hand covered it for ${now - proxNearAt} ms" + if (fromLight) " (light sensor)" else ""; proxNearAt = 0 }
-        proxNear = near
+        if (fromLight) lightHand = near else proxNear = near
+        val since = if (fromLight) lightCoverAt else proxNearAt
+        if (near) { if (fromLight) lightCoverAt = now else proxNearAt = now }
+        else {
+            if (since > 0) waveLast = "hand covered it for ${now - since} ms (${if (fromLight) "light" else "proximity"} sensor)"
+            if (fromLight) lightCoverAt = 0 else proxNearAt = 0
+        }
         if (!prefs.getBoolean("wave_on", true)) return
-        wave.onProximity(near, now)?.let { waveAction(it) }
+        if (!fromLight) { wave.onProximity(near, now)?.let { waveAction(it) }; return }
+        // Light sensor: decide when the hand comes away, so lights going off (dark for a long time) never counts.
+        if (!near && since > 0) {
+            val d = now - since
+            when (d) {
+                in 40..950 -> waveAction(WaveDetector.Action.NEXT)
+                in 1000..2500 -> waveAction(WaveDetector.Action.PLAY_PAUSE)
+                else -> {}
+            }
+        }
     }
 
     private fun startSensors() {
@@ -469,20 +500,26 @@ class NexusVoiceService : Service() {
         @Volatile private var lightLux = 0f
         @Volatile private var lightBase = 0f
         @Volatile private var lightNear = false
+        @Volatile private var lightHand = false
+        @Volatile private var lightAt = 0L
 
         /** Live wave-sensor line for Settings: does the phone feel your hand, is it flat, what happened last. */
         fun waveStatus(): String {
             val svc = instance ?: return "Wave sensor: Jarvis is off, turn \"Hey Jarvis\" on first."
+            val now = System.currentTimeMillis()
             val flat = svc.gz >= 7.5f
-            val source = when {
-                proxEvents >= 2 -> "proximity sensor ✓"
-                lightEvents > 0 -> "light sensor (proximity gives no readings on this phone)" + " · ${lightLux.toInt()} lux" +
-                    (if (lightBase < 6f) " · too dark to see your hand, needs some light" else "")
-                !proxPresent && !lightPresent -> "no usable sensor on this phone, wave can't work"
-                else -> "no readings yet"
+            val hand = if (proxNear || lightHand) "✋ hand detected" else if (proxEvents == 0 && lightEvents == 0) "cover the top of the screen" else "clear"
+            val sensors = buildList {
+                if (proxEvents >= 2) add("proximity ✓")
+                if (lightPresent) add(
+                    if (lightEvents == 0) "light: no readings yet"
+                    else "light ${lightLux.toInt()} lux (normal ${lightBase.toInt()})" +
+                        (if (lightBase < 5f) " · too dark, needs some room light" else "") +
+                        (if (now - lightAt > 15_000) " · no reading for ${(now - lightAt) / 1000} s (phone may pause it with the screen off)" else "")
+                )
+                if (isEmpty()) add(if (!proxPresent && !lightPresent) "no usable sensor, wave can't work" else "no readings yet")
             }
-            val hand = when { proxEvents == 0 && lightEvents == 0 -> "cover the top of the screen"; proxNear -> "✋ hand detected"; else -> "clear" }
-            return "Wave sensor: $hand · phone ${if (flat) "flat ✓" else "not flat"}\nUsing: $source" + (if (waveLast.isNotBlank()) "\nLast: $waveLast" else "")
+            return "Wave sensor: $hand · phone ${if (flat) "flat ✓" else "not flat"}\nUsing: ${sensors.joinToString(" · ")}" + (if (waveLast.isNotBlank()) "\nLast: $waveLast" else "")
         }
 
         /** What you just said (shown on the glowing edge while Jarvis works on it). */

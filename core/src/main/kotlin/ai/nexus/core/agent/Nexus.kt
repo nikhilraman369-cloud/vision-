@@ -107,6 +107,17 @@ class Nexus(
     @Volatile var phoneBrainMissing: (() -> String?)? = null
 
     val ctx = WorkingContext()
+
+    /** Your last 50 conversations, kept on the phone: follow-ups and "what did I ask you earlier?". */
+    val conversations = ai.nexus.core.memory.Conversations(memory, { system.nowMs() })
+
+    init {
+        // Pick up where we left off: recent chat and who "him"/"her" was, even after the app restarts.
+        runCatching {
+            memory.data.recentTurns.takeLast(30).forEach { ctx.addTurn(it.role, it.text) }
+            ctx.currentContactName = conversations.lastContact()
+        }
+    }
     val apps = AppDirectory(device, memory)
     /** Saved contact names (full and first names, normalized): lets "message rahul hi kaise ho" split name from text. */
     @Volatile private var contactNames: Set<String> = emptySet()
@@ -141,8 +152,15 @@ class Nexus(
     }
 
     suspend fun process(utterance: String) {
-        val text = runCatching { vocab.correct(utterance.trim()) }.getOrDefault(utterance.trim())
-        if (text.isEmpty()) return
+        val heard = runCatching { vocab.correct(utterance.trim()) }.getOrDefault(utterance.trim())
+        if (heard.isEmpty()) return
+        // "What did I ask you earlier?", "who did I call last?": answered from the conversation memory.
+        if (stuck == null) runCatching { conversations.answer(heard) }.getOrNull()?.let { ans ->
+            requestLock.withLock { ctx.addTurn("user", heard); memory.recordTurn("user", heard); conversations.start(heard); say(ans) }
+            return
+        }
+        // "How old is he?", "what about tomorrow?", "play that song again": made whole from the last conversation.
+        val text = (if (stuck == null) runCatching { conversations.followUp(heard)?.takeIf { acceptFollowUp(heard, it) } }.getOrNull() else null) ?: heard
         // Answers to "Boss, I'm stuck…": skip / teach me / or a typed instruction.
         stuck?.let { st ->
             val n = Fuzzy.normalize(text)
@@ -191,6 +209,7 @@ class Nexus(
         requestLock.withLock {
             ctx.addTurn("user", text)
             memory.recordTurn("user", text)
+            conversations.start(text)
 
             ctx.pendingChoice?.let { pending ->
                 val idx = matchChoice(text, pending)
@@ -488,7 +507,8 @@ class Nexus(
             executed += cmd
 
             when (outcome) {
-                is Outcome.Success -> outcome.message?.let { saidSomething = true; say(it) }
+                // "Just do it": a done action is a vibration and a line in the chat, not a sentence in your ears.
+                is Outcome.Success -> outcome.message?.let { saidSomething = true; if (!memory.settings.spokenAcks && quietWhenDone(cmd)) acknowledge(it) else say(it) }
                 is Outcome.Uncertain -> notes += outcome.message
                 is Outcome.Asked -> {
                     // e.g. "What should I say?" – resume this step with the answer.
@@ -515,6 +535,7 @@ class Nexus(
         }
         interruptedSteps = emptyList()
         ctx.lastRequestCommands = steps.map { it.command }
+        runCatching { conversations.did(executed, ctx.currentContactName) { describe(it) } }
         when {
             notes.isNotEmpty() -> say(if (total > 1) "Done, with a note: " + notes.joinToString(" ") else notes.joinToString(" "))
             total > 1 -> acknowledge("All done, $boss.")
@@ -535,8 +556,21 @@ class Nexus(
     /** Result of a task: always a tick/vibration, and spoken ("Opened YouTube.", "All done, Boss.") unless confirmations are off. */
     private fun acknowledge(text: String) {
         if (memory.settings.spokenAcks) { say(text); emit(NexusEvent.Ack("")) }
-        else { ctx.addTurn("assistant", text); emit(NexusEvent.Ack(text)) }
+        else { ctx.addTurn("assistant", text); conversations.reply(text); emit(NexusEvent.Ack(text)) }
     }
+
+    /** Actions whose result is just "done" (not information you asked for). */
+    private fun quietWhenDone(c: Command) = c is Command.OpenApp || c is Command.Navigate || c is Command.Scroll || c is Command.NextItem ||
+        c is Command.PreviousItem || c is Command.React || c is Command.OpenComments || c is Command.CloseOverlay || c is Command.Write ||
+        c is Command.Submit || c is Command.Search || c is Command.OpenResult || c is Command.GoTo || c is Command.Media || c is Command.PlayMedia ||
+        c is Command.Seek || c is Command.OpenChat || c is Command.SendMessage || c is Command.Call || c is Command.AskAi || c is Command.EndCall ||
+        c is Command.SetToggle || c is Command.SetLevel || c is Command.OpenSettings || c is Command.Tap || c is Command.Share || c is Command.Copy ||
+        c is Command.Paste || c is Command.OpenUrl || c is Command.Email || c is Command.SetAlarm || c is Command.SetTimer || c is Command.Note ||
+        c is Command.Ringer || c is Command.Directions || c is Command.CalendarEvent || c is Command.TakePhoto || c is Command.ClearNotifications ||
+        c is Command.TapRegion || c is Command.ShareTo || c is Command.OpenLatestNotification || c is Command.StartMode || c is Command.StopMode ||
+        c is Command.Capture || c is Command.AddExpense || c is Command.AddTask || c is Command.CompleteTask || c is Command.Toggle ||
+        c is Command.AutoScroll || c is Command.SaveContact || c is Command.CallBack || c is Command.AnswerCall || c is Command.JoinMeeting ||
+        c is Command.SendLocation || c is Command.Shortcut
 
     private fun slow(c: Command) = c is Command.OpenApp || c is Command.Search || c is Command.PlayMedia || c is Command.ShareTo ||
         c is Command.SendMessage || c is Command.OpenChat || c is Command.OpenResult || c is Command.Agentic || c is Command.StartMode
@@ -2011,6 +2045,11 @@ class Nexus(
         }
         // Weather, news and word meanings first: "will it rain today?" is about rain, not the date.
         val kind = Knowledge.classify(text)
+        when (kind) {
+            is Knowledge.Q.Wiki -> conversations.topic(kind.topic)
+            is Knowledge.Q.Weather -> conversations.weather(kind.place)
+            else -> {}
+        }
         val live = kind != null && kind !is Knowledge.Q.Wiki
         if (live) knowledge?.let { k -> kotlinx.coroutines.withTimeoutOrNull(9000) { runCatching { k(text) }.getOrNull() }?.let { say(it); return } }
         // Jarvis's own personality: banter, jokes, moods. Instant, offline.
@@ -2158,7 +2197,18 @@ class Nexus(
         o.message?.let { say(it) } ?: if (o is Outcome.Success) say("Done.") else Unit
     }
 
+    /** Only make a follow-up whole when it means nothing on its own ("is it raining?" stays a weather question). */
+    private fun acceptFollowUp(original: String, rewritten: String): Boolean {
+        if (rewritten.startsWith("play ")) return true
+        if (parser.parse(original).steps.any { it.command !is Command.Chat && it.command !is Command.Agentic }) return false
+        val k = Knowledge.classify(original)
+        if (k != null && !(k is Knowledge.Q.Wiki && PRONOUN_TOPIC.containsMatchIn(k.topic))) return false
+        return Knowledge.classify(rewritten) != null
+    }
+    private val PRONOUN_TOPIC = Regex("\\b(?:he|she|they|him|her|them|it|his|their|its)\\b", RegexOption.IGNORE_CASE)
+
     private fun say(text: String, speak: Boolean = true) {
+        conversations.reply(text)
         ctx.addTurn("assistant", text)
         memory.recordTurn("assistant", text)
         emit(NexusEvent.Reply(text, speak && memory.settings.speakResponses))

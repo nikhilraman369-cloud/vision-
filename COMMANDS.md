@@ -18,6 +18,8 @@ Wake him, say one thing, he does it and goes back to sleep. English, Hinglish or
 | **Banter** | "How are you?" · "Tell me a joke" · "Roast me" · "Motivate me" · "Flip a coin" · "What should I eat?" · "I'm bored" · "Who made you?" |
 | **Slang** | "Hit up Rahul saying …" · "Ring up Mom" · "Fire up YouTube" · "Bump some lo-fi" · "Kill the lights" · "Change the song" · "Crank it up" |
 | **Said your own way** | "It's too dark" (torch) · "I can't hear anything" (volume up) · "Get Rahul on the phone" · "Wake me up in 20 minutes" · "Did Mom message me?" · "Show me funny cat videos" · "Write this down: …" · "Don't let me forget to pay rent" · "How do I get to the airport?" · "Book an Uber" |
+| **Remembers** | Your last 50 conversations, on the phone only. "Call him" (whoever you last messaged) · "How old is he?" (after "Who is Ratan Tata?") · "And tomorrow?" (after the weather) · "Play that song again" · "What did I ask you earlier?" · "What song did I play last?" · "Who did I message last?" |
+| **Just does it** | Finished actions are a short vibration, not a sentence. Answers and questions are still spoken. (Settings → Voice to hear "done".) |
 | **Never mind** | "Nothing" · "Never mind" · "Go back to sleep" · "False alarm" · "Kuch nahi" — Jarvis just goes back to sleep. |
 
 ## 🎧 With earbuds

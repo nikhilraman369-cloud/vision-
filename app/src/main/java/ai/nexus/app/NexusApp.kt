@@ -75,6 +75,7 @@ class NexusApp : Application() {
         voice.agentWaiting = { nexus.state.value == AgentState.WAITING_FOR_USER }
         migrateTo21()
         migrateTo23()
+        migrateTo413()
         applySettings()
 
         // Real answers without any key: Wikipedia, weather, dictionary, news.
@@ -367,6 +368,14 @@ class NexusApp : Application() {
         memory.updateSettings { it.copy(handsFree = false, continuousListening = false, wakeWordEnabled = false, followUpSeconds = 6,
             speakResponses = true, accurateListening = true, usePhoneBrain = true, volumeKeys = true) }
         prefs.edit().putBoolean("migrated21", true).apply()
+    }
+
+    /** 4.1.3: "just do it": no spoken "Done"/"Opened YouTube" (a vibration instead); answers are still spoken. */
+    private fun migrateTo413() {
+        val prefs = getSharedPreferences("nexus", MODE_PRIVATE)
+        if (prefs.getBoolean("migrated413", false)) return
+        memory.updateSettings { it.copy(spokenAcks = false) }
+        prefs.edit().putBoolean("migrated413", true).apply()
     }
 
     /** 2.3: NEXUS talks through every task ("On it" → result). Make sure speech is on and never "quiet". */
