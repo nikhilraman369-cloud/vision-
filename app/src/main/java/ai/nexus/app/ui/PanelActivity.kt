@@ -153,8 +153,7 @@ class PanelActivity : AppCompatActivity() {
     }
 
     private fun open(sec: String) =
-        if (sec == "hearing") startActivity(Intent(this, HearingTestActivity::class.java))
-        else if (sec == "check") startActivity(Intent(this, TaskCheckActivity::class.java))
+        if (sec == "check") startActivity(Intent(this, TaskCheckActivity::class.java))
         else if (sec == "skills") startActivity(Intent(this, TeachActivity::class.java))
         else startActivity(Intent(this, PanelActivity::class.java).putExtra("section", sec))
     private fun fmtTime(ms: Long) = SimpleDateFormat("d MMM, h:mm a", Locale.ENGLISH).format(Date(ms))
@@ -162,15 +161,13 @@ class PanelActivity : AppCompatActivity() {
     // ------------------------------------------------------------ sections
 
     private fun panel() {
-        title("Control panel", "Everything NEXUS does, in one place.")
+        title("Control panel", "Everything Jarvis does, in one place.")
         listOf(
-            "check" to "✅  Self-check: test every task", "hearing" to "🎧  Hearing Test (which engine hears you best)", "appmap" to "🗺  Teach NEXUS an app (record its screens)", "tasks" to "☑  Tasks & deadlines", "skills" to "🎓  Teach NEXUS & what it learned", "modes" to "◐  Modes & routines",
-            "notifications" to "✉  Notification rules", "voice" to "♪  Voice", "bubble" to "●  Bubble", "study" to "📚  Study & habits",
-            "diagnostics" to "⚙  Diagnostics", "permissions" to "✔  Permissions", "privacy" to "🔒  Data & privacy", "general" to "☰  General",
+            "check" to "✅  Self-check: test every task", "voice" to "♪  Jarvis's voice", "tasks" to "☑  Tasks & reminders",
+            "skills" to "🎓  Teach Jarvis & what he learned", "bubble" to "●  Bubble", "permissions" to "✔  Permissions",
+            "diagnostics" to "⚙  Diagnostics", "privacy" to "🔒  Data & privacy",
         ).forEach { (k, t) -> box.addView(button(t, Ui.CARD) { open(k) }.apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }, Ui.matchWrap().apply { topMargin = dp(6) }) }
-        box.addView(button("🧠  Memory", Ui.CARD) { startActivity(Intent(this, MemoryActivity::class.java)) }.apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }, Ui.matchWrap().apply { topMargin = dp(6) })
-        box.addView(button("⟳  Routines (shortcuts)", Ui.CARD) { startActivity(Intent(this, RoutinesActivity::class.java)) }.apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }, Ui.matchWrap().apply { topMargin = dp(6) })
-        box.addView(button("⚙  Settings — brain, voice, listening", Ui.CARD) { startActivity(Intent(this, SettingsActivity::class.java)) }.apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }, Ui.matchWrap().apply { topMargin = dp(6) })
+        box.addView(button("⚙  Settings", Ui.CARD) { startActivity(Intent(this, SettingsActivity::class.java)) }.apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }, Ui.matchWrap().apply { topMargin = dp(6) })
     }
 
     /** Record an app's real screens so NEXUS can be taught it properly. */
@@ -386,8 +383,6 @@ class PanelActivity : AppCompatActivity() {
         }
         toggle("Download voice packs on Wi-Fi only", s.wifiOnlyDownloads) { v -> update { it.copy(wifiOnlyDownloads = v) } }
         slider("Speed", 60, 160, (s.speechRate * 100).toInt(), { "${it}%" }) { v -> update { it.copy(speechRate = v / 100f) } }
-        slider("Pitch", 70, 130, (s.voicePitch * 100).toInt(), { "${it}%" }) { v -> update { it.copy(voicePitch = v / 100f) } }
-        toggle("\"AI presence\" effect (subtle reverb + warmth)", s.voiceEffects) { v -> update { it.copy(voiceEffects = v) } }
         toggle("Chime when listening starts", s.earcons) { v -> update { it.copy(earcons = v) } }
         toggle("Speak replies", s.speakResponses) { v -> update { it.copy(speakResponses = v) } }
         toggle("Say \"On it\" for longer tasks", s.spokenAcks) { v -> update { it.copy(spokenAcks = v) } }

@@ -20,7 +20,6 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import ai.nexus.app.NexusApp
-import ai.nexus.app.hearing.SpeechKeys
 import ai.nexus.app.service.NexusAccessibilityService
 import ai.nexus.app.ui.Ui.button
 import ai.nexus.app.ui.Ui.dp
@@ -69,10 +68,11 @@ class TaskCheckActivity : AppCompatActivity() {
                 .contains(ComponentName(this@TaskCheckActivity, NexusAccessibilityService::class.java).flattenToString())
             r += Triple("\"Hey Jarvis\" listening", ai.nexus.app.voice.NexusVoiceService.instance != null && ai.nexus.app.voice.NexusVoiceService.status.value.startsWith("ready"),
                 "Engine: ${ai.nexus.app.voice.NexusVoiceService.status.value}. Turn it on in Settings → Jarvis (needs the microphone).")
-            r += Triple("Jarvis knows your voice (auto-duck)", ai.nexus.app.voice.VoiceId(this@TaskCheckActivity).enrolled(), "Settings → Jarvis → Teach Jarvis my voice.")
+            val ears = app.voice.available
+            r += Triple("Speech recogniser (hears your commands)", ears, if (ears) "Uses ${app.voice.recognizerName}" + (app.voice.hearingIssue.value?.let { ". Last problem: $it" } ?: "") else "None found. Install or update the Google app from the Play Store.")
+            r += Triple("Jarvis knows your voice (auto-duck)", ai.nexus.app.voice.VoiceId(this@TaskCheckActivity).enrolled(), "Settings → Jarvis → Train Jarvis to my voice.")
             r += Triple("Screen control (Accessibility)", acc, if (acc) "On" else "Needed to type and tap in apps. Fix: Permissions → Accessibility → NEXUS.")
             r += Triple("Display over other apps", Settings.canDrawOverlays(this@TaskCheckActivity), "Needed so NEXUS can open apps from the bubble.")
-            r += Triple("Hearing (Sarvam key)", SpeechKeys.get(this@TaskCheckActivity, SpeechKeys.SARVAM) != null, "Settings → Listening → Sarvam API key.")
             // WhatsApp
             val wa = installed("com.whatsapp")
             r += Triple("WhatsApp installed", wa, "Install WhatsApp.")
@@ -103,7 +103,6 @@ class TaskCheckActivity : AppCompatActivity() {
             r += Triple("Calendar (agenda, join meeting, briefing)", granted(Manifest.permission.READ_CALENDAR), "Tap \"Grant permissions\".")
             r += Triple("Location (send my location)", granted(Manifest.permission.ACCESS_FINE_LOCATION) || granted(Manifest.permission.ACCESS_COARSE_LOCATION), "Tap \"Grant permissions\".")
             r += Triple("Usage access (screen time)", app.systemActions.hasUsageAccess(), "Tap \"Grant permissions\", then switch NEXUS on in the Usage access list.")
-            r += Triple("Online conversation (summaries)", app.nexus.talker != null, "Settings → Voice & conversation → Online conversation, plus the Sarvam key.")
             results.clear(); results += r
             render()
         }

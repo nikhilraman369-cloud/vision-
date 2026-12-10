@@ -15,7 +15,7 @@ object OfflineChat {
         "I asked the Wi-Fi for a date. It said we have no connection.",
     )
 
-    private val known = Regex("^(hi|hello|hey|namaste|hii+|yo)\\b|how are you|kaise ho|thank|shukriya|dhanyavaad|\\btime\\b|\\bdate\\b|what day|today|battery|joke|your name|who are you|what can you do|\\bhelp\\b|talk to me|baat karo|are you there|you there")
+    private val known = Regex("^(hi|hello|hey|namaste|hii+|yo)\\b|how are you|kaise ho|thank|shukriya|dhanyavaad|\\btime\\b|\\bdate\\b|what day|what s today|what is today|today s date|battery|charge left|how much charge|juice left|joke|your name|who are you|what can you do|\\bhelp\\b|talk to me|baat karo|are you there|you there")
 
     private val factualRx = Regex("\\b(time|date|what day|battery)\\b|kitne baje|^(hi|hello|hey|namaste|hii+)$")
     /** Live facts the language model can't know (time, date, battery) or a bare greeting. */
@@ -34,7 +34,7 @@ object OfflineChat {
             t.contains("thank") || t.contains("shukriya") || t.contains("dhanyavaad") -> "Anytime!"
             t.contains("time") && (t.contains("what") || t.contains("kitne")) -> "It's ${SimpleDateFormat("h:mm a", Locale.ENGLISH).format(now)}."
             t.contains("date") || t.contains("what day") || t.contains("today") -> "Today is ${SimpleDateFormat("EEEE, d MMMM yyyy", Locale.ENGLISH).format(now)}."
-            t.contains("battery") -> system.batteryPercent()?.let { "Your battery is at $it%." } ?: "I can't read the battery level right now."
+            t.contains("battery") || t.contains("charge") || t.contains("juice") -> system.batteryPercent()?.let { "Your battery is at $it%." } ?: "I can't read the battery level right now."
             t.contains("talk to me") || t.contains("baat karo") || t.contains("are you there") || t.contains("you there") ->
                 "Always, ${memory.settings.addressAs}. I'm right here. What's on your mind?"
             t.contains("joke") -> jokes.random()

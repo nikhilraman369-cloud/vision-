@@ -77,9 +77,6 @@
             <action android:name="android.intent.action.SENDTO" />
             <data android:scheme="mailto" />
         </intent>
-        <intent>
-            <action android:name="android.speech.RecognitionService" />
-        </intent>
     </queries>
 
     <application
@@ -101,17 +98,11 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Long-press Home / assistant gesture opens NEXUS when chosen as the assist app. -->
-            <intent-filter>
-                <action android:name="android.intent.action.ASSIST" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
         </activity>
         <activity android:name=".ui.SettingsActivity" android:exported="false" android:label="NEXUS settings" />
         <activity android:name=".ui.MemoryActivity" android:exported="false" android:label="NEXUS memory" />
         <activity android:name=".ui.RoutinesActivity" android:exported="false" android:label="Routines" />
         <activity android:name=".ui.HelpActivity" android:exported="false" android:label="What can I say?" />
-        <activity android:name=".ui.HearingTestActivity" android:exported="false" android:label="Hearing Test" />
         <activity android:name=".ui.TaskCheckActivity" android:exported="false" android:label="Self-check" />
         <receiver android:name=".service.CallStateReceiver" android:exported="true">
             <intent-filter><action android:name="android.intent.action.PHONE_STATE" /></intent-filter>
@@ -138,31 +129,6 @@
             <meta-data
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_service_config" />
-        </service>
-
-        <service
-            android:name=".assist.NexusInteractionService"
-            android:exported="true"
-            android:label="NEXUS"
-            android:permission="android.permission.BIND_VOICE_INTERACTION">
-            <meta-data android:name="android.voice_interaction" android:resource="@xml/voice_interaction_service" />
-            <intent-filter>
-                <action android:name="android.service.voice.VoiceInteractionService" />
-            </intent-filter>
-        </service>
-        <service
-            android:name=".assist.NexusSessionService"
-            android:exported="true"
-            android:permission="android.permission.BIND_VOICE_INTERACTION" />
-        <service
-            android:name=".assist.NexusRecognitionService"
-            android:exported="true"
-            android:label="NEXUS">
-            <intent-filter>
-                <action android:name="android.speech.RecognitionService" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-            <meta-data android:name="android.speech" android:resource="@xml/recognition_service" />
         </service>
 
         <service

@@ -162,6 +162,11 @@ class Nexus(
             }
         }
 
+        // Banter the rules don't know as a command ("roast me", "flip a coin", "that's all") is conversation, not a task.
+        if (parsed.steps.size == 1 && parsed.steps[0].command is Command.Agentic &&
+            (Wit.chat(text, boss, null, 0) != null || OfflineChat.handles(text) || Knowledge.classify(text) != null))
+            parsed = parsed.copy(steps = listOf(ParsedStep(Command.Chat(text), text, 0.7)))
+
         // Stuck and waiting: whatever you say next (that isn't stop/cancel) is the instruction for the stuck step.
         if (stuck != null && !parsed.isControl) {
             ctx.addTurn("user", text)
@@ -1021,7 +1026,11 @@ class Nexus(
         is Command.CallBack -> callBack(cmd)
         is Command.AnswerCall -> sys(system.answerCall(cmd.accept))
         is Command.Agenda -> calendar { ev -> Everyday.agenda(ev, system.nowMs(), cmd.day) }
-        is Command.FreeAt -> calendar { ev -> Everyday.freeAt(ev, Everyday.at(system.nowMs(), alarmHour(Command.SetAlarm(cmd.hour, cmd.minute, exact = cmd.exact)), cmd.minute, cmd.tomorrow)) }
+        // "Am I free at 4?" means 4 in the afternoon: meetings at 1–7 without am/pm are PM.
+        is Command.FreeAt -> calendar { ev ->
+            val hour = if (!cmd.exact && cmd.hour in 1..7) cmd.hour + 12 else alarmHour(Command.SetAlarm(cmd.hour, cmd.minute, exact = cmd.exact))
+            Everyday.freeAt(ev, Everyday.at(system.nowMs(), hour, cmd.minute, cmd.tomorrow))
+        }
         Command.JoinMeeting -> joinMeeting()
         is Command.ScreenTime -> screenTime(cmd)
         is Command.SendLocation -> sendLocation(cmd)
@@ -2000,13 +2009,18 @@ class Nexus(
             say(runCatching { b.chat(history, text, contextText() + extra) }.getOrElse { "I couldn't reach the AI service (${it.message}). Phone controls still work offline." })
             return
         }
+        // Weather, news and word meanings first: "will it rain today?" is about rain, not the date.
+        val kind = Knowledge.classify(text)
+        val live = kind != null && kind !is Knowledge.Q.Wiki
+        if (live) knowledge?.let { k -> kotlinx.coroutines.withTimeoutOrNull(9000) { runCatching { k(text) }.getOrNull() }?.let { say(it); return } }
         // Jarvis's own personality: banter, jokes, moods. Instant, offline.
         Wit.chat(text, boss, memory.settings.name, system.nowMs())?.let { say(it); return }
         // Time, date, battery.
         if (OfflineChat.factual(text) || OfflineChat.handles(text)) { say(OfflineChat.reply(text, memory, system)); return }
-        // Real answers from free public sources (Wikipedia, weather, dictionary, news). No key, no cost.
-        knowledge?.let { k -> kotlinx.coroutines.withTimeoutOrNull(9000) { runCatching { k(text) }.getOrNull() }?.let { say(it); return } }
+        // Maths before the encyclopedia: "what's the square root of 144" is a sum, not an article.
         Calc.evaluate(text)?.let { say("That's ${Calc.format(it)}."); return }
+        // Real answers from free public sources (Wikipedia, dictionary). No key, no cost.
+        if (!live) knowledge?.let { k -> kotlinx.coroutines.withTimeoutOrNull(9000) { runCatching { k(text) }.getOrNull() }?.let { say(it); return } }
         // Honest: no made-up answers. Offer to look it up instead.
         ask(Wit.dontKnow(boss), listOf("yes", "no")) { idx ->
             if (idx == 0) report(search(Command.Search(text.trimEnd('?', '.'), "web")), "search") else say(Wit.pick("noq", listOf("Fair enough.", "Okay, moving on.", "Noted.")))

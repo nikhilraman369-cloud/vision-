@@ -179,7 +179,7 @@ internal class FixedTasks(
     }
 
     /** Run on each clause before any rule, so every rule sees the plain form. */
-    fun rewrite(c: String): String = englishRewrite(c)
+    fun rewrite(c: String): String = englishRewrite(Paraphrase.rewrite(c, knownContact))
 
     /** Whole utterance, before it is split at "and": "WhatsApp Priya and tell her …", "message Rahul and ask him if …". */
     fun relay(t: String): Command.SendMessage? {
@@ -273,9 +273,9 @@ internal class FixedTasks(
         // Let Rahul know (that) I'll call him later
         rx("^let $who know(?: that)?,? (.+)$").matchEntire(c)?.let { m -> return listOf(Command.SendMessage(contactRef(stripArticles(m.groupValues[1])), toSecondPerson(m.groupValues[2]), null)) }
         // Ask Rahul if he's coming tomorrow (only for real contacts: "ask google…" is something else)
-        rx("^ask $who (if|whether|when|where|what|why|how|who) (.+)$").matchEntire(c)?.let { m ->
+        rx("^ask $who ((?:if|whether|when|where|what|why|how|who|which)(?:'s|'re|'ll|'d)?\\b.+)$").matchEntire(c)?.let { m ->
             val name = stripArticles(m.groupValues[1])
-            if (knownContact(name) || rx("\\bgroup$").containsMatchIn(name)) return listOf(Command.SendMessage(contactRef(name), asQuestion("${m.groupValues[2]} ${m.groupValues[3]}"), null))
+            if (Paraphrase.isPerson(name, knownContact) || rx("\\bgroup$").containsMatchIn(name)) return listOf(Command.SendMessage(contactRef(name), asQuestion(m.groupValues[2]), null))
         }
         // Tell the family group I'll be late / send a message in the family group saying …
         rx("^tell (?:the |my |our )?(.+? group)(?: that)?,? (.+)$").matchEntire(c)?.let { m -> return listOf(Command.SendMessage(m.groupValues[1], toSecondPerson(m.groupValues[2]), null)) }

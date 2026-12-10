@@ -2,28 +2,34 @@ package ai.nexus.app.ui
 
 import android.content.Intent
 import android.os.Bundle
-import android.view.Gravity
-import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
-import android.widget.Spinner
 import android.widget.Switch
+import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ai.nexus.app.NexusApp
 import ai.nexus.app.ui.Ui.button
 import ai.nexus.app.ui.Ui.dp
 import ai.nexus.app.ui.Ui.label
 import ai.nexus.app.ui.Ui.vbox
+import ai.nexus.app.voice.JarvisKws
+import ai.nexus.app.voice.NexusVoiceService
+import ai.nexus.app.voice.VoiceId
+import ai.nexus.app.voice.VoicePackManager
 import ai.nexus.core.memory.UserSettings
 
-/** Just the essentials: you, the brain, the voice, how to start listening, and safety. */
+/** Only what matters: you, Jarvis (wake word, double-tap, wave), your earbuds, the voice, and safety. */
 class SettingsActivity : AppCompatActivity() {
     private val app by lazy { NexusApp.get(this) }
+    private val jp by lazy { getSharedPreferences("nexus", MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -51,103 +57,51 @@ class SettingsActivity : AppCompatActivity() {
         // ---- You
         val you = card("You")
         val name = you.field("Your name", s.name)
-        val callMe = you.field("What should NEXUS call you? (e.g. Boss)", s.addressAs)
+        val callMe = you.field("What should Jarvis call you? (e.g. Boss)", s.addressAs)
 
-        // ---- Jarvis (wake word, senses, voice, brain)
-        val jp = getSharedPreferences("nexus", MODE_PRIVATE)
-        val jv = card("🤖  Jarvis", "\"Hey Jarvis\" runs on your phone only (offline, no key). Knock twice on the back to talk. Wave over the screen to skip a song, hold to pause.")
-        jv.toggle("Listen for \"Hey Jarvis\"", jp.getBoolean("jarvis_on", true)) { v ->
+        // ---- Jarvis
+        val jv = card("🤖  Jarvis", "Wake him with \"Hey Jarvis\" or a double-tap on the back of the phone. Say your command; he does it and goes back to sleep.")
+        val live = label("", 13f, Hud.CYAN)
+        jv.addView(live, Ui.matchWrap().apply { topMargin = dp(8) })
+        lifecycleScope.launch { while (true) { live.text = NexusVoiceService.summary(); delay(700) } }
+        jv.toggle("\"Hey Jarvis\"", jp.getBoolean("jarvis_on", true)) { v ->
             jp.edit().putBoolean("jarvis_on", v).apply()
-            if (v) ai.nexus.app.voice.NexusVoiceService.start(this) else ai.nexus.app.voice.NexusVoiceService.stop(this)
+            if (v) NexusVoiceService.start(this) else NexusVoiceService.stop(this)
         }
-        val live = label("", 12.5f, Hud.CYAN)
-        jv.addView(live, Ui.matchWrap().apply { topMargin = dp(6) })
-        lifecycleScope.launch {
-            while (true) {
-                live.text = "● " + ai.nexus.app.voice.NexusVoiceService.diagnostics()
-                kotlinx.coroutines.delay(500)
+        jv.addView(label("How easily \"Hey Jarvis\" wakes him", 13f, Ui.MUTED), Ui.matchWrap().apply { topMargin = dp(8) })
+        val sensRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun renderSens() {
+            sensRow.removeAllViews()
+            val cur = jp.getInt("wake_sensitivity", 1)
+            listOf("Low", "Normal", "High").forEachIndexed { i, t ->
+                sensRow.addView(button(if (cur == i) "✓ $t" else t, if (cur == i) Ui.ACCENT else Ui.BG) {
+                    jp.edit().putInt("wake_sensitivity", i).apply(); NexusVoiceService.restart(this); renderSens()
+                }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(6) })
             }
         }
-        jv.toggle("Also with the screen off (uses a little more battery)", jp.getBoolean("listen_screen_off", true)) { v -> jp.edit().putBoolean("listen_screen_off", v).apply(); ai.nexus.app.voice.NexusVoiceService.restart(this) }
-        jv.addView(label("Wake word sensitivity", 13f, Ui.MUTED), Ui.matchWrap().apply { topMargin = dp(8) })
-        val sens = listOf("Strict (fewer false wakes)", "Balanced", "Eager (hears you from further)")
-        jv.addView(Spinner(this).apply {
-            adapter = ArrayAdapter(this@SettingsActivity, android.R.layout.simple_spinner_dropdown_item, sens)
-            setSelection(jp.getInt("wake_sensitivity", 1))
-            onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(p: android.widget.AdapterView<*>?, v: android.view.View?, pos: Int, id: Long) {
-                    if (pos != jp.getInt("wake_sensitivity", 1)) { jp.edit().putInt("wake_sensitivity", pos).apply(); ai.nexus.app.voice.NexusVoiceService.restart(this@SettingsActivity) }
-                }
-                override fun onNothingSelected(p: android.widget.AdapterView<*>?) {}
-            }
-        }, Ui.matchWrap())
-        jv.toggle("Knock twice on the back to talk", jp.getBoolean("knock_on", true)) { v -> jp.edit().putBoolean("knock_on", v).apply() }
-        jv.addView(button("Calibrate knock (knock twice when asked)", Ui.BG) {
-            val svc = ai.nexus.app.voice.NexusVoiceService.instance
-            if (svc == null) { Toast.makeText(this, "Turn on \"Hey Jarvis\" first", Toast.LENGTH_LONG).show(); return@button }
-            val d = android.app.AlertDialog.Builder(this).setTitle("Calibrate knock").setMessage("Knock twice on the back of your phone, like you'd knock on a door. Now.").setCancelable(false).show()
-            svc.calibrateKnock { strength ->
-                d.dismiss()
-                val msg = if (strength >= 1.2f) "Done. Your knocks measure ${"%.1f".format(strength)}. Jarvis now triggers at ${"%.1f".format(strength * 0.55f)}. Knock twice to try it."
-                    else "I barely felt that (${"%.1f".format(strength)}). Knock a little harder, with the phone in your hand or on a table, and try again."
-                android.app.AlertDialog.Builder(this).setTitle("Calibrate knock").setMessage(msg).setPositiveButton("OK", null).show()
-            }
-        }, Ui.matchWrap().apply { topMargin = dp(4) })
-        jv.toggle("Wave to skip a song, hold to pause", jp.getBoolean("wave_on", true)) { v -> jp.edit().putBoolean("wave_on", v).apply() }
-        jv.toggle("Name alert in my earbuds", jp.getBoolean("name_alert_on", true)) { v -> jp.edit().putBoolean("name_alert_on", v).apply(); ai.nexus.app.voice.NexusVoiceService.restart(this) }
-        val alertName = jv.field("Name to listen for (default: your first name)", jp.getString("alert_name", null))
-        jv.toggle("Lower my music when other people talk (earbuds in)", jp.getBoolean("duck_on", true)) { v -> jp.edit().putBoolean("duck_on", v).apply() }
-        jv.toggle("Glowing screen edges while Jarvis listens", jp.getBoolean("edge_glow", true)) { v -> jp.edit().putBoolean("edge_glow", v).apply() }
-        val vid = ai.nexus.app.voice.VoiceId(this)
-        val vidStatus = label(if (vid.enrolled()) "✅ Jarvis knows your voice: your own voice won't lower the music." else "Teach Jarvis your voice so only OTHER people's voices lower the music (26 MB, once).", 12.5f, Ui.MUTED)
-        jv.addView(vidStatus, Ui.matchWrap().apply { topMargin = dp(8) })
-        jv.addView(button(if (vid.enrolled()) "Re-teach my voice" else "Teach Jarvis my voice") { teachVoice(vid, vidStatus) }, Ui.matchWrap().apply { topMargin = dp(6) })
-        val brainInfo = label("🧠 Cortex: ${app.nexus.cortex.size} things learned. Say something it doesn't get, then say it the way it understands: it learns the pattern and remembers it for good.", 12.5f, Ui.MUTED)
-        jv.addView(brainInfo, Ui.matchWrap().apply { topMargin = dp(10) })
-        jv.addView(button("See what Jarvis learned", Ui.BG) {
-            val rules = app.nexus.cortex.all()
-            val msg = if (rules.isEmpty()) "Nothing yet. Teach it by rephrasing, or say \"when I say X, do Y\"." else rules.joinToString("\n\n") { "\"${it.pattern()}\"\n→ ${it.output()}" }
-            android.app.AlertDialog.Builder(this).setTitle("What Jarvis learned").setMessage(msg)
-                .setPositiveButton("OK", null)
-                .setNeutralButton("Forget all") { _, _ -> app.nexus.cortex.clear(); app.memory.items.filter { it.kind == ai.nexus.core.memory.MemoryKind.REWRITE }.forEach { app.memory.forget(it.id) }; brainInfo.text = "🧠 Cortex: 0 things learned." }
-                .show()
-        }, Ui.matchWrap().apply { topMargin = dp(6) })
+        renderSens()
+        jv.addView(sensRow, Ui.matchWrap().apply { topMargin = dp(4) })
+        val trainNote = label(trainStatus(), 12.5f, Ui.MUTED)
+        jv.addView(trainNote, Ui.matchWrap().apply { topMargin = dp(10) })
+        jv.addView(button("Train Jarvis to my voice") { trainVoice(trainNote) }, Ui.matchWrap().apply { topMargin = dp(6) })
+        jv.toggle("Double-tap the back of the phone to wake him", jp.getBoolean("knock_on", true)) { v -> jp.edit().putBoolean("knock_on", v).apply() }
+        jv.addView(button("Set double-tap strength", Ui.BG) { calibrateTap() }, Ui.matchWrap().apply { topMargin = dp(4) })
+        jv.toggle("Wave over the screen to skip a song (hold to pause)", jp.getBoolean("wave_on", true)) { v -> jp.edit().putBoolean("wave_on", v).apply() }
+
+        // ---- Earbuds
+        val eb = card("🎧  Earbuds", "These only work while your earbuds are in.")
+        eb.toggle("Tell me when someone says my name", jp.getBoolean("name_alert_on", true)) { v -> jp.edit().putBoolean("name_alert_on", v).apply(); NexusVoiceService.restart(this) }
+        val alertName = eb.field("Name to listen for (default: your first name)", jp.getString("alert_name", null))
+        eb.toggle("Lower my music when other people talk", jp.getBoolean("duck_on", true)) { v -> jp.edit().putBoolean("duck_on", v).apply() }
+        eb.toggle("Announce who's calling", jp.getBoolean("announce_calls", true)) { v -> jp.edit().putBoolean("announce_calls", v).apply() }
+        eb.toggle("Quick briefing when I put them in", jp.getBoolean("earbuds_briefing", true)) { v -> jp.edit().putBoolean("earbuds_briefing", v).apply() }
 
         // ---- Voice
-        val voice = card("🔊  Voice & conversation", "NEXUS's voice and character. Online through Sarvam (same key as hearing).")
-        val P = ai.nexus.app.voice.Persona
-        val styleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val voicePick = Spinner(this)
-        val styleNote = label("", 12.5f, Ui.MUTED)
-        fun showStyle() {
-            val st = P.style(this)
-            styleRow.removeAllViews()
-            for (x in P.ALL) styleRow.addView(button(if (x.key == st.key) "✓ ${x.title}" else x.title, if (x.key == st.key) Ui.ACCENT else Ui.BG) {
-                P.setStyle(this, x.key); showStyle()
-            }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(6) })
-            styleNote.text = st.blurb
-            voicePick.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, st.voices.map { it.title })
-            voicePick.setSelection(st.voices.indexOfFirst { it.id == P.voice(this, st) }.coerceAtLeast(0))
-            voicePick.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(p: android.widget.AdapterView<*>?, v: android.view.View?, pos: Int, id: Long) { P.setVoice(this@SettingsActivity, st, st.voices[pos].id) }
-                override fun onNothingSelected(p: android.widget.AdapterView<*>?) {}
-            }
-        }
-        voice.addView(styleRow, Ui.matchWrap().apply { topMargin = dp(10) })
-        voice.addView(styleNote, Ui.matchWrap().apply { topMargin = dp(4) })
-        voice.addView(voicePick, Ui.matchWrap().apply { topMargin = dp(6) })
-        voice.addView(button("▶  Hear it") {
-            val line = if (P.style(this).key == "cute") "Hiii ${s.addressAs.ifBlank { "Boss" }}! I'm right here. What are we doing today?"
-                else "Good to hear you, ${s.addressAs.ifBlank { "Boss" }}. Everything's under control. What do you need?"
-            if (ai.nexus.app.hearing.SpeechKeys.get(this, ai.nexus.app.hearing.SpeechKeys.SARVAM) == null) Toast.makeText(this, "Save your Sarvam key below (Listening) first", Toast.LENGTH_LONG).show()
-            app.voice.speak(line)
-        }, Ui.matchWrap().apply { topMargin = dp(6) })
-        showStyle()
-        voice.toggle("Online voice (Sarvam)", P.onlineVoice(this)) { v -> P.setOnlineVoice(this, v) }
-        voice.toggle("Online conversation (Sarvam)", P.onlineTalk(this)) { v -> P.setOnlineTalk(this, v); app.refreshTalker() }
-        voice.addView(label("If the internet drops, NEXUS falls back to the downloaded voice or the phone's voice.", 12f, Ui.MUTED))
-        voice.addView(button("Offline voices →", Ui.BG) { startActivity(Intent(this, PanelActivity::class.java).putExtra("section", "voice")) }, Ui.matchWrap().apply { topMargin = dp(8) })
+        val voice = card("🔊  Voice")
         voice.toggle("Speak replies", s.speakResponses) { v -> update { it.copy(speakResponses = v) } }
+        val packTitle = VoicePackManager.PACKS.firstOrNull { it.id == s.voicePack }?.title
+        voice.addView(label("Voice: " + if (s.voiceEngine == "neural" && packTitle != null && app.voicePacks.installed(s.voicePack)) packTitle else "the phone's own voice", 12.5f, Ui.MUTED), Ui.matchWrap().apply { topMargin = dp(6) })
+        voice.addView(button("Choose Jarvis's voice →", Ui.BG) { startActivity(Intent(this, PanelActivity::class.java).putExtra("section", "voice")) }, Ui.matchWrap().apply { topMargin = dp(6) })
         voice.addView(label("Speaking speed", 13f, Ui.MUTED), Ui.matchWrap().apply { topMargin = dp(8) })
         voice.addView(SeekBar(this).apply {
             max = 100; progress = ((s.speechRate - 0.6f) * 100).toInt().coerceIn(0, 100)
@@ -158,131 +112,113 @@ class SettingsActivity : AppCompatActivity() {
             })
         }, Ui.matchWrap())
 
-        // ---- Superpowers (NEXUS 3)
-        val sp = getSharedPreferences("nexus", MODE_PRIVATE)
-        val pw = card("⚡  Superpowers", "All on this phone. Nothing leaves it, no API keys.")
-        pw.toggle("Rewind: remember what I see on screen (7 days, never banking or OTP screens)", sp.getBoolean("rewind", true)) { v -> sp.edit().putBoolean("rewind", v).apply() }
-        pw.toggle("Feel who it is: a unique vibration for each person", sp.getBoolean("feel_who", true)) { v -> sp.edit().putBoolean("feel_who", v).apply() }
-        pw.toggle("Announce callers in my earbuds", sp.getBoolean("announce_calls", true)) { v -> sp.edit().putBoolean("announce_calls", v).apply() }
-        pw.toggle("Briefing when I put my earbuds in", sp.getBoolean("earbuds_briefing", true)) { v -> sp.edit().putBoolean("earbuds_briefing", v).apply() }
-        pw.addView(label("Doomscroll Breaker (Reels / Shorts)", 13f, Ui.MUTED), Ui.matchWrap().apply { topMargin = dp(8) })
-        val limits = listOf(0 to "Off", 10 to "Nudge at 10 min, pull out at 20", 20 to "Nudge at 20 min, pull out at 40", 30 to "Nudge at 30 min, pull out at 60")
-        pw.addView(Spinner(this).apply {
-            adapter = ArrayAdapter(this@SettingsActivity, android.R.layout.simple_spinner_dropdown_item, limits.map { it.second })
-            setSelection(limits.indexOfFirst { it.first == sp.getInt("scroll_limit", 20) }.coerceAtLeast(0))
-            onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(p: android.widget.AdapterView<*>?, v: android.view.View?, pos: Int, id: Long) { sp.edit().putInt("scroll_limit", limits[pos].first).apply() }
-                override fun onNothingSelected(p: android.widget.AdapterView<*>?) {}
-            }
-        }, Ui.matchWrap())
-        pw.addView(label("SOS shake: shake the phone hard 3 times → 10-second countdown (say \"cancel\") → SMS with your location to these people. Works while the bubble is on.", 13f, Ui.MUTED), Ui.matchWrap().apply { topMargin = dp(8) })
-        val sos = EditText(this).apply {
-            setText(sp.getString("sos_contacts", "")); hint = "Names or numbers, comma separated (e.g. Mom, Papa)"
-            setTextColor(Ui.TEXT); setHintTextColor(Ui.MUTED); textSize = 13.5f
-            setOnFocusChangeListener { _, has -> if (!has) sp.edit().putString("sos_contacts", text.toString().trim()).apply() }
-        }
-        pw.addView(sos, Ui.matchWrap())
-        pw.addView(button("Save SOS contacts", Ui.BG) {
-            sp.edit().putString("sos_contacts", sos.text.toString().trim()).apply()
-            if (sos.text.isNotBlank() && checkSelfPermission(android.Manifest.permission.SEND_SMS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
-                requestPermissions(arrayOf(android.Manifest.permission.SEND_SMS, android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.READ_CONTACTS), 9)
-            Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
-        }, Ui.matchWrap().apply { topMargin = dp(4) })
-        pw.addView(button("Test SOS (nothing is sent)", Ui.BG) { if (app.powersReady()) app.powers.sosCountdown(dryRun = true) }, Ui.matchWrap().apply { topMargin = dp(4) })
-
-        // ---- Listening
-        val listen = card("🎙  Listening",
-            "Tap the floating N, the mic button, or the NEXUS tile in your quick settings (swipe down, tap the pencil, drag NEXUS up). NEXUS listens, does it, then keeps listening 6 seconds for a follow-up and goes back to sleep. Your volume buttons are never touched.")
-        listen.addView(button("Use NEXUS as my phone's assistant (power button)", Ui.BG) {
-            val i = Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS)
-            runCatching { startActivity(i) }.onFailure { runCatching { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) } }
-        }, Ui.matchWrap().apply { topMargin = dp(8) })
-        listen.addView(label("Pick NEXUS under “Digital assistant app”. Then the phone's assistant gesture (usually a long-press of the power button) starts NEXUS. A normal power-button press still locks and wakes the screen.", 12f, Ui.MUTED), Ui.matchWrap().apply { topMargin = dp(4) })
-        // Ears: Sarvam (online, best for Hinglish) or the phone's own recogniser
-        val np = getSharedPreferences("nexus", MODE_PRIVATE)
-        val haveKey = ai.nexus.app.hearing.SpeechKeys.get(this, ai.nexus.app.hearing.SpeechKeys.SARVAM) != null
-        listen.addView(label("Hearing", 13f, Ui.MUTED), Ui.matchWrap().apply { topMargin = dp(8) })
-        val ears = listOf("sarvam" to "Sarvam AI (online, best for Hinglish)", "phone" to "Phone's recogniser")
-        listen.addView(Spinner(this).apply {
-            adapter = ArrayAdapter(this@SettingsActivity, android.R.layout.simple_spinner_dropdown_item, ears.map { it.second })
-            setSelection(ears.indexOfFirst { it.first == np.getString("ear_engine", "sarvam") }.coerceAtLeast(0))
-            onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(p: android.widget.AdapterView<*>?, v: android.view.View?, pos: Int, id: Long) { np.edit().putString("ear_engine", ears[pos].first).apply() }
-                override fun onNothingSelected(p: android.widget.AdapterView<*>?) {}
-            }
-        }, Ui.matchWrap())
-        val sarvamKey = EditText(this).apply {
-            hint = if (haveKey) "Sarvam key saved (type to replace)" else "Sarvam API key (needed for Sarvam)"
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setTextColor(Ui.TEXT); setHintTextColor(Ui.MUTED); textSize = 13f
-            setOnFocusChangeListener { _, has -> if (!has && text.isNotBlank()) { ai.nexus.app.hearing.SpeechKeys.set(this@SettingsActivity, ai.nexus.app.hearing.SpeechKeys.SARVAM, text.toString()); app.refreshTalker() } }
-        }
-        listen.addView(sarvamKey, Ui.matchWrap())
-        listen.addView(Switch(this).apply {
-            text = "Listen through my earbuds' microphone"; isChecked = np.getBoolean("hearing_earbuds", true); setTextColor(Ui.TEXT)
-            setOnCheckedChangeListener { _, v -> np.edit().putBoolean("hearing_earbuds", v).apply() }
-        }, Ui.matchWrap())
-        listen.addView(label("Language", 13f, Ui.MUTED), Ui.matchWrap().apply { topMargin = dp(8) })
-        val langs = listOf("auto" to "English + Hinglish", "en" to "English only", "hi" to "Hindi (हिन्दी)")
-        listen.addView(Spinner(this).apply {
-            adapter = ArrayAdapter(this@SettingsActivity, android.R.layout.simple_spinner_dropdown_item, langs.map { it.second })
-            setSelection(langs.indexOfFirst { it.first == s.language }.coerceAtLeast(0))
-            onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(p: android.widget.AdapterView<*>?, v: android.view.View?, pos: Int, id: Long) { update { it.copy(language = langs[pos].first) } }
-                override fun onNothingSelected(p: android.widget.AdapterView<*>?) {}
-            }
-        }, Ui.matchWrap())
-
         // ---- Safety
         val safety = card("🛡  Safety", "Banking, payments, passwords and OTPs are never touched.")
         safety.toggle("Ask before sending messages", s.confirmBeforeSending) { v -> update { it.copy(confirmBeforeSending = v) } }
 
-        box.addView(button("Memory — what NEXUS knows about you", Ui.CARD) { startActivity(Intent(this, MemoryActivity::class.java)) }.apply { gravity = Gravity.CENTER }, Ui.matchWrap().apply { topMargin = dp(14) })
+        // ---- What Jarvis learned
+        val learned = card("🧠  What Jarvis learned", "Say something he doesn't get, then say it the way he does: he learns the pattern for good.")
+        learned.addView(button("See what he learned (${app.nexus.cortex.size})", Ui.BG) {
+            val rules = app.nexus.cortex.all()
+            val msg = if (rules.isEmpty()) "Nothing yet. Teach him by rephrasing, or say \"when I say X, do Y\"." else rules.joinToString("\n\n") { "\"${it.pattern()}\"\n→ ${it.output()}" }
+            android.app.AlertDialog.Builder(this).setTitle("What Jarvis learned").setMessage(msg)
+                .setPositiveButton("OK", null)
+                .setNeutralButton("Forget all") { _, _ -> app.nexus.cortex.clear(); app.memory.items.filter { it.kind == ai.nexus.core.memory.MemoryKind.REWRITE }.forEach { app.memory.forget(it.id) } }
+                .show()
+        }, Ui.matchWrap().apply { topMargin = dp(8) })
+
         box.addView(button("Save") {
             update { it.copy(name = name.text.toString().trim().ifBlank { null }, addressAs = callMe.text.toString().trim().ifBlank { "Boss" }) }
             val newAlert = alertName.text.toString().trim().ifBlank { null }
-            if (newAlert != jp.getString("alert_name", null)) { jp.edit().putString("alert_name", newAlert).apply(); ai.nexus.app.voice.NexusVoiceService.restart(this) }
-            if (sarvamKey.text.isNotBlank()) { ai.nexus.app.hearing.SpeechKeys.set(this, ai.nexus.app.hearing.SpeechKeys.SARVAM, sarvamKey.text.toString()); app.refreshTalker() }
+            if (newAlert != jp.getString("alert_name", null)) { jp.edit().putString("alert_name", newAlert).apply(); NexusVoiceService.restart(this) }
             Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
             finish()
-        }, Ui.matchWrap().apply { topMargin = dp(10) })
+        }, Ui.matchWrap().apply { topMargin = dp(16) })
 
         setContentView(ScrollView(this).apply { fitsSystemWindows = true; setBackgroundColor(Ui.BG); addView(box, LinearLayout.LayoutParams(-1, -2)) })
     }
 
-    /** Teach Jarvis your voice: download the speaker model once, record three short sentences, save your voiceprint. */
-    private fun teachVoice(vid: ai.nexus.app.voice.VoiceId, status: android.widget.TextView) {
+    private fun trainStatus(): String {
+        val tuned = jp.getFloat("wake_threshold", -1f) > 0f
+        val voice = VoiceId(this).enrolled()
+        return when {
+            tuned && voice -> "✅ Trained: \"Hey Jarvis\" is tuned to your voice, and your own voice won't lower your music."
+            tuned -> "✅ \"Hey Jarvis\" is tuned to your voice."
+            voice -> "✅ Jarvis knows your voice. Train again to tune \"Hey Jarvis\" too."
+            else -> "Not trained yet (30 seconds): you say \"Hey Jarvis\" 3 times and 3 short sentences."
+        }
+    }
+
+    /** Double-tap a few times: Jarvis measures how your phone feels a tap and sets the trigger to match. */
+    private fun calibrateTap() {
+        val svc = NexusVoiceService.instance
+        if (svc == null) { Toast.makeText(this, "Turn on \"Hey Jarvis\" first", Toast.LENGTH_LONG).show(); return }
+        val d = android.app.AlertDialog.Builder(this).setTitle("Double-tap strength").setMessage("Double-tap the back of your phone, like you'd knock on a door. Now. (4 seconds)").setCancelable(false).show()
+        svc.calibrateKnock { strength ->
+            d.dismiss()
+            val msg = if (strength >= 1.2f) "Done. Your taps measure ${"%.1f".format(strength)}; Jarvis now wakes at ${"%.1f".format(strength * 0.55f)}. Double-tap to try it."
+                else "I barely felt that (${"%.1f".format(strength)}). Tap a little harder, with the phone in your hand or on a table, and try again."
+            android.app.AlertDialog.Builder(this).setTitle("Double-tap strength").setMessage(msg).setPositiveButton("OK", null).show()
+        }
+    }
+
+    /**
+     * Train Jarvis to your voice, two parts:
+     *  1. You say "Hey Jarvis" three times: the wake word is tuned to how YOU say it (accent, distance, your mic).
+     *  2. Three short sentences: your voiceprint, so only other people's voices lower your music (26 MB model, once).
+     */
+    private fun trainVoice(status: TextView) {
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 11); return
         }
-        val lines = listOf("Hey Jarvis, what's the weather like today?", "Play some music and call Mom after that.", "I'm on my way, I'll be there in ten minutes.")
-        val dlg = android.app.AlertDialog.Builder(this).setTitle("Teach Jarvis your voice").setMessage("Getting ready…").setCancelable(false).create()
+        val dlg = android.app.AlertDialog.Builder(this).setTitle("Train Jarvis to your voice").setMessage("Getting ready…").setCancelable(false).create()
         dlg.show()
         lifecycleScope.launch {
-            val wasOn = ai.nexus.app.voice.NexusVoiceService.instance != null
+            val wasOn = NexusVoiceService.instance != null
+            var report = ""
             try {
-                if (!vid.modelReady()) {
-                    val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        vid.download { p -> runOnUiThread { dlg.setMessage("Downloading the voice model… $p%") } }
-                    }
-                    if (!ok) { dlg.setMessage("Download failed. Check the internet and try again."); kotlinx.coroutines.delay(2500); return@launch }
-                }
-                if (wasOn) { ai.nexus.app.voice.NexusVoiceService.stop(this@SettingsActivity); kotlinx.coroutines.delay(500) }
+                if (wasOn) { NexusVoiceService.stop(this@SettingsActivity); delay(700) }
                 val rec = ai.nexus.app.hearing.WavRecorder(this@SettingsActivity)
+                // 1) "Hey Jarvis", three times
+                val wake = ArrayList<FloatArray>()
+                for (i in 1..3) {
+                    dlg.setMessage("Part 1 of 2 · say \"Hey Jarvis\" ($i of 3)\n\nThe way you normally would, from where you normally hold the phone.")
+                    val pcm = rec.record(useEarbuds = false, waitForSpeechMs = 7000, endSilenceMs = 600)
+                    if (pcm.size > 8000) wake += ai.nexus.app.voice.pcmToFloats(pcm)
+                    delay(300)
+                }
+                dlg.setMessage("Tuning \"Hey Jarvis\" to your voice…")
+                val levels = if (wake.isEmpty()) null else withContext(Dispatchers.Default) { runCatching { JarvisKws.measure(this@SettingsActivity, wake) }.getOrNull() }
+                val tuned = levels?.let { JarvisKws.tunedLevel(it) }
+                val caught = levels?.count { it != null } ?: 0
+                report = when {
+                    wake.isEmpty() -> "I didn't hear \"Hey Jarvis\". Check the microphone and try again."
+                    levels == null -> "I couldn't test the wake word on this phone."
+                    tuned != null -> { jp.edit().putFloat("wake_threshold", tuned).putInt("wake_sensitivity", 1).apply(); "✅ \"Hey Jarvis\" is tuned to your voice (caught $caught of ${wake.size})." }
+                    else -> { jp.edit().putFloat("wake_threshold", 0.09f).putInt("wake_sensitivity", 1).apply(); "\"Hey Jarvis\" caught only $caught of ${wake.size}, so I set it to its most sensitive. Say it clearly, a little slower; double-tap always works too." }
+                }
+                // 2) your voiceprint
+                val vid = VoiceId(this@SettingsActivity)
+                if (!vid.modelReady()) {
+                    dlg.setMessage("Part 2 of 2 · downloading the voice model (26 MB, once)…")
+                    val ok = withContext(Dispatchers.IO) { vid.download { p -> runOnUiThread { dlg.setMessage("Part 2 of 2 · downloading the voice model… $p%") } } }
+                    if (!ok) { report += "\n\nPart 2 skipped: the voice model didn't download (check the internet and train again)."; return@launch }
+                }
+                val lines = listOf("What's the weather like today?", "Play some music and call Mom after that.", "I'm on my way, I'll be there in ten minutes.")
                 val clips = ArrayList<FloatArray>()
                 for ((i, l) in lines.withIndex()) {
-                    dlg.setMessage("${i + 1} of ${lines.size}. Say, in your normal voice:\n\n\"$l\"")
+                    dlg.setMessage("Part 2 of 2 · sentence ${i + 1} of ${lines.size}. Say, in your normal voice:\n\n\"$l\"")
                     val pcm = rec.record(useEarbuds = false, waitForSpeechMs = 8000, endSilenceMs = 900)
                     if (pcm.size > 16000) clips += ai.nexus.app.voice.pcmToFloats(pcm)
                 }
                 dlg.setMessage("Learning your voice…")
-                val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { clips.size >= 2 && vid.enroll(clips) }
-                status.text = if (ok) "✅ Jarvis knows your voice: your own voice won't lower the music." else "Couldn't learn it. Try again somewhere quieter."
-                dlg.setMessage(if (ok) "Done. Jarvis knows your voice now." else "Couldn't learn it. Try again somewhere quieter.")
-                kotlinx.coroutines.delay(1600)
+                val ok = withContext(Dispatchers.Default) { clips.size >= 2 && vid.enroll(clips) }
+                report += if (ok) "\n\n✅ Jarvis knows your voice: your own voice won't lower your music." else "\n\nI couldn't learn your voice (too noisy?). Try again somewhere quieter."
             } finally {
                 dlg.dismiss()
-                if (wasOn) ai.nexus.app.voice.NexusVoiceService.start(this@SettingsActivity)
+                if (wasOn) NexusVoiceService.start(this@SettingsActivity)
+                status.text = trainStatus()
+                if (report.isNotBlank() && !isFinishing) android.app.AlertDialog.Builder(this@SettingsActivity).setTitle("Train Jarvis").setMessage(report.trim()).setPositiveButton("OK", null).show()
             }
         }
     }

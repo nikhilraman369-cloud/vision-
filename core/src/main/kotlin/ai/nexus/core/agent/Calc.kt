@@ -3,7 +3,14 @@ package ai.nexus.core.agent
 /** Small offline calculator for "what's 15% of 2400" / "25 times 4". */
 object Calc {
     fun evaluate(input: String): Double? {
-        var e = input.lowercase()
+        var e = input.lowercase().trim().trimEnd('?', '.', '!').trim()
+            .replace(Regex("^(?:what(?:'s| is| s)|calculate|compute|how much is|tell me|solve|find|work out)\\s+(?:the\\s+)?(?:value of\\s+|answer to\\s+)?"), "")
+            .replace(Regex("(\\d+(?:\\.\\d+)?)\\s*(?:percent|per cent)"), "$1%")
+            .replace(Regex("(?:the\\s+)?square root of\\s*(\\d+(?:\\.\\d+)?)")) { kotlin.math.sqrt(it.groupValues[1].toDouble()).toString() }
+            .replace(Regex("(?:the\\s+)?cube root of\\s*(\\d+(?:\\.\\d+)?)")) { Math.cbrt(it.groupValues[1].toDouble()).toString() }
+            .replace(Regex("(\\d+(?:\\.\\d+)?)\\s+squared"), "($1^2)")
+            .replace(Regex("(\\d+(?:\\.\\d+)?)\\s+cubed"), "($1^3)")
+            .replace(Regex("\\s*(?:to the power of|raised to the power of|raised to|to the power|power of|power)\\s*"), "^")
             .replace(Regex("(\\d+(?:\\.\\d+)?)\\s*%\\s*of\\s*(\\d+(?:\\.\\d+)?)"), "($1/100*$2)")
             .replace("multiplied by", "*").replace("divided by", "/").replace("times", "*").replace("into", "*")
             .replace("guna", "*").replace("plus", "+").replace("aur", "+").replace("minus", "-").replace("over", "/")

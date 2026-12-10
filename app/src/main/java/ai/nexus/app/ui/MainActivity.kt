@@ -21,7 +21,6 @@ import android.view.animation.OvershootInterpolator
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -55,8 +54,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var setupBox: LinearLayout
     private lateinit var input: EditText
     private lateinit var core: NexusCoreView
-    private lateinit var chips: LinearLayout
-    private lateinit var toggles: LinearLayout
     private lateinit var clock: TextView
     private lateinit var telemetry: TextView
     private lateinit var micOrb: TextView
@@ -102,10 +99,6 @@ class MainActivity : AppCompatActivity() {
         }
         root.addView(core, LinearLayout.LayoutParams(-1, dp(230)))
 
-        // ---- system switches
-        toggles = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(dp(10), 0, dp(10), dp(4)) }
-        root.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(toggles) }, LinearLayout.LayoutParams(-1, -2))
-
         setupBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(14), 0) }
         root.addView(setupBox, LinearLayout.LayoutParams(-1, -2))
         homeBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(14), 0) }
@@ -116,10 +109,6 @@ class MainActivity : AppCompatActivity() {
         chatBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(6), dp(14), dp(6)) }
         chatScroll.addView(chatBox)
         root.addView(chatScroll, LinearLayout.LayoutParams(-1, 0, 1f))
-
-        // ---- Next Move + quick commands
-        chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(12), 0, dp(12), 0) }
-        root.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chips) }, LinearLayout.LayoutParams(-1, -2))
 
         // ---- command dock
         val dock = LinearLayout(this).apply {
@@ -167,10 +156,14 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        lifecycleScope.launch { NexusVoiceService.level.collect { core.level = it } }
+        // The core pulses with your voice: the wake-word ears while asleep, the recogniser while he's listening.
+        lifecycleScope.launch {
+            kotlinx.coroutines.flow.combine(NexusVoiceService.level, app.voice.level, app.voice.state) { ears, rec, st ->
+                if (st == VoiceState.LISTENING || st == VoiceState.HEARING) rec else ears
+            }.collect { core.level = it }
+        }
         lifecycleScope.launch { while (true) { tickTelemetry(); delay(15_000) } }
 
-        if (intent?.action == Intent.ACTION_ASSIST && ensureMic()) app.talk()
         handleAction(intent)
         lifecycleScope.launch { app.mode.collect { renderHome() } }
         boot(frame)
@@ -179,7 +172,7 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); handleAction(intent) }
 
     override fun onResume() {
-        super.onResume(); renderSetup(); renderHome(); app.ensureHandsFree(this); renderChips(); renderToggles(); tickTelemetry()
+        super.onResume(); renderSetup(); renderHome(); app.ensureHandsFree(this); tickTelemetry()
     }
 
     // ------------------------------------------------------------ boot sequence
@@ -195,7 +188,7 @@ class MainActivity : AppCompatActivity() {
         val ears = if (NexusVoiceService.instance != null || prefs.getBoolean("jarvis_on", true)) "ONLINE" else "STANDBY"
         val script = listOf(
             "> INITIALIZING J.A.R.V.I.S.", "> EARS ............ $ears", "> VOICE ........... ONLINE", "> CORTEX .......... ${app.nexus.cortex.size} PATTERNS",
-            "> SENSES .......... KNOCK · WAVE · NAME", "> REWIND .......... ${app.nexus.screenMemory.size} MEMORIES", "> ALL SYSTEMS NOMINAL.",
+            "> SENSES .......... DOUBLE-TAP · WAVE · NAME", "> ALL SYSTEMS NOMINAL.",
         )
         var done = false
         fun finish() {
@@ -224,67 +217,6 @@ class MainActivity : AppCompatActivity() {
         val batt = getSystemService(BatteryManager::class.java)?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
         val buds = if (runCatching { app.headsetConnected() }.getOrDefault(false)) "◉ BUDS" else "○ BUDS"
         telemetry.text = SimpleDateFormat("EEE d MMM", Locale.ENGLISH).format(now).uppercase(Locale.ENGLISH) + "  ·  " + (batt?.let { "$it%" } ?: "") + "  ·  " + buds
-    }
-
-    private fun renderToggles() {
-        if (!::toggles.isInitialized) return
-        toggles.removeAllViews()
-        data class T(val key: String, val label: String, val def: Boolean)
-        val ts = listOf(T("jarvis_on", "HEY JARVIS", true), T("knock_on", "KNOCK", true), T("wave_on", "WAVE", true), T("name_alert_on", "NAME ALERT", true), T("duck_on", "AUTO-DUCK", true), T("edge_glow", "EDGE GLOW", true))
-        for (t in ts) {
-            val on = prefs.getBoolean(t.key, t.def)
-            val v = TextView(this).apply {
-                text = (if (on) "◉ " else "○ ") + t.label; textSize = 10.5f; typeface = Hud.MONO; letterSpacing = 0.1f
-                setTextColor(if (on) Hud.CYAN else Ui.MUTED); setPadding(dp(12), dp(7), dp(12), dp(7))
-                background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(if (on) 0x1A00E5FF else 0x0FFFFFFF); setStroke(dp(1), if (on) 0x8800E5FF.toInt() else 0x22FFFFFF) }
-                setOnClickListener {
-                    pop(this)
-                    prefs.edit().putBoolean(t.key, !on).apply()
-                    when (t.key) {
-                        "jarvis_on" -> if (!on) { if (ensureMic()) NexusVoiceService.start(this@MainActivity) } else NexusVoiceService.stop(this@MainActivity)
-                        "name_alert_on" -> NexusVoiceService.restart(this@MainActivity)
-                    }
-                    renderToggles()
-                }
-            }
-            toggles.addView(v, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) })
-        }
-        val bubbleOn = OverlayService.running
-        toggles.addView(TextView(this).apply {
-            text = (if (bubbleOn) "◉ " else "○ ") + "BUBBLE"; textSize = 10.5f; typeface = Hud.MONO; letterSpacing = 0.1f
-            setTextColor(if (bubbleOn) Hud.CYAN else Ui.MUTED); setPadding(dp(12), dp(7), dp(12), dp(7))
-            background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(if (bubbleOn) 0x1A00E5FF else 0x0FFFFFFF); setStroke(dp(1), if (bubbleOn) 0x8800E5FF.toInt() else 0x22FFFFFF) }
-            setOnClickListener {
-                pop(this)
-                if (OverlayService.running) OverlayService.stop(this@MainActivity) else if (Settings.canDrawOverlays(this@MainActivity)) startBubble() else startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-                postDelayed({ renderToggles() }, 400)
-            }
-        }, LinearLayout.LayoutParams(-2, -2))
-    }
-
-    /** Glass chips: Next Move predictions first (tap = open the app), then quick commands. */
-    private fun renderChips() {
-        if (!::chips.isInitialized) return
-        chips.removeAllViews()
-        fun chip(text: String, accent: Boolean, onClick: () -> Unit) = TextView(this).apply {
-            this.text = text; textSize = 12.5f; setTextColor(if (accent) Color.WHITE else 0xFFCFE9F5.toInt()); typeface = Hud.LIGHT
-            setPadding(dp(14), dp(8), dp(14), dp(8))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(18).toFloat(); setColor(if (accent) 0x2600E5FF else 0x14FFFFFF)
-                setStroke(dp(1), if (accent) 0x9900E5FF.toInt() else 0x22FFFFFF)
-            }
-            setOnClickListener { pop(this); onClick() }
-        }
-        val lp = { LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8); bottomMargin = dp(2) } }
-        val predictions = runCatching { app.nexus.predictor.predict(System.currentTimeMillis(), null, 3, setOf(packageName)) }.getOrDefault(emptyList())
-        predictions.forEach { (pkg, _) -> chips.addView(chip("↗ " + app.nexus.apps.labelFor(pkg), true) { packageManager.getLaunchIntentForPackage(pkg)?.let { startActivity(it) } }, lp()) }
-        listOf("What's the weather?", "How was my day?", "Tell me a joke", "What's next?", "Who called me?", "Catch me up", "Read this to me", "Latest news")
-            .forEach { s ->
-                val ask = when (s) { "What's next?" -> "what's my next meeting"; "Latest news" -> "what's the news"; else -> s }
-                chips.addView(chip(s, false) { app.ask(ask) }, lp())
-            }
-        chips.alpha = 0f; chips.translationX = dp(40).toFloat()
-        chips.animate().alpha(1f).translationX(0f).setDuration(450).setInterpolator(DecelerateInterpolator()).start()
     }
 
     private fun glassIcon(t: String, onClick: () -> Unit) = TextView(this).apply {
@@ -329,7 +261,7 @@ class MainActivity : AppCompatActivity() {
         chatBox.removeAllViews()
         if (lines.isEmpty()) {
             chatBox.addView(TextView(this).apply {
-                text = "Say \"Hey Jarvis\", knock twice on the back of your phone, or tap the core.\n\nTry: \"Hey Jarvis, play Kesariya\" · \"Hit up Rahul saying I'm 10 minutes away\" · \"What's the weather tomorrow?\" · \"Who is Ratan Tata?\" · \"Roast me\""
+                text = "Say \"Hey Jarvis\" or double-tap the back of your phone, then say what you want. He does it and goes back to sleep.\n\nTry: \"play Kesariya\" · \"tell Rahul I'm 10 minutes away\" · \"what's the weather tomorrow?\" · \"who is Ratan Tata?\" · \"turn on the torch\""
                 textSize = 13.5f; setTextColor(Ui.MUTED); typeface = Hud.LIGHT; gravity = Gravity.CENTER; setPadding(dp(18), dp(10), dp(18), dp(10)); setLineSpacing(0f, 1.2f)
             })
         }

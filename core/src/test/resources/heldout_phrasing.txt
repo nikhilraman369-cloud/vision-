@@ -1,0 +1,145 @@
+# Held-out phrasings (written before the fixes; not used to tune rules)
+Hey could you turn the torch on for me => SetToggle(setting=FLASHLIGHT, on=true
+Switch the flashlight on please => SetToggle(setting=FLASHLIGHT, on=true
+Turn off the torch Jarvis => SetToggle(setting=FLASHLIGHT, on=false
+I can't see anything, put the flashlight on => SetToggle(setting=FLASHLIGHT, on=true
+Get the torch on => SetToggle(setting=FLASHLIGHT, on=true
+Shut off the flashlight => SetToggle(setting=FLASHLIGHT, on=false
+Wi-Fi on => SetToggle(setting=WIFI, on=true
+Can you please turn off my Bluetooth => SetToggle(setting=BLUETOOTH, on=false
+Connect to the internet => SetToggle(setting=WIFI, on=true || SetToggle(setting=MOBILE_DATA, on=true
+Turn my mobile data off => SetToggle(setting=MOBILE_DATA, on=false
+Switch on airplane mode => SetToggle(setting=AIRPLANE_MODE, on=true
+Get out of airplane mode => SetToggle(setting=AIRPLANE_MODE, on=false
+Share my internet => SetToggle(setting=HOTSPOT, on=true
+Turn on the GPS => SetToggle(setting=LOCATION, on=true
+Make the phone silent => Ringer(mode=silent
+Put the phone on vibration => Ringer(mode=vibrate
+Switch to vibrate => Ringer(mode=vibrate
+Take the phone off silent => Ringer(mode=normal
+Turn on silent mode => Ringer(mode=silent || SetToggle(setting=DO_NOT_DISTURB, on=true
+Volume down => SetLevel(level=VOLUME
+Lower the sound a little => SetLevel(level=VOLUME
+Bring the volume up => SetLevel(level=VOLUME
+Pump up the volume => SetLevel(level=VOLUME
+Volume 80 => SetLevel(level=VOLUME, percent=80
+Set the volume at 40 => SetLevel(level=VOLUME, percent=40
+Make it quieter => SetLevel(level=VOLUME
+Brightness up => SetLevel(level=BRIGHTNESS
+Lower the brightness => SetLevel(level=BRIGHTNESS
+Make the screen dimmer => SetLevel(level=BRIGHTNESS
+Brightness 50 percent => SetLevel(level=BRIGHTNESS, percent=50
+It's too bright => SetLevel(level=BRIGHTNESS
+I can't see the screen => SetLevel(level=BRIGHTNESS
+Screenshot please => Navigate(action=SCREENSHOT
+Take a screen shot => Navigate(action=SCREENSHOT
+Lock it => Navigate(action=LOCK_SCREEN
+Go to home => Navigate(action=HOME
+Take me back => Navigate(action=BACK
+Exit this app => Navigate(action=HOME
+Open the notification panel => Navigate(action=NOTIFICATIONS
+Show my notifications => ReadNotifications
+Did I get any notifications => ReadNotifications
+Launch Instagram for me => OpenApp(app=instagram
+Can you open up WhatsApp => OpenApp(app=whatsapp
+Go to Spotify => OpenApp(app=spotify
+Open the YouTube app => OpenApp(app=youtube
+Start the camera => OpenApp(app=camera || TakePhoto
+Open Google => OpenApp(app=google || OpenApp(app=chrome
+Ring Mom => Call(contact=mom
+Call my dad => Call(contact=dad
+Can you dial Rahul => Call(contact=rahul
+Please make a phone call to Arjun => Call(contact=arjun
+Call Priya on speaker => Call(contact=priya
+Facetime Mom => Call(contact=mom && video=true
+WhatsApp video call Rahul => Call(contact=rahul && video=true
+Hang up the phone => EndCall
+Send a text to Arjun saying I'm outside => SendMessage(contact=arjun, text=I'm outside
+Message Mom that I'll be late for dinner => SendMessage(contact=mom, text=
+Text Priya hey what's up => SendMessage(contact=priya, text=
+Tell Rahul to call me back => SendMessage(contact=rahul, text=
+Ask Papa when he's coming home => SendMessage(contact=papa, text=
+Send Arjun a WhatsApp saying meeting at 5 => SendMessage(contact=arjun, text=meeting at 5
+Reply okay => Write(text=okay || SendMessage
+Read my new messages => ReadMessages
+Did Mom message me => ReadMessages(contact=mom
+What did Rahul text me => ReadMessages(contact=rahul
+Read the last message from Priya => ReadMessages(contact=priya
+Play music => PlayMedia || Media(key=PLAY
+Play some songs by Arijit => PlayMedia(query=
+Put on some music => PlayMedia || Media(key=PLAY
+I want to hear Kesariya => PlayMedia(query=kesariya
+Play Channa Mereya => PlayMedia(query=channa mereya
+Play Believer on YouTube => PlayMedia(query=believer, app=youtube
+Next => NextItem || Media(key=NEXT
+Previous song => Media(key=PREVIOUS || PreviousItem
+Stop the song => Media(key=PAUSE || Media(key=STOP
+Pause it => Media(key=PAUSE || ControlTask(control=PAUSE
+Continue playing => Media(key=PLAY || ControlTask(control=RESUME
+Play it from the start => Seek || Media
+Search YouTube for Python tutorials => Search(query=python tutorials, app=youtube
+Find videos about space => Search(query=space || PlayMedia(query=
+Watch Mr Beast's latest video => PlayMedia(
+Set an alarm at 5 in the morning => SetAlarm(hour=5, minute=0
+Set alarm for 6:15 => SetAlarm(hour=6, minute=15
+Wake me at 7:30 a.m. => SetAlarm(hour=7, minute=30
+Alarm for 10 p.m. => SetAlarm(hour=22, minute=0
+Set the alarm for 8 tomorrow morning => SetAlarm(hour=8, minute=0
+Wake me up tomorrow at 6:30 => SetAlarm(hour=6, minute=30
+Set a 20 minute timer => SetTimer(seconds=1200
+Start a timer for 45 seconds => SetTimer(seconds=45
+Timer 3 minutes => SetTimer(seconds=180
+Remind me to take my medicine at 9 p.m. => take my medicine
+Remind me in an hour to call Rahul => call rahul
+Remind me to study at 6 => study
+Note that I parked on level 3 => Note(text= || Remember(
+Jot down buy a charger => Note(text=buy a charger
+Add a task to finish the report => AddTask(title=
+What's on my schedule tomorrow => Agenda(day=tomorrow
+Do I have anything today => Agenda
+What's the time now => CHAT
+Tell me the time => CHAT
+What's today's date => CHAT
+Is it going to rain => CHAT
+What's the weather tomorrow => CHAT
+How hot is it outside => CHAT
+Weather in Delhi => CHAT
+Who is Elon Musk => CHAT
+What is AI => CHAT
+Tell me about the solar system => CHAT
+What is 18 times 12 => Calculate || CHAT
+What's 300 plus 450 => Calculate || CHAT
+Calculate 20 percent of 850 => Calculate || CHAT
+What's the meaning of resilience => CHAT
+Latest news => CHAT || Brief
+Navigate to Delhi airport => Directions(place=delhi airport
+Directions to the nearest hospital => Directions(place=
+Show me the way to the railway station => Directions(place=railway station || Directions(place=the railway station
+How do I get home => Directions(place=home
+Open maps => OpenApp(app=maps
+How are you doing => CHAT
+Tell me another joke => CHAT
+Who made you => CHAT
+Good evening => CHAT
+Thanks a lot => CHAT
+Hi => CHAT
+Hello Jarvis => CHAT
+What can you help me with => CHAT
+Never mind Jarvis => ControlTask
+Stop it => ControlTask(control=STOP
+Forget it => ControlTask(control=STOP
+That's it => ControlTask || CHAT || TeachStop
+Read what's on the screen => ReadScreen || DescribeScreen
+Scroll down a bit => Scroll(direction=DOWN
+Go down => Scroll(direction=DOWN
+Scroll to the bottom => Scroll(direction=DOWN
+Tap on the first video => OpenResult(ordinal=1 || Tap(
+Click subscribe => Tap(label=subscribe || React(reaction=SUBSCRIBE
+Like this => React(reaction=LIKE
+Take a picture => TakePhoto(front=false
+Take a selfie please => TakePhoto(front=true
+Start recording a video => TakePhoto(front=false, video=true
+Google the cricket score => Search(query=cricket score || Search(query=the cricket score
+Search for pizza places near me => Search(query=pizza places near me
+Look up the weather in Goa => CHAT || Search(
+Open amazon.in => OpenUrl(

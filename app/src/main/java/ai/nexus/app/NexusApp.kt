@@ -68,13 +68,9 @@ class NexusApp : Application() {
         device = AndroidDevice(this)
         systemActions = AndroidSystemActions(this)
         nexus = Nexus(device, systemActions, memory, brain = buildBrain(), scope = scope, life = life)
-        voice = VoiceEngine(this, chooseBest = ::bestGuess) { text -> ask(text) }
+        // Ears: the phone's recogniser hears one command per wake; a repeated "Hey Jarvis" is dropped from what it heard.
+        voice = VoiceEngine(this, chooseBest = { options -> bestGuess(options.map(::stripWake)) }) { text -> onHeard(text) }
         voice.init()
-        voice.cloudEars = {
-            getSharedPreferences("nexus", MODE_PRIVATE).getString("ear_engine", "sarvam") == "sarvam" &&
-                ai.nexus.app.hearing.SpeechKeys.get(this, ai.nexus.app.hearing.SpeechKeys.SARVAM) != null
-        }
-        voice.useEarbudMic = { getSharedPreferences("nexus", MODE_PRIVATE).getBoolean("hearing_earbuds", true) }
         voice.agentBusy = { nexus.state.value == AgentState.THINKING || nexus.state.value == AgentState.EXECUTING }
         voice.agentWaiting = { nexus.state.value == AgentState.WAITING_FOR_USER }
         migrateTo21()
@@ -92,9 +88,6 @@ class NexusApp : Application() {
         voicePacks = ai.nexus.app.voice.VoicePackManager(this, scope)
         cinematic = ai.nexus.app.voice.CinematicVoice(this, voicePacks)
         voice.cinematic = cinematic
-        voice.cloudVoice = ai.nexus.app.voice.SarvamVoice(this)
-        voice.cloudVoiceOn = { ai.nexus.app.voice.Persona.onlineVoice(this) }
-        refreshTalker()
         nexus.waitForSpeech = {
             kotlinx.coroutines.withTimeoutOrNull(4000) { voice.state.first { it == ai.nexus.app.voice.VoiceState.SPEAKING } }
             kotlinx.coroutines.withTimeoutOrNull(180_000) { voice.state.first { it != ai.nexus.app.voice.VoiceState.SPEAKING } }
@@ -108,6 +101,18 @@ class NexusApp : Application() {
         nexus.onSchedule = { a -> runCatching { ai.nexus.app.life.ReminderScheduler.scheduleAction(this@NexusApp, a) } }
         nexus.onUnschedule = { id -> runCatching { ai.nexus.app.life.ReminderScheduler.cancelAction(this@NexusApp, id) } }
         runCatching { ai.nexus.app.life.ReminderScheduler.scheduleAll(this@NexusApp) }
+
+        // If listening fails (no recogniser, no internet, microphone busy), say why in the chat instead of staying silent.
+        scope.launch {
+            var lastShown: String? = null
+            voice.hearingIssue.collect { why ->
+                if (why != null && why != lastShown) {
+                    lastShown = why
+                    add(ChatLine(false, "⚠ I couldn't listen: $why.", detail = true))
+                    if (::haptics.isInitialized) haptics.error()
+                } else if (why == null) lastShown = null
+            }
+        }
 
         // If speaking ever fails, say so in the chat (once per reason) instead of staying silent.
         scope.launch {
@@ -163,30 +168,45 @@ class NexusApp : Application() {
      * one NEXUS fully understands, instead of blindly trusting guess number one.
      */
     private fun bestGuess(options: List<String>): String {
-        fun understood(t: String) = nexus.parser.parse(t).steps.let { st ->
+        val opts = options.map { it.trim() }.filter { it.isNotEmpty() }
+        if (opts.isEmpty()) return ""
+        fun understood(t: String) = runCatching { nexus.parser.parse(t).steps }.getOrDefault(emptyList()).let { st ->
             st.isNotEmpty() && st.none { it.command is ai.nexus.core.nlu.Command.Agentic || it.command is ai.nexus.core.nlu.Command.Chat }
         }
-        return options.firstOrNull(::understood) ?: options.first()
+        return opts.firstOrNull(::understood) ?: opts.first()
     }
 
-    /** Bubble tap / mic button: listen (tap again to stop). With "Hey Jarvis" on, Jarvis's own ears listen (music keeps playing). */
-    fun talk() {
-        ai.nexus.app.voice.NexusVoiceService.instance?.let { it.wakeNow(); return }
-        if (voice.listening) { voice.stopListening(); return }
+    /** "Hey Jarvis, open YouTube" → "open YouTube" (the recogniser sometimes hears the wake word again). */
+    private fun stripWake(t: String) = t.replace(WAKE_PREFIX, "").trim()
+
+    /** The recogniser heard your command: show it on the glowing edge, wake the screen if the command needs it, do it. */
+    private fun onHeard(text: String) {
+        ai.nexus.app.voice.NexusVoiceService.showHeard(text)
+        ai.nexus.app.voice.ScreenWakeController.prepareFor(this, this, text) { ask(text) }
+    }
+
+    /**
+     * Wake Jarvis: "Hey Jarvis", a double-tap on the back, the bubble, the quick tile, the notification's Talk button.
+     * It listens for ONE command, does it, and goes back to sleep. Nothing happens if it's already listening.
+     */
+    fun wake() {
+        if (voice.listening) return
+        if (::haptics.isInitialized) haptics.tick()
         if (memory.settings.earcons) sounds.activate()
         voice.startListening()
+    }
+
+    /** The core / mic button: listen for one command (tap again to stop). */
+    fun talk() {
+        if (voice.listening) { voice.stopListening(); return }
+        wake()
     }
 
     /** Quick-settings tile / any external trigger: start listening from anywhere. */
-    fun quickListen() {
-        ai.nexus.app.voice.NexusVoiceService.instance?.let { it.wakeNow(); return }
-        haptics.success()
-        if (memory.settings.earcons) sounds.activate()
-        voice.startListening()
-    }
+    fun quickListen() = wake()
 
-    /** Double-tap: a continuous conversation (keeps listening after each reply for a few seconds). */
-    fun startConversation() { if (memory.settings.earcons) sounds.activate(); voice.startConversation() }
+    /** Kept for older callers: same as waking Jarvis (one command, then sleep). */
+    fun startConversation() = wake()
 
     /** "Note" chip: whatever you say next is captured to the inbox. */
     @Volatile var pendingPrefix: String? = null
@@ -276,10 +296,12 @@ class NexusApp : Application() {
         }
     }
 
-    /** Contacts, apps and remembered people feed the speech corrector. */
+    /** Contacts, apps and remembered people feed the speech corrector, and tell the recogniser which names to expect. */
     suspend fun refreshVocabulary() {
         val contacts = runCatching { systemActions.allContactNames() }.getOrDefault(emptyList())
-        nexus.refreshVocabulary(contacts + nexus.apps.allLabels(), contacts)
+        val apps = runCatching { nexus.apps.allLabels() }.getOrDefault(emptyList())
+        nexus.refreshVocabulary(contacts + apps, contacts)
+        voice.biasWords = (contacts.take(80) + apps.take(40)).filter { it.length in 2..40 }.distinct()
     }
 
     /** JSON from the configured LLM (Claude), or null when the provider is local/off. */
@@ -409,7 +431,7 @@ class NexusApp : Application() {
         scope.launch(Dispatchers.Main) {
             kotlinx.coroutines.flow.combine(ai.nexus.app.voice.NexusVoiceService.ui, voice.state, nexus.state) { e, v, s -> Triple(e, v, s) }.collect { (e, v, s) ->
                 val m = when {
-                    e.phase == ai.nexus.app.voice.NexusVoiceService.Phase.LISTENING || v == ai.nexus.app.voice.VoiceState.LISTENING || v == ai.nexus.app.voice.VoiceState.HEARING -> ai.nexus.app.ui.EdgeGlow.Mode.LISTENING
+                    v == ai.nexus.app.voice.VoiceState.LISTENING || v == ai.nexus.app.voice.VoiceState.HEARING -> ai.nexus.app.ui.EdgeGlow.Mode.LISTENING
                     v == ai.nexus.app.voice.VoiceState.SPEAKING -> ai.nexus.app.ui.EdgeGlow.Mode.SPEAKING
                     e.phase == ai.nexus.app.voice.NexusVoiceService.Phase.THINKING || s == AgentState.THINKING || s == AgentState.EXECUTING -> ai.nexus.app.ui.EdgeGlow.Mode.THINKING
                     else -> ai.nexus.app.ui.EdgeGlow.Mode.OFF
@@ -417,26 +439,15 @@ class NexusApp : Application() {
                 if (getSharedPreferences("nexus", MODE_PRIVATE).getBoolean("edge_glow", true)) edgeGlow.show(m, e.text.takeIf { m != ai.nexus.app.ui.EdgeGlow.Mode.LISTENING } ?: voice.partial.value)
             }
         }
-        scope.launch(Dispatchers.Main) { ai.nexus.app.voice.NexusVoiceService.level.collect { edgeGlow.level(it) } }
+        scope.launch(Dispatchers.Main) { ai.nexus.app.voice.NexusVoiceService.level.collect { if (!voice.listening) edgeGlow.level(it) } }
+        scope.launch(Dispatchers.Main) { voice.level.collect { if (voice.listening) edgeGlow.level(it) } }
         scope.launch(Dispatchers.Main) { voice.partial.collect { p -> if (p.isNotBlank()) edgeGlow.show(ai.nexus.app.ui.EdgeGlow.Mode.LISTENING, p) } }
     }
 
-    /** Online conversation (Sarvam) when it's on and the key is saved; otherwise the other brains answer. */
-    fun refreshTalker() {
-        val on = ai.nexus.app.voice.Persona.onlineTalk(this) && ai.nexus.app.hearing.SpeechKeys.get(this, ai.nexus.app.hearing.SpeechKeys.SARVAM) != null
-        nexus.talker = if (on) ai.nexus.app.brain.SarvamTalker(this, { memory.settings.addressAs.ifBlank { "Boss" } }, { memory.settings.name }) else null
-    }
-
     fun applySettings() {
-        refreshTalker()
         val s = memory.settings
-        voice.continuous = s.continuousListening
-        voice.wakeWordEnabled = s.wakeWordEnabled
-        voice.wakeWord = s.wakeWord
         voice.language = s.language
         voice.speechRate = s.speechRate
-        voice.accurate = s.accurateListening
-        voice.followUpMs = s.followUpSeconds * 1000L
         // Clean voice: no pitch shifting, no reverb or bass effects, just the voice itself.
         voice.pitch = 1f
         voice.effects = false
@@ -447,6 +458,7 @@ class NexusApp : Application() {
 
     companion object {
         private const val TEACH_NOTIF = 4242
+        private val WAKE_PREFIX = Regex("^\\s*(?:(?:hey|hi|ok|okay|hello)\\s+(?:jarvis|jarvi|javis|jervis|service|travis)|jarvis|jervis|javis)\\b[\\s,.!]*", RegexOption.IGNORE_CASE)
         fun get(c: Context) = c.applicationContext as NexusApp
     }
 }

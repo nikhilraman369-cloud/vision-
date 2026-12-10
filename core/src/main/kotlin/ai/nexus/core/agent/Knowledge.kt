@@ -16,7 +16,7 @@ object Knowledge {
 
     fun classify(text: String): Q? {
         val t = Fuzzy.normalize(text).replace(Regex("^(?:jarvis|hey jarvis|ok jarvis|nexus)\\s+"), "")
-        if (Regex("\\b(?:weather|temperature|forecast|raining|rain today|rain tomorrow|will it rain|is it hot|is it cold|humid|umbrella|mausam)\\b").containsMatchIn(t)) {
+        if (Regex("\\b(?:weather|temperature|forecast|raining|rain today|rain tomorrow|will it rain|is it hot|is it cold|humid|umbrella|mausam|going to rain|gonna rain|rain later|rain tonight|chance of rain|how hot|how cold|will it be (?:hot|cold|sunny|cloudy)|is it sunny|is it windy|snowing)\\b").containsMatchIn(t)) {
             val place = Regex("\\b(?:in|at|for) ([a-z][a-z ]{1,30}?)(?: today| tomorrow| now| right now| this week)?$").find(t)?.groupValues?.get(1)?.trim()
                 ?.takeIf { it !in setOf("the morning", "the evening", "the afternoon", "today", "tomorrow", "here", "my area", "my city") }
             return Q.Weather(place, t.contains("tomorrow") || t.contains("kal"))
@@ -25,6 +25,17 @@ object Knowledge {
         Regex("^(?:define|definition of|meaning of|what does (\\w+) mean|what is the meaning of|what s the meaning of)\\s*(\\w+)?$").find(t)?.let { m ->
             val w = m.groupValues[1].ifBlank { m.groupValues[2] }
             if (w.isNotBlank()) return Q.Define(w)
+        }
+        // "How tall is Mount Everest", "when was the Taj Mahal built", "where is Machu Picchu", "who wrote Harry Potter":
+        // the encyclopedia article about the subject answers these in its first lines.
+        Regex("^how (?:tall|high|big|old|far away|far|long|deep|heavy|large|wide|fast|hot|cold) (?:is|was|are|were) (?:a |an |the )?(.+)$" +
+            "|^how many people live in (?:the )?(.+)$" +
+            "|^when (?:was|is|were|did) (?:a |an |the )?(.+?) (?:built|born|founded|made|invented|discovered|created|established|released|launched|formed|written|started|die|died|happen|happened|begin|began|end|ended)$" +
+            "|^where (?:is|was|are|were) (?:a |an |the )?(.+)$" +
+            "|^who (?:wrote|painted|discovered|founded|created|directed|sang|composed|built|invented|made|owns|started|is the founder of|is the ceo of) (?:a |an |the )?(.+)$").find(t)?.let { m ->
+            val topic = (1..5).map { m.groupValues[it] }.firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+            if (topic.isNotBlank() && topic.split(' ').size <= 6 &&
+                !Regex("^(?:my |your |you|me|i |we |it|this|that|here|there|nearest|closest|the nearest)|\\b(?:from here|from me|near me|nearby)\\b").containsMatchIn(topic)) return Q.Wiki(topic)
         }
         Regex("^(?:who|what) (?:is|was|are|were|s) (?:a |an |the )?(.+)$|^(?:tell me about|explain|who invented|search wikipedia for|wikipedia) (?:a |an |the )?(.+)$").find(t)?.let { m ->
             val topic = m.groupValues[1].ifBlank { m.groupValues[2] }.trim()

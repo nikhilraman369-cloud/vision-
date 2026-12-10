@@ -35,9 +35,10 @@ class PowersRuntime(private val app: NexusApp) {
     private val rewindDir = File(ctx.filesDir, "rewind").apply { mkdirs() }
     private val habitsFile = File(ctx.filesDir, "habits.tsv")
 
-    fun rewindOn() = prefs.getBoolean("rewind", true)
-    fun feelOn() = prefs.getBoolean("feel_who", true)
-    fun scrollLimit() = prefs.getInt("scroll_limit", 20)          // 0 = off
+    // 4.1: off (Jarvis is kept to the essentials; these extras no longer have switches in Settings).
+    fun rewindOn() = prefs.getBoolean("rewind", false)
+    fun feelOn() = prefs.getBoolean("feel_who", false)
+    fun scrollLimit() = prefs.getInt("scroll_limit", 0)          // 0 = off
     fun sosContacts(): List<String> = prefs.getString("sos_contacts", "").orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
 
     // ------------------------------------------------------------ start

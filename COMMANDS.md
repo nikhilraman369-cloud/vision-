@@ -1,34 +1,31 @@
-# JARVIS (NEXUS 4) — everything you can say
+# JARVIS (NEXUS 4.1) — everything you can say
 
-Tap the glowing core (or the bubble) and talk. English, Hinglish or Hindi. Everything below is free and works without any API key.
-(Sarvam is optional, for better hearing, voice and conversation.)
+Wake him, say one thing, he does it and goes back to sleep. English, Hinglish or Hindi, said however you like ("Can you turn on the flashlight?", "It's too loud", "Did Mom message me?"). Everything below is free and works without any API key.
 
-## 🤖 Jarvis (new in 4.0)
+## 🤖 Jarvis
 | | How |
 |---|---|
-| **Wake** | Say **"Hey Jarvis"** (or "OK Jarvis") from anywhere, even with the screen off. Then talk. Works offline, on the phone only. |
-| **Keeps listening** | After a reply Jarvis keeps listening for a follow-up ("and message Rahul too"). After **play / watch** it goes back to sleep so your song or video isn't interrupted. |
-| **Knock to talk** | Knock twice on the back of the phone. |
+| **Wake** | Say **"Hey Jarvis"** (or "OK Jarvis", or just "Jarvis") from anywhere, even with the screen off. Works offline, on the phone only. |
+| **Double-tap** | Tap the back of the phone twice. Settings → Jarvis → "Set double-tap strength" tunes it to your phone. |
+| **One command, then sleep** | After waking, Jarvis listens for **one** command (it can have several parts: "open YouTube and play Believer"), does it, and goes back to sleep. The only exception: if Jarvis asks you something ("Which Rahul?"), he listens once more for your answer. |
+| **Train to your voice** | Settings → Jarvis → "Train Jarvis to my voice": say "Hey Jarvis" 3 times (tunes the wake word to you) and 3 sentences (so earbud ducking knows your voice). |
 | **Wave** | Music playing, phone flat: wave over the screen = next song, hold your hand there = pause / play. |
 | **Name alert** | Earbuds in and someone says your name: Jarvis whispers "someone said your name". |
-| **Auto-duck** | Earbuds in, music on: other people talk or a loud sound → music dips; only you talking → stays normal (after "Teach Jarvis my voice" in Settings). |
-| **Learns** | Say something it doesn't get, then say it the way it understands. It learns the pattern for good ("hit up {anyone} with {anything}"). Settings → Jarvis → See what Jarvis learned. |
+| **Auto-duck** | Earbuds in, music on: other people talk or a loud sound → music dips; only you talking → stays normal (after training your voice). |
+| **Learns** | Say something it doesn't get, then say it the way it understands. It learns the pattern for good ("hit up {anyone} with {anything}"). Settings → What Jarvis learned. |
 | **Protocols** | "Activate focus protocol" · "party protocol" · "night protocol" · "stealth protocol" · "chill protocol" · "movie protocol" · "clean slate protocol" |
-| **Ask anything (free, no key)** | "What's the weather tomorrow?" · "Will it rain in Mumbai?" · "Who is Ratan Tata?" · "What is a black hole?" · "Define serendipity" · "What's the news?" |
+| **Ask anything (free, no key)** | "What's the weather tomorrow?" · "Is it going to rain?" · "Who is Ratan Tata?" · "How tall is Mount Everest?" · "What is a black hole?" · "Define serendipity" · "What's the news?" · "What's 15 percent of 2400?" · "Square root of 144" |
 | **Banter** | "How are you?" · "Tell me a joke" · "Roast me" · "Motivate me" · "Flip a coin" · "What should I eat?" · "I'm bored" · "Who made you?" |
 | **Slang** | "Hit up Rahul saying …" · "Ring up Mom" · "Fire up YouTube" · "Bump some lo-fi" · "Kill the lights" · "Change the song" · "Crank it up" |
+| **Said your own way** | "It's too dark" (torch) · "I can't hear anything" (volume up) · "Get Rahul on the phone" · "Wake me up in 20 minutes" · "Did Mom message me?" · "Show me funny cat videos" · "Write this down: …" · "Don't let me forget to pay rent" · "How do I get to the airport?" · "Book an Uber" |
+| **Never mind** | "Nothing" · "Never mind" · "Go back to sleep" · "False alarm" · "Kuch nahi" — Jarvis just goes back to sleep. |
 
-## ⚡ Superpowers (3.0)
-| Superpower | Say | What happens |
-|---|---|---|
-| **Rewind** | "What was that café I saw on Instagram yesterday?" · "Where did I see the shoes?" · "Rewind Goa trip" · "What was I looking at an hour ago?" | NEXUS remembers the text of everything you saw on screen (7 days, only on this phone, never banking/payment/OTP screens) and finds it. "Clear my screen history" wipes it. |
-| **Feel who it is** | "What does Rahul feel like?" · "Play Mom's vibration" | Every person gets their own vibration on messages and calls. Family = heartbeat. Know who it is without looking. |
-| **Doomscroll Breaker** | (automatic) | 20 minutes of Reels/Shorts → NEXUS asks if this is what you want. 40 minutes → it takes you out. Settings → Superpowers. |
-| **Next Move** | (automatic, on the home screen) | NEXUS learns what you open at what time and shows it before you look for it. Tap ↗ to open. |
-| **How was my day** | "How was my day?" · "What did I do today?" | Calls, messages, calendar, screen time and Rewind in one paragraph. |
-| **SOS shake** | Shake the phone hard 3 times | 10-second countdown ("cancel" stops it), then an SMS with your live location to your SOS contacts. Set them in Settings → Superpowers. "Test SOS" sends nothing. |
-| **Caller in your earbuds** | (automatic) "answer" · "decline" | "Mom, WhatsApp video call." Then answer or decline by voice. |
-| **Earbuds briefing** | (automatic) | Put your earbuds in: time, what's next, missed calls, low battery. |
+## 🎧 With earbuds
+| | |
+|---|---|
+| **Caller in your earbuds** | "Mom, WhatsApp video call." Then "answer" or "decline" by voice. |
+| **Earbuds briefing** | Put your earbuds in: time, what's next, missed calls, low battery. |
+| **How was my day** | "How was my day?" · "What did I do today?": calls, messages, calendar and screen time in one paragraph. |
 
 ## 📱 Phone and people
 - Messages: "Message Rahul saying I'll be late" · "Tell Mom I'm on my way" · "Ask Priya if she can send the notes" (sends "Can you send the notes?") · "Let Dad know I reached" · "College group mein bhejo class cancelled" · "Type hello to Rahul but don't send"
@@ -58,7 +55,7 @@ Tap the glowing core (or the bubble) and talk. English, Hinglish or Hindi. Every
 "Scroll down" · "Keep scrolling" · "Go back" · "Tap Settings" · "Open the second video" · "Like it" · "Share this to Rahul" · "What's on my screen?" · "Watch me" (teach NEXUS a routine)
 
 ## 🧠 Talk
-Ask anything ("Explain black holes", "I'm bored", "Tell me a joke"). With the free on-phone brain downloaded (Settings → Brain), questions are answered offline.
+Ask anything ("Who wrote Harry Potter?", "I'm bored", "Tell me a joke"). Facts come from Wikipedia, weather from Open-Meteo, news from Google News: free, no key. If Jarvis doesn't know, he offers to search the web.
 
 ## Control
-"Stop" · "Wait" · "Continue" · "Undo" · "No, the other one" · "Do it again"
+"Stop" · "Wait" · "Continue" · "Undo" · "No, the other one" · "Do it again" · "Never mind"

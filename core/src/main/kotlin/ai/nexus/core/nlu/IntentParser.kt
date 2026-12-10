@@ -81,6 +81,16 @@ class IntentParser(
             }
         }
 
+        // "It's dark in here, turn on the torch" / "Alright, open YouTube": the side remark is not a task.
+        if (steps.any { it.command !is Command.Chat && it.command !is Command.Agentic })
+            steps.removeAll { (it.command is Command.Agentic || it.command is Command.Chat) && CONTEXT.matches(it.source) }
+        // "I can't see, turn on the torch" can become the same action twice: do it once.
+        // Repeats the user asked for ("next reel, next reel", "skip 3 reels") share a clause and stay.
+        for (i in steps.lastIndex downTo 1) {
+            val a = steps[i - 1]; val b = steps[i]
+            if (a.command == b.command && a.source != b.source && b.command !is Command.Agentic && b.command !is Command.Chat && !REPEATABLE.matches(b.source) && !REPEATABLE.matches(a.source)) steps.removeAt(i)
+        }
+
         // "Find the forecast and tell me whether I need an umbrella": a phone
         // action mixed with reasoning about its result → let the agent plan it.
         val hasPhoneAction = steps.any { it.command !is Command.Chat && it.command !is Command.Agentic }
@@ -103,7 +113,8 @@ class IntentParser(
 
     // ---------------------------------------------------------------- control
 
-    private val stopRx = rx("^(?:stop|stop it|stop that|stop everything|cancel|cancel it|cancel that|abort|never ?mind|forget it|ruko mat|bas|bas karo|band karo|rehne do|chhodo|leave it|quit that)$")
+    private val stopRx = rx("^(?:stop|stop it|stop that|stop everything|cancel|cancel it|cancel that|abort|never ?mind|forget it|ruko mat|bas|bas karo|band karo|rehne do|chhodo|leave it|quit that|" +
+        "nothing|nothing much|nothing really|nah|nope nothing|no thanks|no thank you|i'?m good|all good|go to sleep|sleep|go back to sleep|false alarm|sorry wrong (?:button|person)|ignore (?:that|it|me)|shut up|enough|that'?s enough|kuch nahi|kuchh nahi)$")
     private val waitRx = rx("^(?:wait|hold on|hold|one (?:sec|second|minute)|ek (?:second|minute|min)|ruko|ruk jao|thoda ruko|pause|pause it|pause that)$")
     private val resumeRx = rx("^(?:continue|resume|go on|carry on|keep going|proceed|go ahead|jari rakho|aage badho|chalu rakho|continue what you were doing|continue the task|carry on with it)$")
     private val wrongRx = rx("^(?:no|nope|wrong|that'?s wrong|that'?s not (?:what i meant|it|right)|not that|galat|galat hai|ye nahi|yeh nahi|nahi ye nahi)$")
@@ -628,7 +639,7 @@ class IntentParser(
     }
 
     private fun calls(c: String, ctx: String?): List<Command>? {
-        if (rx("^(?:end|cut|hang up|disconnect|drop)(?: the)?(?: call)?$|^hang up$|^call (?:kaato|kaat do|band karo|cut karo)$|^phone (?:kaato|rakho)$").matches(c))
+        if (rx("^(?:end|cut|hang up|disconnect|drop|put down)(?: the)?(?: call| phone)?$|^hang up$|^call (?:kaato|kaat do|band karo|cut karo)$|^phone (?:kaato|rakho)$").matches(c))
             return listOf(Command.EndCall)
         if (rx("^(?:open|show|launch)(?: the)? (?:dialer|dialler|dial ?pad|keypad|phone app)$|^dialer kholo$").matches(c))
             return listOf(Command.OpenApp("phone"))
@@ -1091,7 +1102,7 @@ class IntentParser(
         if (rx("^(?:read|show|what are|tell me)(?: me)? (?:my |the )?notes$|^notes (?:padho|dikhao|batao)$").matches(c)) return listOf(Command.ReadNotes)
         if (rx("^(?:clear|delete|remove|erase) (?:all )?(?:my |the )?notes$").matches(c)) return listOf(Command.ClearNotes)
         // Maths
-        rx("^(?:what(?:'s| is)|calculate|compute|how much is|kitna hai|kitne hote hain|solve)?\\s*([\\d\\s.+\\-*/x×÷%()^]+|[\\d.]+ ?% of [\\d.]+|[\\d.]+ (?:plus|minus|times|into|multiplied by|divided by|by|over|guna|aur|minus) [\\d.]+(?: (?:plus|minus|times|into|multiplied by|divided by|by|over) [\\d.]+)*)\\s*\\??$").matchEntire(c)?.let {
+        rx("^(?:what(?:'s| is)|calculate|compute|how much is|kitna hai|kitne hote hain|solve)?\\s*([\\d\\s.+\\-*/x×÷%()^]+|[\\d.]+ ?% of [\\d.]+|[\\d.]+ (?:plus|minus|times|into|multiplied by|divided by|by|over|guna|aur|minus) [\\d.]+(?: (?:plus|minus|times|into|multiplied by|divided by|by|over) [\\d.]+)*|[\\d.]+ ?(?:percent|per cent) of [\\d.]+|(?:the )?(?:square|cube) root of [\\d.]+|[\\d.]+ (?:squared|cubed)|[\\d.]+ (?:to the power of|raised to(?: the power of)?|power) [\\d.]+)\\s*\\??$").matchEntire(c)?.let {
             val e = it.groupValues[1].trim()
             if (e.any { ch -> ch.isDigit() } && (e.any { ch -> ch in "+-*/x×÷%^" } || e.contains(' '))) return listOf(Command.Calculate(e))
         }
@@ -1116,6 +1127,8 @@ class IntentParser(
     }
 
     private fun misc(c: String, ctx: String?): List<Command>? {
+        // "Remind me to buy milk" with no time: it goes on your task list (timed reminders were handled earlier).
+        rx("^remind me (?:to |about |that i (?:have|need) to )(.+)$").matchEntire(c)?.let { m -> return listOf(Command.AddTask(m.groupValues[1].trim())) }
         if (rx("^share(?: (?:it|this|that|the|is|ye|yeh))?(?: (?:video|reel|post|link|file|photo|page|song|short|screenshot|image|pic))?$|^(?:ise |isko |ye )?share karo$").matches(c)) return listOf(Command.Share)
         if (rx("^copy(?: (?:it|this|that|the (?:text|link|url|message|number|address)))?$|^copy karo$").matches(c)) return listOf(Command.Copy)
         if (rx("^paste(?: (?:it|this|that|the text))?(?: here)?$|^paste karo$").matches(c)) return listOf(Command.Paste)
@@ -1183,6 +1196,14 @@ class IntentParser(
         private val PAYLOAD_START = Regex("^\\s*(?:(?:please|pls|can you|could you|just|hey nexus)\\s+)*(?:type|write|send|comment|reply|message|text|note|post|likho)\\b|\\b(?:saying|that says)\\b", RegexOption.IGNORE_CASE)
         const val PREVIOUS_APP = "__previous_app__"
 
+        /** A side remark or interjection next to a real request: dropped when the request is understood. */
+        private val CONTEXT = Regex(
+            "^(?:(?:hey|hi|hello|yo|oh|ah|well|alright|all right|right|okay|ok|so|listen|look|actually|basically|jarvis|buddy|bro|dude|please|thanks|thank you|sorry|excuse me|yeah|yes|sure|cool|great|perfect|nice|hmm|um|uh|also|one more thing|quick question|real quick|do me a favou?r|i have a (?:request|favou?r))[\\s,.!]*)+$" +
+                "|^(?:it'?s|it is|its|i'?m|i am|i can'?t|i cannot|i couldn'?t|i don'?t|i do not|i have|i'?ve|i got|i need (?:some )?(?:light|help)|this is|that'?s|there'?s|the (?:room|screen|music|song|video|sound|phone|battery)|my (?:eyes|ears|phone|battery|head))\\b.{0,50}$",
+            RegexOption.IGNORE_CASE,
+        )
+        /** Commands people repeat on purpose: "next reel, next reel", "volume up, volume up". */
+        private val REPEATABLE = Regex("^(?:next|skip|previous|prev|back|go back|scroll|swipe|volume (?:up|down)|louder|quieter|brightness (?:up|down)|agla|pichla|peeche)\\b.*", RegexOption.IGNORE_CASE)
         private val REASONING = Regex("\\b(?:tell me (?:if|whether|what|how|about)|let me know|whether|summari[sz]e|should i|figure out|compare|decide|explain (?:it|this)|batao ki|bata do ki)\\b", RegexOption.IGNORE_CASE)
         private val QUESTION = Regex("^(?:what|who|whom|whose|why|how|when|where|which|is|are|am|was|were|(?:do|does|did) (?:you|i|we|they|he|she|it|my|your|u)|can|could|should|would|will|shall|may|might|tell me|explain|define|describe|give me|suggest|recommend|help me|plan|brainstorm|write me|make me|create|calculate|translate|kya|kaun|kaise|kyun|kyon|kab|kahan|kitna|kitne|batao|samjhao)\\b|\\b(?:kya hai|kaise hai|kya hota hai|ka matlab|kitni hai|kitna hai|kitne hai|kitne baje|kaun hai|kab hai|kahan hai|kyun hai)\\b")
         private val CONVERSATION = Regex("^(?:hi|hello|hey|hii+|yo|good (?:morning|afternoon|evening|night)|thanks|thank you|thank u|ok thanks|great|awesome|cool|nice|lol|haha|how are you|namaste|kaise ho|shukriya|dhanyavaad|i love you|you'?re (?:awesome|great|funny)|i'?m (?:bored|sad|happy|tired))\\b")
