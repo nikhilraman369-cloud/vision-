@@ -130,7 +130,15 @@ class Nexus(
     // ================================================================ input
 
     /** Entry point from voice/text UI. Control words act immediately, even mid-task. */
-    fun submit(utterance: String): Job = scope.launch { process(utterance) }
+    fun submit(utterance: String): Job = scope.launch {
+        try { process(utterance) }
+        catch (e: CancellationException) { throw e }
+        catch (e: Throwable) {
+            emit(NexusEvent.Error(e.message ?: e.toString()))
+            say("Sorry, $boss, something went wrong with that one (${e.javaClass.simpleName}). Try saying it another way.")
+            setState(AgentState.IDLE)
+        }
+    }
 
     suspend fun process(utterance: String) {
         val text = runCatching { vocab.correct(utterance.trim()) }.getOrDefault(utterance.trim())

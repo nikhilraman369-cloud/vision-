@@ -60,6 +60,14 @@ class SettingsActivity : AppCompatActivity() {
             jp.edit().putBoolean("jarvis_on", v).apply()
             if (v) ai.nexus.app.voice.NexusVoiceService.start(this) else ai.nexus.app.voice.NexusVoiceService.stop(this)
         }
+        val live = label("", 12.5f, Hud.CYAN)
+        jv.addView(live, Ui.matchWrap().apply { topMargin = dp(6) })
+        lifecycleScope.launch {
+            while (true) {
+                live.text = "● " + ai.nexus.app.voice.NexusVoiceService.diagnostics()
+                kotlinx.coroutines.delay(500)
+            }
+        }
         jv.toggle("Also with the screen off (uses a little more battery)", jp.getBoolean("listen_screen_off", true)) { v -> jp.edit().putBoolean("listen_screen_off", v).apply(); ai.nexus.app.voice.NexusVoiceService.restart(this) }
         jv.addView(label("Wake word sensitivity", 13f, Ui.MUTED), Ui.matchWrap().apply { topMargin = dp(8) })
         val sens = listOf("Strict (fewer false wakes)", "Balanced", "Eager (hears you from further)")
@@ -74,6 +82,17 @@ class SettingsActivity : AppCompatActivity() {
             }
         }, Ui.matchWrap())
         jv.toggle("Knock twice on the back to talk", jp.getBoolean("knock_on", true)) { v -> jp.edit().putBoolean("knock_on", v).apply() }
+        jv.addView(button("Calibrate knock (knock twice when asked)", Ui.BG) {
+            val svc = ai.nexus.app.voice.NexusVoiceService.instance
+            if (svc == null) { Toast.makeText(this, "Turn on \"Hey Jarvis\" first", Toast.LENGTH_LONG).show(); return@button }
+            val d = android.app.AlertDialog.Builder(this).setTitle("Calibrate knock").setMessage("Knock twice on the back of your phone, like you'd knock on a door. Now.").setCancelable(false).show()
+            svc.calibrateKnock { strength ->
+                d.dismiss()
+                val msg = if (strength >= 1.2f) "Done. Your knocks measure ${"%.1f".format(strength)}. Jarvis now triggers at ${"%.1f".format(strength * 0.55f)}. Knock twice to try it."
+                    else "I barely felt that (${"%.1f".format(strength)}). Knock a little harder, with the phone in your hand or on a table, and try again."
+                android.app.AlertDialog.Builder(this).setTitle("Calibrate knock").setMessage(msg).setPositiveButton("OK", null).show()
+            }
+        }, Ui.matchWrap().apply { topMargin = dp(4) })
         jv.toggle("Wave to skip a song, hold to pause", jp.getBoolean("wave_on", true)) { v -> jp.edit().putBoolean("wave_on", v).apply() }
         jv.toggle("Name alert in my earbuds", jp.getBoolean("name_alert_on", true)) { v -> jp.edit().putBoolean("name_alert_on", v).apply(); ai.nexus.app.voice.NexusVoiceService.restart(this) }
         val alertName = jv.field("Name to listen for (default: your first name)", jp.getString("alert_name", null))

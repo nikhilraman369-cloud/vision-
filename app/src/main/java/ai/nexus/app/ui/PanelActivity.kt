@@ -256,7 +256,7 @@ class PanelActivity : AppCompatActivity() {
             addView(label("Say: " + sk.triggers.joinToString("  |  "), 12.5f))
             addView(label("${sk.steps.size} steps · ${sk.successRate}% success (${sk.successes}✓ ${sk.failures}✗) · v${sk.version}" + (sk.app?.let { " · $it" } ?: ""), 12f, Ui.MUTED))
             actions(
-                "Run" to { app.ask(sk.triggers.first().replace(Regex("\\{\\w+}"), "")); finish() },
+                "Run" to { app.ask(sk.triggers.first().replace(Regex("\\{\\w+\\}"), "")); finish() },
                 "Re-teach" to { app.nexus.teach(sk.triggers.first()); finish() },
                 "Triggers" to { dialog("Trigger phrases (comma separated, {name} = slot)", listOf("Triggers" to sk.triggers.joinToString(", "))) { (t) -> app.life.store.updateSkill(sk.id) { it.copy(triggers = t.split(",").map { x -> x.trim() }.filter { x -> x.isNotBlank() }) }; refresh() } },
                 (if (sk.enabled) "Disable" else "Enable") to { app.life.store.updateSkill(sk.id) { it.copy(enabled = !it.enabled) }; refresh() },

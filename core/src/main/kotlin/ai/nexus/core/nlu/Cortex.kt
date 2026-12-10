@@ -146,7 +146,7 @@ class Cortex {
         private val STOP = setOf("the", "a", "an", "to", "on", "in", "of", "my", "me", "and", "is", "it", "for", "with", "at", "i", "you", "please", "now", "so", "just", "that", "this")
         fun isSlot(t: String) = t.length >= 3 && t.startsWith("{") && t.endsWith("}")
         private fun slotNo(t: String) = if (isSlot(t)) t.substring(1, t.length - 1).toIntOrNull() else null
-        fun tokens(s: String): List<String> = Regex("\\{\\d+}|[^\\s]+").findAll(
+        fun tokens(s: String): List<String> = Regex("\\{\\d+\\}|[^\\s]+").findAll(
             s.lowercase().replace(Regex("[^a-z0-9{}'\\s]"), " ").replace(Regex("\\s+"), " ").trim(),
         ).map { it.value }.toList()
     }

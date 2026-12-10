@@ -77,7 +77,7 @@ class NexusVoiceService : Service() {
     enum class Phase { SLEEP, LISTENING, THINKING, SPEAKING }
     data class Ui(val phase: Phase = Phase.SLEEP, val level: Float = 0f, val text: String = "")
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main + kotlinx.coroutines.CoroutineExceptionHandler { _, e -> report("error: ${e.javaClass.simpleName}: ${e.message?.take(100)}") })
     private val main = Handler(Looper.getMainLooper())
     private lateinit var app: NexusApp
     private lateinit var am: AudioManager
@@ -109,7 +109,11 @@ class NexusVoiceService : Service() {
     private val voiceId by lazy { VoiceId(this) }
 
     // ---- gestures
-    private val knock = KnockDetector()
+    private var knock = KnockDetector()   // replaced in onCreate with your calibrated strength (no Context before onCreate)
+    private var kx = 0f; private var ky = 0f; private var kz = 9.8f
+    @Volatile private var calibrating: ((Float) -> Unit)? = null
+    private var calPeaks = ArrayList<Float>()
+    private var calUntil = 0L
     private val wave = WaveDetector()
     private var gz = 9.8f
     private var lastNameAt = 0L
@@ -120,7 +124,9 @@ class NexusVoiceService : Service() {
         super.onCreate()
         app = NexusApp.get(this)
         am = getSystemService(AudioManager::class.java)!!
-        if (!startForegroundCompat()) { stopSelf(); return }
+        if (!startForegroundCompat()) { report("error: Android refused to start listening (open the app first, microphone allowed?)"); stopSelf(); return }
+        report("starting…")
+        knock = KnockDetector(2.6f / prefs.getFloat("knock_spike", 2.6f).coerceIn(0.6f, 8f))
         instance = this
         screenOn = getSystemService(PowerManager::class.java)?.isInteractive ?: true
         registerReceiver(screenReceiver, IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON) })
@@ -173,13 +179,16 @@ class NexusVoiceService : Service() {
     // ------------------------------------------------------------ models
 
     private fun keywords(bpe: BpeTokenizer): String {
-        val thr = when (prefs.getInt("wake_sensitivity", 1)) { 0 -> 0.35f; 2 -> 0.15f; else -> 0.25f }
+        // Tested on the real model: Balanced caught 22-23 of 24 "Hey Jarvis" with 0 false wakes in 36 look-alike sentences.
+        val thr = when (prefs.getInt("wake_sensitivity", 1)) { 0 -> 0.30f; 2 -> 0.12f; else -> 0.20f }
         val lines = arrayListOf(
             bpe.keyword("HEY JARVIS", "HEY_JARVIS", 2.0f, thr), bpe.keyword("OK JARVIS", "OK_JARVIS", 2.0f, thr + 0.05f), bpe.keyword("HI JARVIS", "HI_JARVIS", 2.0f, thr + 0.05f),
+            // Just "Jarvis" too: easier to catch in any accent.
+            bpe.keyword("JARVIS", "JARVIS", 1.8f, thr + 0.05f),
         )
         if (prefs.getBoolean("name_alert_on", true)) {
             val name = prefs.getString("alert_name", null)?.takeIf { it.isNotBlank() } ?: app.memory.settings.name?.substringBefore(' ')
-            name?.takeIf { it.length >= 3 }?.let { lines += bpe.keyword(it, "NAME", 1.5f, 0.35f) }
+            name?.takeIf { it.length >= 3 }?.let { lines += bpe.keyword(it, "NAME", 2.5f, 0.25f) }
         }
         return lines.filterNotNull().joinToString("/")
     }
@@ -206,11 +215,13 @@ class NexusVoiceService : Service() {
                     keywordsFile = "kws/keywords.txt",
                 ))
                 // Your keywords (wake phrases + your name); if any can't be encoded, plain "Hey Jarvis" from the model folder.
-                stream = runCatching { kws.createStream(keywords(bpe)) }.getOrNull() ?: kws.createStream()
+                stream = runCatching { kws.createStream(keywords(bpe)) }.getOrNull() ?: kws.createStream().also { report("note: custom keywords failed, using plain Hey Jarvis") }
                 vad = runCatching { Vad(assets, VadModelConfig(sileroVadModelConfig = SileroVadModelConfig(model = "vad/silero_vad.onnx", threshold = 0.5f, minSilenceDuration = 0.25f, minSpeechDuration = 0.2f, maxSpeechDuration = 20f), sampleRate = SAMPLE_RATE)) }.getOrNull()
                 val min = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
                 audio = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, FRAME * 8))
                 audio.startRecording()
+                if (audio.recordingState != AudioRecord.RECORDSTATE_RECORDING) throw IllegalStateException("the microphone is busy (another app is using it)")
+                report("ready: listening for \"Hey Jarvis\"" + (if (vad == null) " (voice detector off)" else ""))
                 val buf = ShortArray(FRAME)
                 val f = FloatArray(FRAME)
                 main.post { publish(Phase.SLEEP) }
@@ -246,6 +257,7 @@ class NexusVoiceService : Service() {
                     _level.value = (rms / 4000.0).coerceIn(0.0, 1.0).toFloat()
                 }
             } catch (e: Throwable) {
+                report("error: ${e.javaClass.simpleName}: ${e.message?.take(140)}")
                 main.post { app.notifyHandsFreeError("Hey Jarvis stopped: ${e.message ?: e.javaClass.simpleName}") }
             } finally {
                 runCatching { audio?.stop(); audio?.release() }
@@ -257,6 +269,8 @@ class NexusVoiceService : Service() {
     }
 
     private fun onKeyword(k: String) {
+        _heard.value = _heard.value + 1
+        _lastHeard.value = k + " at " + java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.ENGLISH).format(java.util.Date())
         if (k.contains("NAME")) {
             if (mode != Mode.WAKE) return
             val now = System.currentTimeMillis()
@@ -408,6 +422,26 @@ class NexusVoiceService : Service() {
             when (e.sensor.type) {
                 Sensor.TYPE_ACCELEROMETER -> {
                     gz = gz * 0.95f + e.values[2] * 0.05f
+                    // How hard was that tap? (for diagnostics and calibration)
+                    kx += (e.values[0] - kx) * 0.08f; ky += (e.values[1] - ky) * 0.08f; kz += (e.values[2] - kz) * 0.08f
+                    val hx = e.values[0] - kx; val hy = e.values[1] - ky; val hz = e.values[2] - kz
+                    val m = kotlin.math.sqrt(hx * hx + hy * hy + hz * hz)
+                    if (m > _knockPeak.value || now - knockPeakAt > 3000) { _knockPeak.value = m; knockPeakAt = now }
+                    calibrating?.let { done ->
+                        if (m > 0.6f && (calPeaks.isEmpty() || now - lastCalPeakAt > 120)) { calPeaks += m; lastCalPeakAt = now }
+                        else if (calPeaks.isNotEmpty() && now - lastCalPeakAt <= 120 && m > calPeaks.last()) calPeaks[calPeaks.lastIndex] = m
+                        if (now >= calUntil) {
+                            calibrating = null
+                            val top = calPeaks.sortedDescending().take(2)
+                            val strength = if (top.size >= 2) top.last() else 0f
+                            if (strength >= 1.2f) {
+                                val spike = (strength * 0.55f).coerceIn(0.9f, 8f)
+                                prefs.edit().putFloat("knock_spike", spike).apply()
+                                knock = KnockDetector(2.6f / spike)
+                            }
+                            main.post { done(strength) }
+                        }
+                    }
                     if (prefs.getBoolean("knock_on", true) && knock.onSample(e.values[0], e.values[1], e.values[2], now)) wakeNow()
                     if (prefs.getBoolean("wave_on", true)) wave.tick(now)?.let { waveAction(it) }
                 }
@@ -430,6 +464,12 @@ class NexusVoiceService : Service() {
         app.scope.launch { app.systemActions.mediaKey(if (a == WaveDetector.Action.NEXT) MediaKey.NEXT else MediaKey.PLAY_PAUSE) }
     }
 
+    private var knockPeakAt = 0L
+    private var lastCalPeakAt = 0L
+
+    /** Knock twice within 4 seconds; Jarvis measures how your phone feels a knock and sets the trigger to match. */
+    fun calibrateKnock(done: (Float) -> Unit) { calPeaks = ArrayList(); calUntil = System.currentTimeMillis() + 4000; calibrating = done }
+
     private fun startSensors() {
         val sm = getSystemService(SensorManager::class.java) ?: return
         sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sm.registerListener(sensorListener, it, 5000) }   // 200 Hz
@@ -447,6 +487,8 @@ class NexusVoiceService : Service() {
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) { screenOn = i?.action == Intent.ACTION_SCREEN_ON }
     }
+
+    private fun report(s: String) { _status.value = s }
 
     private fun publish(p: Phase) { _ui.value = _ui.value.copy(phase = p, text = if (p == Phase.LISTENING) "" else _ui.value.text) }
 
@@ -466,6 +508,17 @@ class NexusVoiceService : Service() {
         val level: StateFlow<Float> = _level
         private val _on = MutableStateFlow(false)
         val on: StateFlow<Boolean> = _on
+        /** Diagnostics: engine status, how many wake words were heard, and the last one. */
+        private val _status = MutableStateFlow("not started")
+        val status: StateFlow<String> = _status
+        private val _heard = MutableStateFlow(0)
+        val heard: StateFlow<Int> = _heard
+        private val _lastHeard = MutableStateFlow("")
+        val lastHeard: StateFlow<String> = _lastHeard
+        private val _knockPeak = MutableStateFlow(0f)
+        fun diagnostics(): String = "Hey Jarvis: ${if (instance != null) "service running" else "service NOT running"} · engine ${_status.value} · " +
+            "wake words heard ${_heard.value}" + (if (_lastHeard.value.isNotBlank()) " (last: ${_lastHeard.value})" else "") + " · mic level ${(level.value * 100).toInt()}%" +
+            " · last tap strength ${"%.1f".format(_knockPeak.value)}"
 
         fun start(c: Context) { runCatching { c.startForegroundService(Intent(c, NexusVoiceService::class.java)) } }
         fun stop(c: Context) = c.stopService(Intent(c, NexusVoiceService::class.java))

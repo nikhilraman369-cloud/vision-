@@ -63,6 +63,7 @@ class NexusCoreView(context: Context) : View(context) {
     override fun onDraw(c: Canvas) {
         val t = (now() - start) / 1000f
         val w = width.toFloat(); val h = height.toFloat()
+        if (w < 8f || h < 8f) { postInvalidateOnAnimation(); return }   // not laid out yet: gradients need a real size
         val cx = w / 2; val cy = h / 2
         val base = min(w, h) * 0.22f
         val (a, b) = palette().let { it[0] to it[1] }

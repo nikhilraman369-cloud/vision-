@@ -130,7 +130,7 @@ object SkillMatcher {
     private fun patternRx(trigger: String): Regex {
         val pieces = ArrayList<String>()
         var last = 0
-        for (m in Regex("\\{(\\w+)}").findAll(trigger)) {
+        for (m in Regex("\\{(\\w+)\\}").findAll(trigger)) {
             Fuzzy.normalize(trigger.substring(last, m.range.first)).split(' ').filter { it.isNotBlank() }.forEach { pieces += Regex.escape(it) }
             pieces += "(.+?)"
             last = m.range.last + 1
@@ -143,7 +143,7 @@ object SkillMatcher {
         val t = Fuzzy.normalize(text)
         var best: Hit? = null
         for (s in skills.filter { it.enabled }) for (trig in s.triggers) {
-            val names = Regex("\\{(\\w+)}").findAll(trig).map { it.groupValues[1] }.toList()
+            val names = Regex("\\{(\\w+)\\}").findAll(trig).map { it.groupValues[1] }.toList()
             if (names.isEmpty()) {
                 val sim = Fuzzy.similarity(t, trig)
                 if (sim >= 0.86 && (best == null || sim > best.score)) best = Hit(s, emptyMap(), sim)

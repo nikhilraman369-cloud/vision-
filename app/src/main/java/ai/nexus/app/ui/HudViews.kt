@@ -25,6 +25,7 @@ class HudBackground(context: Context) : View(context) {
     init { setLayerType(LAYER_TYPE_HARDWARE, null) }
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+        if (w <= 0 || h <= 0) return
         parts.clear()
         repeat(70) { parts += P(Random.nextFloat() * w, Random.nextFloat() * h, 0.6f + Random.nextFloat() * 1.8f, 4f + Random.nextFloat() * 14f, Random.nextFloat() * 6f) }
         vignette.shader = RadialGradient(w / 2f, h * 0.38f, maxOf(w, h) * 0.85f, intArrayOf(0x00000000, 0x00000000, 0xE6000000.toInt()), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)

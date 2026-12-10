@@ -27,7 +27,12 @@ data class ChatLine(val fromUser: Boolean, val text: String, val detail: Boolean
 
 /** Owns the single NEXUS instance shared by the app screen, the bubble and voice. */
 class NexusApp : Application() {
-    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    /** Safety net: an error in any background job is logged and shown, never allowed to close the app. */
+    private val guard = kotlinx.coroutines.CoroutineExceptionHandler { _, e ->
+        runCatching { File(filesDir, "crash.txt").appendText("${java.util.Date()} [coroutine] ${e.stackTraceToString().take(4000)}\n\n") }
+        runCatching { android.os.Handler(android.os.Looper.getMainLooper()).post { add(ChatLine(false, "⚠ Something went wrong (${e.javaClass.simpleName}: ${e.message?.take(120)}). I logged it; carry on.", detail = true)) } }
+    }
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + guard)
     lateinit var memory: LongTermMemory
     lateinit var life: ai.nexus.core.life.LifeEngine
     lateinit var systemActions: AndroidSystemActions

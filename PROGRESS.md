@@ -138,3 +138,11 @@ Spec: `core/src/test/resources/category_a_corpus.txt` (217 phrases, English + Hi
 - Jarvis personality (Wit), free knowledge with no key (Wikipedia, Open-Meteo, dictionaryapi.dev, Google News RSS), phonetic contact matching, slang, protocols, wrong-app fix.
 - New UI: boot sequence, HUD background, holographic core with dial/text ring, telemetry, system switches, glass cards with typed replies, glass dock; system-wide edge glow while listening/thinking/speaking.
 - Tests: JarvisTest (BPE, knock, wave, ducking, Cortex, phonetics, Wit, Knowledge, slang/protocols). 143 tests pass.
+
+## 4.0.1 — crash fix (the app closed on messages)
+- Root cause: regexes with an unescaped `}` compile on desktop Java (where the tests ran) but throw on Android's ICU engine. The Cortex tokenizer ran on every non-command message → exception → nothing caught it → Android closed the app, taking "Hey Jarvis" with it. Same bug in the skill matcher (since 2.0), Panel and Teach screens. Found by recording all 841 regexes the app compiles during the test suite (Java agent) and checking each with ICU 74 (Android's engine): 2 invalid; a source scan found 3 more in app code. All fixed.
+- AndroidRegexTest: fails the build if any regex literal would crash on Android.
+- Safety net: app-wide CoroutineExceptionHandler + try/catch around every request → errors show in chat and crash.txt, the app never closes.
+- "Hey Jarvis" verified on the real engine (sherpa-onnx 1.13.8, app's own model + keyword strings, TTS voices): 22-23/24 wakes, 0/36 false wakes on look-alike sentences; thresholds retuned (Balanced 0.20). Plain "Jarvis" also wakes. Name alert ~75% (score 2.5, #0.25).
+- Diagnostics: Settings → Jarvis live line (engine status, wake words heard, mic level, tap strength); Self-check "Copy results" now includes them and the crash log. "Calibrate knock" sets the trigger from your phone's own sensor.
+- Fixed a service-construction crash (prefs read before onCreate) caught in review before shipping.

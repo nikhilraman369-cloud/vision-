@@ -120,7 +120,7 @@ class TeachActivity : AppCompatActivity() {
         val last = sk.lastUsedMs?.let { "used " + SimpleDateFormat("d MMM", Locale.ENGLISH).format(Date(it)) } ?: "not used yet"
         addView(label("${sk.steps.size} steps · ${sk.successRate}% worked · $last" + (if (sk.weak) " · ⚠ often fails, re-teach it" else ""), 11.5f, Ui.MUTED))
         actions(
-            "▶ Run" to { app.ask(sk.triggers.first().replace(Regex("\\s*\\{\\w+}"), "").trim()); finish() },
+            "▶ Run" to { app.ask(sk.triggers.first().replace(Regex("\\s*\\{\\w+\\}"), "").trim()); finish() },
             "Rename" to { prompt("Rename", sk.name) { n -> app.life.store.updateSkill(sk.id) { it.copy(name = n) }; refresh() } },
             "Phrases" to { prompt("Ways to say it (comma separated; {name} {message} are fill-ins)", sk.triggers.joinToString(", ")) { t ->
                 val list = t.split(",").map { it.trim() }.filter { it.isNotBlank() }

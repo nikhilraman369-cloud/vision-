@@ -67,7 +67,8 @@ class TaskCheckActivity : AppCompatActivity() {
             val r = ArrayList<Triple<String, Boolean, String>>()
             val acc = NexusAccessibilityService.instance != null || (Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: "")
                 .contains(ComponentName(this@TaskCheckActivity, NexusAccessibilityService::class.java).flattenToString())
-            r += Triple("\"Hey Jarvis\" listening", ai.nexus.app.voice.NexusVoiceService.instance != null, "Turn it on: Settings → Jarvis → Listen for \"Hey Jarvis\" (needs the microphone).")
+            r += Triple("\"Hey Jarvis\" listening", ai.nexus.app.voice.NexusVoiceService.instance != null && ai.nexus.app.voice.NexusVoiceService.status.value.startsWith("ready"),
+                "Engine: ${ai.nexus.app.voice.NexusVoiceService.status.value}. Turn it on in Settings → Jarvis (needs the microphone).")
             r += Triple("Jarvis knows your voice (auto-duck)", ai.nexus.app.voice.VoiceId(this@TaskCheckActivity).enrolled(), "Settings → Jarvis → Teach Jarvis my voice.")
             r += Triple("Screen control (Accessibility)", acc, if (acc) "On" else "Needed to type and tap in apps. Fix: Permissions → Accessibility → NEXUS.")
             r += Triple("Display over other apps", Settings.canDrawOverlays(this@TaskCheckActivity), "Needed so NEXUS can open apps from the bubble.")
@@ -198,7 +199,9 @@ class TaskCheckActivity : AppCompatActivity() {
 
     private fun copy() {
         val text = "NEXUS Category A self-check (${android.os.Build.MODEL}, Android ${android.os.Build.VERSION.RELEASE}, NEXUS ${runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull()})\n" +
-            results.joinToString("\n") { (n, ok, d) -> "${if (ok) "OK  " else "FAIL"}  $n" + if (!ok || d.startsWith("Works") || d.endsWith("directly")) " — $d" else "" }
+            results.joinToString("\n") { (n, ok, d) -> "${if (ok) "OK  " else "FAIL"}  $n" + if (!ok || d.startsWith("Works") || d.endsWith("directly")) " — $d" else "" } +
+            "\n\n" + ai.nexus.app.voice.NexusVoiceService.diagnostics() +
+            (java.io.File(filesDir, "crash.txt").takeIf { it.exists() }?.readText()?.takeLast(3500)?.let { "\n\n--- crash log (latest) ---\n$it" } ?: "\n\nNo crashes logged.")
         getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(android.content.ClipData.newPlainText("NEXUS check", text))
         Toast.makeText(this, "Copied — paste it in the chat", Toast.LENGTH_SHORT).show()
     }
