@@ -11,8 +11,8 @@ android {
         applicationId = "ai.nexus.app"
         minSdk = 28
         targetSdk = 35
-        versionCode = 45
-        versionName = "4.1.3"
+        versionCode = 46
+        versionName = "4.1.4"
         // The on-device brain ships native code; arm64 covers every modern phone and keeps the APK small.
         ndk { abiFilters += setOf("arm64-v8a") }
     }
@@ -71,4 +71,6 @@ dependencies {
     // "Hey Jarvis", voice activity and voice recognition run on sherpa-onnx (fetched by CI with the voice runtime).
     // Unpacks offline voice packs (.tar.bz2). The neural voice runtime (sherpa-onnx) is fetched by CI.
     implementation("org.apache.commons:commons-compress:1.27.1")
+    // On-device LLM runtime for the brain speed test (models are downloaded on the phone, not bundled).
+    implementation("com.google.mediapipe:tasks-genai:0.10.27")
 }

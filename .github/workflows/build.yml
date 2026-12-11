@@ -87,6 +87,12 @@ jobs:
           name: nexus-debug-apk
           path: nexus.apk
 
+      # The free phone brains the app's speed test offers, checked today (not gated, really downloadable).
+      - name: Find phone brain models
+        run: |
+          python3 ci/brain_models.py || echo '{"models": []}' > brain_models.json
+          cat brain_models.json
+
       # Publishes the APK at a fixed, easy link:
       # https://github.com/<owner>/<repo>/releases/latest/download/nexus.apk
       - name: Publish download
@@ -99,7 +105,9 @@ jobs:
             Built from commit ${{ github.sha }}.
             Voice runtime: ${{ env.VOICE_RUNTIME }}
             Signing: ${{ env.SIGNING }}
-          files: nexus.apk
+          files: |
+            nexus.apk
+            brain_models.json
           make_latest: true
           prerelease: false
 

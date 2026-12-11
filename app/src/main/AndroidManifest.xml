@@ -103,6 +103,7 @@
         <activity android:name=".ui.MemoryActivity" android:exported="false" android:label="NEXUS memory" />
         <activity android:name=".ui.RoutinesActivity" android:exported="false" android:label="Routines" />
         <activity android:name=".ui.HelpActivity" android:exported="false" android:label="What can I say?" />
+        <activity android:name=".ui.BrainTestActivity" android:exported="false" android:label="Brain speed test" android:screenOrientation="portrait" />
         <activity android:name=".ui.TaskCheckActivity" android:exported="false" android:label="Self-check" />
         <receiver android:name=".service.CallStateReceiver" android:exported="true">
             <intent-filter><action android:name="android.intent.action.PHONE_STATE" /></intent-filter>

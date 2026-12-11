@@ -98,6 +98,10 @@ class SettingsActivity : AppCompatActivity() {
         eb.toggle("Announce who's calling", jp.getBoolean("announce_calls", true)) { v -> jp.edit().putBoolean("announce_calls", v).apply() }
         eb.toggle("Quick briefing when I put them in", jp.getBoolean("earbuds_briefing", true)) { v -> jp.edit().putBoolean("earbuds_briefing", v).apply() }
 
+        // ---- Phone brain (test before building it in)
+        val brain = card("🧠  Phone brain (test)", "A free AI brain that runs on the phone, offline. First we measure how fast it is on your phone.")
+        brain.addView(button("Run brain speed test →", Ui.BG) { startActivity(Intent(this, BrainTestActivity::class.java)) }, Ui.matchWrap().apply { topMargin = dp(8) })
+
         // ---- Voice
         val voice = card("🔊  Voice")
         voice.toggle("Speak replies", s.speakResponses) { v -> update { it.copy(speakResponses = v) } }
