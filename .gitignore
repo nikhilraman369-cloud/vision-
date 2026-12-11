@@ -11,3 +11,6 @@ app/src/main/java/com/k2fsa/
 app/src/main/jniLibs/
 __pycache__/
 *.pyc
+
+# Jarvis's built-in voice is downloaded by CI (see .github/workflows/build.yml), never committed.
+app/src/main/assets/jarvis-voice/

@@ -30,7 +30,7 @@ class RoutinesActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         val box = vbox(16).apply { setBackgroundColor(Ui.BG) }
         box.addView(label("Routines", 22f, bold = true))
-        box.addView(label("Teach NEXUS your daily tasks once, then just say the name.\n\n• Type it: tap New routine and write each step on its own line.\n• Show it: say \"watch me\", do the task, then say \"done, call it <name>\".", 13.5f, Ui.MUTED))
+        box.addView(label("Teach Jarvis your daily tasks once, then just say the name.\n\n• Type it: tap New routine and write each step on its own line.\n• Show it: say \"watch me\", do the task, then say \"done, call it <name>\".", 13.5f, Ui.MUTED))
         box.addView(button("＋ New routine") { create() }, Ui.matchWrap().apply { topMargin = dp(12) })
         box.addView(button("Teach by showing (watch me)", Ui.CARD) {
             app.ask("watch me"); Toast.makeText(this, "Do the task now. Then tap the bubble and say: done, call it …", Toast.LENGTH_LONG).show(); finish()

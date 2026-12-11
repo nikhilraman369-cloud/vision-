@@ -67,6 +67,8 @@ class BrainBench(private val context: Context) {
     suspend fun download(c: Candidate, progress: (Int) -> Unit) = withContext(Dispatchers.IO) {
         val f = fileFor(c)
         if (f.exists() && f.length() > c.bytes) f.delete()
+        // Check the space first: a 1.6 GB download that fills the phone at 90% helps nobody.
+        ai.nexus.app.util.Downloader.requireSpace(f.parentFile ?: context.filesDir, c.bytes - (if (f.exists()) f.length() else 0L))
         var tries = 0
         while (f.length() < c.bytes) {
             coroutineContext.ensureActive()
@@ -75,6 +77,7 @@ class BrainBench(private val context: Context) {
                 val conn = open(c.url).apply { if (have > 0) setRequestProperty("Range", "bytes=$have-") }
                 val code = conn.responseCode
                 if (code !in listOf(200, 206)) throw IllegalStateException("download refused (HTTP $code)")
+                if (conn.contentType?.startsWith("text/html") == true) throw IllegalStateException("the network sent a web page instead of the file (a Wi-Fi sign-in page?)")
                 val append = code == 206
                 RandomAccessFile(f, "rw").use { out ->
                     if (append) out.seek(have) else out.setLength(0)
@@ -91,7 +94,7 @@ class BrainBench(private val context: Context) {
                         }
                     }
                 }
-            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            } catch (e: CancellationException) { throw e } catch (e: ai.nexus.app.util.Downloader.NotEnoughSpace) { throw e } catch (e: Exception) {
                 if (++tries > 5) throw IllegalStateException("download kept failing: ${e.message}")
                 Thread.sleep(2000L * tries)
             }
@@ -209,11 +212,11 @@ class BrainBench(private val context: Context) {
         repeat(6) {
             val c = (u.openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false; connectTimeout = 20_000; readTimeout = 60_000
-                setRequestProperty("User-Agent", "NEXUS-brain-test")
+                setRequestProperty("User-Agent", "Jarvis-brain-test")
             }
             val code = c.responseCode
             if (code in 300..399) { u = URL(u, c.getHeaderField("Location")); c.disconnect() } else return (u.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 20_000; readTimeout = 60_000; setRequestProperty("User-Agent", "NEXUS-brain-test")
+                connectTimeout = 20_000; readTimeout = 60_000; setRequestProperty("User-Agent", "Jarvis-brain-test")
             }.also { c.disconnect() }
         }
         throw IllegalStateException("too many redirects")
@@ -241,7 +244,7 @@ class BrainBench(private val context: Context) {
 
         /** Plain-text report to copy back to Claude. */
         fun report(results: List<Result>, phone: String): String = buildString {
-            append("NEXUS brain speed test · ").append(phone).append('\n')
+            append("Jarvis brain speed test · ").append(phone).append('\n')
             for (r in results) {
                 append("\n== ").append(r.model.title).append(" · ").append(r.backend).append(" · ").append("%.2f GB".format(r.model.bytes / 1e9)).append('\n')
                 if (r.error != null && r.answers.isEmpty()) { append("ERROR: ").append(r.error).append('\n'); continue }

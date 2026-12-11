@@ -102,7 +102,15 @@ class EdgeGlow(private val context: Context) {
             Mode.OFF -> intArrayOf(Color.TRANSPARENT, Color.TRANSPARENT)
         }
 
+        // Built once per colour scheme and size, rotated with a matrix: nothing is allocated while drawing.
+        private var sweep: SweepGradient? = null
+        private var sweepKey = ""
+        private val rot = android.graphics.Matrix()
+        private val dpx = context.resources.displayMetrics.density
+        private val blur = BlurMaskFilter(dpx * 18, BlurMaskFilter.Blur.NORMAL)
+
         override fun onDraw(c: Canvas) {
+            if (mode == Mode.OFF) return // hidden: no frames at all
             val t = (System.nanoTime() - start) / 1e9f
             val w = width.toFloat(); val h = height.toFloat()
             val speed = when (mode) { Mode.THINKING -> 220f; Mode.SPEAKING -> 120f; else -> 80f }
@@ -112,18 +120,19 @@ class EdgeGlow(private val context: Context) {
                 Mode.SPEAKING -> 0.6f + 0.4f * sin(t * 6f) + level
                 Mode.OFF -> 0f
             }.coerceIn(0.2f, 2.2f)
-            val sweep = SweepGradient(w / 2, h / 2, colors(), null)
-            val m = android.graphics.Matrix(); m.setRotate((t * speed) % 360f, w / 2, h / 2); sweep.setLocalMatrix(m)
+            val key = "$mode/${width}x$height"
+            val sw = sweep?.takeIf { sweepKey == key } ?: SweepGradient(w / 2, h / 2, colors(), null).also { sweep = it; sweepKey = key }
+            rot.setRotate((t * speed) % 360f, w / 2, h / 2); sw.setLocalMatrix(rot)
             // Wide soft halo + thin bright core.
-            val dp = resources.displayMetrics.density
-            soft.shader = sweep; soft.strokeWidth = dp * (10f + 14f * pulse); soft.alpha = (110 * pulse.coerceAtMost(1.2f)).toInt().coerceIn(40, 170)
-            soft.maskFilter = BlurMaskFilter(dp * 18, BlurMaskFilter.Blur.NORMAL)
+            val dp = dpx
+            soft.shader = sw; soft.strokeWidth = dp * (10f + 14f * pulse); soft.alpha = (110 * pulse.coerceAtMost(1.2f)).toInt().coerceIn(40, 170)
+            soft.maskFilter = blur
             rect.set(0f, 0f, w, h)
             c.drawRoundRect(rect, radius, radius, soft)
-            paint.shader = sweep; paint.strokeWidth = dp * (2.5f + 2.5f * pulse); paint.alpha = 255
+            paint.shader = sw; paint.strokeWidth = dp * (2.5f + 2.5f * pulse); paint.alpha = 255
             rect.set(dp, dp, w - dp, h - dp)
             c.drawRoundRect(rect, radius, radius, paint)
-            postInvalidateOnAnimation()
+            postInvalidateDelayed(16) // ~60 fps, not the screen's 120: same look, half the work
         }
     }
 }

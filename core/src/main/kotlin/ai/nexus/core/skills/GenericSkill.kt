@@ -23,7 +23,7 @@ class GenericSkill : AppSkill {
 
     override suspend fun handle(cmd: Command, env: SkillEnv): Outcome? {
         val ops = env.ops
-        val s = ops.current() ?: return Outcome.Failed("I can't see the screen. Is the NEXUS accessibility service turned on?")
+        val s = ops.current() ?: return Outcome.Failed("I can't see the screen. Is the Jarvis accessibility service turned on?")
         val f = ElementFinder(s)
         return when (cmd) {
             is Command.Navigate -> {

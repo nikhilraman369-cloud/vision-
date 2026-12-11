@@ -96,7 +96,7 @@ class ScreenMemory(private val keepDays: Int = 7, private val maxEntries: Int = 
         val since = dayOffset?.let { Everyday.dayStart(now, it) }
         val until = dayOffset?.let { Everyday.dayStart(now, it + 1) }
         val hits = search(query.orEmpty(), now, since, until)
-        if (hits.isEmpty()) return "I don't remember seeing \"${query.orEmpty().trim()}\"" + (if (dayOffset == -1) " yesterday." else " in the last week.") + " Rewind only keeps what was on your screen while NEXUS was running."
+        if (hits.isEmpty()) return "I don't remember seeing \"${query.orEmpty().trim()}\"" + (if (dayOffset == -1) " yesterday." else " in the last week.") + " Rewind only keeps what was on your screen while Jarvis was running."
         val top = hits.first()
         val more = hits.drop(1).map { it.seen.app }.distinct().filter { it != top.seen.app }
         return "You saw it in ${top.seen.app} ${ago(now, top.seen.timeMs)}: \"${top.line.take(220)}\"." + (if (more.isNotEmpty()) " Also in ${more.take(2).joinToString(" and ")}." else "")

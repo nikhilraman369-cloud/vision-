@@ -33,6 +33,8 @@ class JarvisBrain(private val context: Context, private val scope: CoroutineScop
         data object Loading : State
         data class Ready(val backend: String, val loadMs: Long) : State
         data object Off : State
+        /** Unloaded for now because the phone was short of memory or hot; it reloads on the next wake. */
+        data class Resting(val why: String) : State
         data class Error(val message: String) : State
     }
 
@@ -79,6 +81,16 @@ class JarvisBrain(private val context: Context, private val scope: CoroutineScop
     }
 
     fun stopDownload() { job?.cancel(); job = null; _state.value = State.NotDownloaded }
+
+    val loaded: Boolean get() = llm != null
+
+    /** Frees the brain's memory for now (low memory, hot phone); [start] brings it back. */
+    fun rest(why: String) {
+        if (llm == null && _state.value !is State.Loading) return
+        job?.cancel(); job = null
+        unload()
+        _state.value = State.Resting(why)
+    }
 
     /** Frees the memory (the file stays). */
     fun unload() {

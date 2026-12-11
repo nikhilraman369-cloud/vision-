@@ -117,10 +117,10 @@ object NotificationBrain {
 
     private fun postCard(ctx: Context, r: NotificationRecord, text: String) {
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "NEXUS insights", NotificationManager.IMPORTANCE_DEFAULT))
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Jarvis insights", NotificationManager.IMPORTANCE_DEFAULT))
         val open = PendingIntent.getActivity(ctx, r.id.hashCode(), Intent(ctx, PanelActivity::class.java).putExtra("section", "tasks"), PendingIntent.FLAG_IMMUTABLE)
-        val b = android.app.Notification.Builder(ctx, CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("NEXUS").setContentText(text).setStyle(android.app.Notification.BigTextStyle().bigText(text)).setContentIntent(open).setAutoCancel(true)
+        val b = android.app.Notification.Builder(ctx, CHANNEL).setSmallIcon(ai.nexus.app.R.drawable.ic_stat_jarvis)
+            .setContentTitle("Jarvis").setContentText(text).setStyle(android.app.Notification.BigTextStyle().bigText(text)).setContentIntent(open).setAutoCancel(true)
         if (r.replyState == "pending" && r.draftReply != null) {
             val send = PendingIntent.getBroadcast(ctx, r.id.hashCode() + 1, Intent(ctx, LifeReceiver::class.java).setAction(LifeReceiver.ACTION_SEND_REPLY).putExtra("id", r.id), PendingIntent.FLAG_IMMUTABLE)
             val dismiss = PendingIntent.getBroadcast(ctx, r.id.hashCode() + 2, Intent(ctx, LifeReceiver::class.java).setAction(LifeReceiver.ACTION_DISMISS_REPLY).putExtra("id", r.id), PendingIntent.FLAG_IMMUTABLE)

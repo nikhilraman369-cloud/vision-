@@ -1,4 +1,4 @@
-# JARVIS (NEXUS 4.1) — everything you can say
+# JARVIS 5 — everything you can say
 
 Wake him, say one thing, he does it and goes back to sleep. English, Hinglish or Hindi, said however you like ("Can you turn on the flashlight?", "It's too loud", "Did Mom message me?"). Everything below is free and works without any API key.
 
@@ -21,6 +21,9 @@ Wake him, say one thing, he does it and goes back to sleep. English, Hinglish or
 | **Remembers** | Your last 50 conversations, on the phone only. "Call him" (whoever you last messaged) · "How old is he?" (after "Who is Ratan Tata?") · "And tomorrow?" (after the weather) · "Play that song again" · "What did I ask you earlier?" · "What song did I play last?" · "Who did I message last?" |
 | **Talks, explains, plans (brain)** | Settings → Jarvis's brain → Download (1.6 GB, once). Free, offline, on the phone. "Plan my evening: gym at 6, study 2 hours, dinner" · "I have 3 exams in 5 days, how should I split my study time?" · "Write a polite message to my professor asking for 2 more days" · "I had a bad day" · "Mujhe kal 6 baje uthna hai, koi tip do". He always answers in English (you can still mix in Hinglish). First word in about 2 s. Phone commands never wait for it. |
 | **Just does it** | Finished actions are a short vibration, not a sentence. Answers and questions are still spoken. (Settings → Voice to hear "done".) |
+| **Summaries (offline too)** | "Summarize this" · "Catch me up on this chat": 2–4 spoken sentences about what's on screen. Uses the brain on the phone when there's no online brain. Banking and payment screens are refused. |
+| **Quick buttons** | On the home screen: Brief me · Weather · My tasks · Remind me… · Music · News. |
+| **Backup** | Panel → Data & privacy → Save a backup file (Downloads/Jarvis): keeps memory, tasks and settings safe if you uninstall or change phones. Restore from the same place. |
 | **Never mind** | "Nothing" · "Never mind" · "Go back to sleep" · "False alarm" · "Kuch nahi" — Jarvis just goes back to sleep. |
 
 ## 🎧 With earbuds

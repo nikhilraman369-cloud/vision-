@@ -33,7 +33,7 @@ class MemoryActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         val box = vbox(16).apply { setBackgroundColor(Ui.BG) }
         box.addView(label("Memory", 22f, bold = true))
-        box.addView(label("What NEXUS knows about you. Say \"remember that…\", \"forget…\" or \"what do you know about…\". Passwords, OTPs and card numbers are never stored.", 13f, Ui.MUTED))
+        box.addView(label("What Jarvis knows about you. Say \"remember that…\", \"forget…\" or \"what do you know about…\". Passwords, OTPs and card numbers are never stored.", 13f, Ui.MUTED))
         box.addView(Switch(this).apply { text = "Memory enabled"; isChecked = app.memory.enabled; setTextColor(Ui.TEXT); setOnCheckedChangeListener { _, v -> app.memory.setEnabled(v) } }, Ui.matchWrap().apply { topMargin = dp(8) })
         box.addView(EditText(this).apply {
             hint = "Search memory…"; setTextColor(Ui.TEXT); setHintTextColor(Ui.MUTED)
@@ -114,7 +114,7 @@ class MemoryActivity : AppCompatActivity() {
     private fun importDialog() {
         val e = EditText(this).apply { hint = "Paste exported memory JSON" }
         AlertDialog.Builder(this).setTitle("Import memory").setView(e).setPositiveButton("Import") { _, _ ->
-            runCatching { app.memory.importJson(e.text.toString()); refresh() }.onFailure { Toast.makeText(this, "That isn't a NEXUS memory export.", Toast.LENGTH_LONG).show() }
+            runCatching { app.memory.importJson(e.text.toString()); refresh() }.onFailure { Toast.makeText(this, "That isn't a Jarvis memory export.", Toast.LENGTH_LONG).show() }
         }.setNegativeButton("Cancel", null).show()
     }
 }

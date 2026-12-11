@@ -53,7 +53,7 @@ class AndroidDevice(private val context: Context) : DeviceController {
 
     override suspend fun setClipboard(text: String): Boolean = withContext(Dispatchers.Main) {
         val cm = context.getSystemService(ClipboardManager::class.java) ?: return@withContext false
-        cm.setPrimaryClip(ClipData.newPlainText("NEXUS", text)); true
+        cm.setPrimaryClip(ClipData.newPlainText("Jarvis", text)); true
     }
 
     override suspend fun global(action: GlobalAction) = withContext(Dispatchers.Main) { svc?.global(action) ?: false }

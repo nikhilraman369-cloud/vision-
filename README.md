@@ -1,4 +1,4 @@
-# NEXUS — a personal AI assistant that runs your Android phone
+# Jarvis (formerly NEXUS) — a personal AI assistant that runs your Android phone
 
 Talk to your phone the way you'd talk to a person: in English, Hindi or Hinglish.
 NEXUS works out what you mean, plans the steps, carries them out on screen,

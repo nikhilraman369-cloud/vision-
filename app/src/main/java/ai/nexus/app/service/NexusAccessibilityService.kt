@@ -138,6 +138,11 @@ class NexusAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         event ?: return
+        // A finger on the screen (tapping, typing, scrolling) shakes the phone like a knock: the double-tap guard checks this.
+        when (event.eventType) {
+            AccessibilityEvent.TYPE_VIEW_CLICKED, AccessibilityEvent.TYPE_VIEW_LONG_CLICKED,
+            AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED, AccessibilityEvent.TYPE_VIEW_SCROLLED -> lastTouchAt = System.currentTimeMillis()
+        }
         if (event.packageName == packageName) return // ignore our own overlay
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) event.packageName?.toString()
             ?.takeIf { it != "com.vivo.card" && it != "com.android.systemui" }?.let {
@@ -440,6 +445,8 @@ class NexusAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        /** When a finger last tapped, typed or scrolled on the screen (from accessibility events). */
+        @Volatile var lastTouchAt = 0L
         @Volatile var instance: NexusAccessibilityService? = null
         private const val QUIET_MS = 120L
     }

@@ -211,12 +211,27 @@ class LifeStore(private val storage: MemoryStorage) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val lock = Any()
 
+    /** Set when the saved file couldn't be read in full (shown in Diagnostics). Declared before [data] so load() can set it. */
+    @Volatile var loadProblem: String? = null
+        private set
+
     @Volatile var data: LifeData = load()
         private set
 
-    private fun load(): LifeData = try {
-        storage.read()?.let { json.decodeFromString(LifeData.serializer(), it) } ?: LifeData()
-    } catch (e: Exception) { LifeData() }
+    private fun load(): LifeData {
+        val text = try { storage.read() } catch (e: Exception) {
+            storage.keepAside("couldn't open: ${e.message}")
+            loadProblem = "Tasks and skills couldn't be opened (${e.message}). A copy of the file was kept."
+            null
+        } ?: return LifeData()
+        return try { json.decodeFromString(LifeData.serializer(), text) } catch (e: Exception) {
+            storage.keepAside("couldn't read every part: ${e.message}")
+            val r = ai.nexus.core.memory.Salvage.decode(json, LifeData.serializer(), text)
+            loadProblem = if (r != null) "Tasks and skills recovered; ${r.dropped} damaged part(s) were left out. A copy of the original file was kept."
+                else "Tasks and skills couldn't be read. A copy of the file was kept."
+            r?.value ?: LifeData()
+        }
+    }
 
     fun mutate(block: (LifeData) -> LifeData) = synchronized(lock) {
         data = block(data)
@@ -224,7 +239,14 @@ class LifeStore(private val storage: MemoryStorage) {
     }
 
     fun export(): String = json.encodeToString(LifeData.serializer(), data)
-    fun import(text: String) = mutate { json.decodeFromString(LifeData.serializer(), text) }
+    /** Replaces everything with an exported copy; one from another version is read as far as it can be. Returns the tasks restored. */
+    fun import(text: String): Int {
+        val d = runCatching { json.decodeFromString(LifeData.serializer(), text) }.getOrNull()
+            ?: ai.nexus.core.memory.Salvage.decode(json, LifeData.serializer(), text)?.value
+            ?: throw IllegalArgumentException("not a Jarvis export")
+        mutate { d }
+        return d.tasks.size
+    }
     fun wipe() = mutate { LifeData() }
 
     // ---------------- tasks

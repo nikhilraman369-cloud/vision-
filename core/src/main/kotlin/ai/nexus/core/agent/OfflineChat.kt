@@ -40,7 +40,7 @@ object OfflineChat {
             t.contains("talk to me") || t.contains("baat karo") || t.contains("are you there") || t.contains("you there") ->
                 "Always, ${memory.settings.addressAs}. I'm right here. What's on your mind?"
             t.contains("joke") -> jokes.random()
-            t.contains("your name") || t.contains("who are you") -> "I'm NEXUS, your personal assistant, at your service. I run your phone, remember what matters to you, and answer your questions."
+            t.contains("your name") || t.contains("who are you") -> "I'm Jarvis, your personal assistant, at your service. I run your phone, remember what matters to you, and answer your questions."
             t.contains("what can you do") || Regex("^(?:help|help me|i need help|how can you help(?: me)?)$").containsMatchIn(t) -> "I can open apps, search YouTube, like and save Reels, write comments, message people on WhatsApp, make calls, change settings, read your screen and notifications — just tell me what you want in your own words."
             else -> null
         }

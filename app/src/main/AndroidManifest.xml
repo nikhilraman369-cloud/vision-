@@ -83,9 +83,9 @@
         android:name=".NexusApp"
         android:allowBackup="false"
         android:largeHeap="true"
-        android:icon="@drawable/ic_nexus"
+        android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
-        android:roundIcon="@drawable/ic_nexus"
+        android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="true"
         android:theme="@style/Theme.Nexus">
 
@@ -99,8 +99,8 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name=".ui.SettingsActivity" android:exported="false" android:label="NEXUS settings" />
-        <activity android:name=".ui.MemoryActivity" android:exported="false" android:label="NEXUS memory" />
+        <activity android:name=".ui.SettingsActivity" android:exported="false" android:label="Jarvis settings" />
+        <activity android:name=".ui.MemoryActivity" android:exported="false" android:label="Jarvis memory" />
         <activity android:name=".ui.RoutinesActivity" android:exported="false" android:label="Routines" />
         <activity android:name=".ui.HelpActivity" android:exported="false" android:label="What can I say?" />
         <activity android:name=".ui.BrainTestActivity" android:exported="false" android:label="Brain speed test" android:screenOrientation="portrait" />
@@ -108,14 +108,16 @@
         <receiver android:name=".service.CallStateReceiver" android:exported="true">
             <intent-filter><action android:name="android.intent.action.PHONE_STATE" /></intent-filter>
         </receiver>
-        <activity android:name=".ui.TeachActivity" android:exported="false" android:label="Teach NEXUS" android:launchMode="singleTop" />
-        <activity android:name=".ui.PanelActivity" android:exported="false" android:label="NEXUS control panel" />
+        <activity android:name=".ui.TeachActivity" android:exported="false" android:label="Teach Jarvis" android:launchMode="singleTop" />
+        <activity android:name=".ui.PanelActivity" android:exported="false" android:label="Jarvis control panel" />
 
         <receiver android:name=".life.LifeReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
             </intent-filter>
         </receiver>
 
@@ -135,8 +137,8 @@
         <service
             android:name=".service.ListenTileService"
             android:exported="true"
-            android:icon="@drawable/ic_nexus"
-            android:label="NEXUS"
+            android:icon="@drawable/ic_stat_jarvis"
+            android:label="Jarvis"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
@@ -166,7 +168,7 @@
         <service
             android:name=".service.NexusNotificationListener"
             android:exported="false"
-            android:label="NEXUS notifications"
+            android:label="Jarvis notifications"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />

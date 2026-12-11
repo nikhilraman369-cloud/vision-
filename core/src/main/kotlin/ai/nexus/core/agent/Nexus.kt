@@ -59,6 +59,10 @@ import java.util.Locale
  * across requests. Falls back to the LLM agent (when configured) for
  * screens and requests the built-in skills don't cover.
  */
+
+/** Phone control (the accessibility service) is off; vivo/iQOO sometimes switch it off after an update. */
+internal const val NO_SCREEN = "I can't see the screen right now. If it keeps happening, Phone control is probably off: open Settings, then Accessibility, then Jarvis, and switch it on."
+
 class Nexus(
     private val device: DeviceController,
     private val system: SystemActions,
@@ -1214,7 +1218,7 @@ class Nexus(
 
     /** Commands that act on whatever is on screen: try the app's skill, then the generic one. */
     private suspend fun screenCommand(cmd: Command): Outcome {
-        val s = ops.screen() ?: return Outcome.Failed("I can't see the screen. Please turn on the NEXUS accessibility service.")
+        val s = ops.screen() ?: return Outcome.Failed(NO_SCREEN)
         appSkill(s.packageName)?.handle(cmd, env)?.let { return it }
         return generic.handle(cmd, env) ?: Outcome.NeedsAgent("I'm not sure how to do that here.")
     }
@@ -1380,7 +1384,7 @@ class Nexus(
      * WhatsApp → contact), send, then return to where you were.
      */
     private suspend fun shareTo(c: Command.ShareTo): Outcome {
-        val start = ops.screen() ?: return Outcome.Failed("I can't see the screen.")
+        val start = ops.screen() ?: return Outcome.Failed(NO_SCREEN)
         val origin = start.packageName
         val who = memory.contactAlias(c.contact) ?: c.contact
         val shareBtn = ai.nexus.core.screen.SemanticUiDisambiguator(start).bestNavigation(listOf("Share", "Send", "Forward", "Share via"))
@@ -1444,7 +1448,7 @@ class Nexus(
     }
 
     private suspend fun write(cmd: Command.Write): Outcome {
-        val s = ops.screen() ?: return Outcome.Failed("I can't see the screen.")
+        val s = ops.screen() ?: return Outcome.Failed(NO_SCREEN)
         val kind = ScreenClassifier.classify(s)
         // "Write amazing video" while watching → it's a comment.
         if (s.editableFields().isEmpty() && kind in setOf(ScreenKind.YT_WATCH, ScreenKind.YT_SHORTS, ScreenKind.IG_REELS, ScreenKind.IG_FEED)) {
@@ -1495,7 +1499,7 @@ class Nexus(
     // ================================================================ everyday helpers
 
     private fun needPermission(what: String) =
-        Outcome.Failed("I need the $what permission for that. Open NEXUS → Panel → ✅ Self-check and tap \"Grant permissions\".", blocking = false)
+        Outcome.Failed("I need the $what permission for that. Open Jarvis → Panel → ✅ Self-check and tap \"Grant permissions\".", blocking = false)
 
     private suspend fun calendar(text: (List<ai.nexus.core.device.CalEvent>) -> String): Outcome {
         val now = system.nowMs()
@@ -1537,7 +1541,7 @@ class Nexus(
     private suspend fun screenTime(cmd: Command.ScreenTime): Outcome {
         val now = system.nowMs()
         val usage = system.appUsage(Everyday.dayStart(now, if (cmd.days > 1) -6 else 0), now) ?: return Outcome.Failed(
-            "I need \"Usage access\" for screen time. Open NEXUS → Panel → ✅ Self-check and tap \"Grant permissions\".", blocking = false)
+            "I need \"Usage access\" for screen time. Open Jarvis → Panel → ✅ Self-check and tap \"Grant permissions\".", blocking = false)
         val pkg = cmd.app?.let { apps.resolve(it)?.packageName }
         if (cmd.app != null && pkg == null) return Outcome.Failed("I couldn't find an app called ${cmd.app}.", blocking = false)
         return Outcome.Success(Everyday.usageText(usage, { p -> apps.labelFor(p) ?: p.substringAfterLast('.') }, pkg, cmd.app, cmd.days))
@@ -1545,7 +1549,7 @@ class Nexus(
 
     private suspend fun sendLocation(cmd: Command.SendLocation): Outcome {
         val (lat, lng) = system.currentLocation() ?: return Outcome.Failed(
-            "I couldn't get your location. Check that location is on and NEXUS is allowed to use it (Self-check → Grant permissions).", blocking = false)
+            "I couldn't get your location. Check that location is on and Jarvis is allowed to use it (Self-check → Grant permissions).", blocking = false)
         val link = "https://maps.google.com/?q=%.6f,%.6f".format(java.util.Locale.US, lat, lng)
         return sendMessage(Command.SendMessage(cmd.contact, "Here's where I am: $link", null))
     }
@@ -1572,8 +1576,11 @@ class Nexus(
 
     /** "Summarize this", "catch me up on this chat": the visible text (a chat: plus two pages above) → the talker → 2–4 spoken sentences. */
     private suspend fun summarize(cmd: Command.Summarize): Outcome {
-        val t = talker ?: return Outcome.Failed("Summaries need online conversation. Turn it on in Settings → Voice & conversation.", blocking = false)
-        val s = ops.screen() ?: return Outcome.Failed("I can't see the screen.")
+        val t = talker
+        val pb = localBrain()
+        if (t == null && pb == null) return Outcome.Failed(phoneBrainMissing?.invoke()
+            ?: "Summaries need Jarvis's brain: download it in Settings (free, and it works offline).", blocking = false)
+        val s = ops.screen() ?: return Outcome.Failed(NO_SCREEN)
         val kind = ScreenClassifier.classify(s)
         val chat = cmd.chat || kind == ScreenKind.WA_CHAT || kind == ScreenKind.IG_DM_THREAD
         if (Everyday.isPrivate(s.packageName, s.readableText().joinToString(" "))) return Outcome.Failed("That screen looks private (banking, payments or a code), so I won't send it anywhere.", blocking = false)
@@ -1595,7 +1602,12 @@ class Nexus(
         val app = apps.labelFor(s.packageName) ?: "this app"
         val ask = (if (chat) "Catch me up on this chat from $app in two to four short spoken sentences: who said what that matters, and anything I need to reply to or do."
             else "Summarize this screen from $app in two to four short spoken sentences, then mention anything I need to act on.") + "\n\nScreen text:\n" + text
-        val said = streamTalk { out -> t.talk(emptyList(), ask, "", out) }
+        // Online brain first (it reads more); the phone brain otherwise, or if the online one fails.
+        var said = if (t != null) streamTalk { out -> t.talk(emptyList(), ask, "", out) } else emptyList()
+        if (said.isEmpty() && pb != null) {
+            if (pb.busy) return Outcome.Failed("My brain is still busy with the last question. Ask me again in a moment.", blocking = false)
+            said = streamTalk { out -> pb.summarize(text, chat, app, boss, out) ?: "" }
+        }
         return if (said.isNotEmpty()) Outcome.Success() else Outcome.Failed("I couldn't get a summary right now.", blocking = false)
     }
 
@@ -2126,7 +2138,7 @@ class Nexus(
     }
 
     private suspend fun describeScreen(question: String): Outcome {
-        val s = ops.screen() ?: return Outcome.Failed("I can't see the screen.")
+        val s = ops.screen() ?: return Outcome.Failed(NO_SCREEN)
         val b = brain
         if (b != null && memory.settings.useCloudAi) {
             setState(AgentState.THINKING)

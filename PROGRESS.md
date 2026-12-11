@@ -185,3 +185,23 @@ Spec: `core/src/test/resources/category_a_corpus.txt` (217 phrases, English + Hi
 
 ## 4.2.1 — brain answers in English
 - Jarvis's brain always answers in simple English, even when you mix in Hindi words. Hinglish messages are unchanged.
+
+## 5.0.0 — Jarvis 5
+- **Jarvis's own voice, built in.** Piper "Alan" (British male, en_GB-alan-medium) now ships inside the app with a trimmed 0.9 MB espeak set (checked bit-identical to the full 19 MB set). It speaks from the first second, offline, with nothing to download. Every sentence goes through JarvisFx: trim, gentle EQ and compression, a little room, loudness levelling, a limiter, and natural pauses (90 ms after commas, 170 ms between sentences). Optional downloads (132 MB, one file for both): **Jarvis Natural** (Kokoro "George", deeper and more human) and **Emma** (Kokoro, British female). If his voice ever fails, the phone's voice covers only that sentence and his voice is retried after 1, 2 and 5 minutes. Media volume at zero is reported instead of "speaking" silently; Bluetooth earbuds get a short lead-in so the first syllable isn't cut.
+- **New name and look.** The app is called Jarvis, with a new original logo (adaptive and themed icon, plus a matching status-bar icon). The home screen animations were rebuilt for battery and smoothness: shaders built once, 30 fps idle and 60 when active, nothing drawn while hidden. Brand colours throughout.
+- **Home screen.** Quick buttons above the dock: Brief me, Weather, My tasks, Remind me…, Music, News. The chat only adds new lines instead of rebuilding (last 80 shown). The setup list now covers alerts, battery exemption and the phone maker's own background manager (vivo/iQOO, Xiaomi, OPPO/realme/OnePlus screens), plus "Restore your memory" on a fresh install.
+- **Backup that survives uninstalling.** Panel → Data & privacy → Save a backup file (Downloads/Jarvis) and Restore from a backup file. Memory, tasks, skills, modes and settings; logs and message summaries are left out. Text exported from 4.x restores too.
+- **Summaries work offline.** "Summarize this" and "catch me up on this chat" use Jarvis's brain on the phone when there's no online brain, cut to fit the model (the latest part of a chat, the start of a page). Private screens are still refused.
+- **Reliability review of every part (docs/RELIABILITY.md)**, with fixes:
+  - Memory can no longer be wiped by one damaged entry: each part is read on its own, and the original file is kept aside first.
+  - A first-run race that could create two encryption keys and lock one file forever is closed.
+  - Saves are flushed to disk and swapped in whole, with a rolling backup.
+  - A full phone storage no longer crashes Jarvis.
+  - The brain rests when the phone is short of memory or hot, and comes back on the next wake.
+  - The brain download checks the free space first and spots Wi-Fi sign-in pages.
+  - Double-tap ignores taps on the screen, a phone in a pocket, and calls.
+  - Low memory never unloads his voice.
+  - Reminders are re-set when the clock or time zone changes.
+  - Clearer "tap to wake Jarvis" after a restart or update.
+  - "Can't see the screen" says how to turn Phone control back on.
+- Tests: 171 core tests (13 new: salvage, the voice effects chain, offline summaries), all pass. 1,032 regexes compile on Android's ICU, and the 22 regexes in the app code are valid on ICU too.

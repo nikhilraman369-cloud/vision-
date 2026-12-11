@@ -34,6 +34,7 @@ import ai.nexus.app.service.OverlayService
 import ai.nexus.app.ui.Ui.dp
 import ai.nexus.app.voice.NexusVoiceService
 import ai.nexus.app.voice.VoiceState
+import ai.nexus.app.util.KeepAlive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -109,6 +110,22 @@ class MainActivity : AppCompatActivity() {
         chatBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(6), dp(14), dp(6)) }
         chatScroll.addView(chatBox)
         root.addView(chatScroll, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        // ---- quick actions: one tap, no typing
+        val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(12), 0, dp(12), 0) }
+        fun chip(label: String, onTap: () -> Unit) = chips.addView(TextView(this).apply {
+            text = label; textSize = 12.5f; setTextColor(0xFFDDF6FF.toInt()); typeface = Hud.MEDIUM; gravity = Gravity.CENTER
+            setPadding(dp(14), dp(7), dp(14), dp(7))
+            background = GradientDrawable().apply { cornerRadius = dp(18).toFloat(); setColor(0x1400E5FF); setStroke(dp(1), 0x3300E5FF) }
+            setOnClickListener { pop(this); onTap() }
+        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8) })
+        chip("☀ Brief me") { app.ask("brief me") }
+        chip("🌦 Weather") { app.ask("what's the weather today?") }
+        chip("📋 My tasks") { app.ask("what are my tasks?") }
+        chip("⏰ Remind me…") { input.setText("remind me to "); input.setSelection(input.text.length); input.requestFocus(); showKeyboard() }
+        chip("▶ Music") { app.ask("play music") }
+        chip("📰 News") { app.ask("what's the news?") }
+        root.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chips) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
 
         // ---- command dock
         val dock = LinearLayout(this).apply {
@@ -186,9 +203,11 @@ class MainActivity : AppCompatActivity() {
         overlay.addView(lines, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_VERTICAL))
         frame.addView(overlay, FrameLayout.LayoutParams(-1, -1))
         val ears = if (NexusVoiceService.instance != null || prefs.getBoolean("jarvis_on", true)) "ONLINE" else "STANDBY"
+        val voiceLine = if (app.cinematic.ready) "JARVIS · BUILT IN" else "WARMING UP"
+        val brainLine = if (app.nexus.phoneBrain != null) "ON-DEVICE · READY" else "STANDBY"
         val script = listOf(
-            "> INITIALIZING J.A.R.V.I.S.", "> EARS ............ $ears", "> VOICE ........... ONLINE", "> CORTEX .......... ${app.nexus.cortex.size} PATTERNS",
-            "> SENSES .......... DOUBLE-TAP · WAVE · NAME", "> ALL SYSTEMS NOMINAL.",
+            "> INITIALIZING JARVIS 5", "> EARS ............ $ears", "> VOICE ........... $voiceLine", "> BRAIN ........... $brainLine",
+            "> CORTEX .......... ${app.nexus.cortex.size} PATTERNS", "> ALL SYSTEMS NOMINAL.",
         )
         var done = false
         fun finish() {
@@ -257,34 +276,55 @@ class MainActivity : AppCompatActivity() {
 
     private val Int.f get() = this.toFloat()
 
-    private fun render(lines: List<ai.nexus.app.ChatLine>) {
+    /** What's on screen now, so a new message only adds its own card instead of rebuilding the whole chat. */
+    private var rendered: List<ai.nexus.app.ChatLine> = emptyList()
+
+    private fun showKeyboard() {
+        input.post { getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.showSoftInput(input, 0) }
+    }
+
+    private fun render(all: List<ai.nexus.app.ChatLine>) {
+        // Only the last 80 messages are drawn: a long day of chat stays quick to scroll and to open.
+        val lines = if (all.size > 80) all.takeLast(80) else all
+        val appendOnly = rendered.isNotEmpty() && lines.size > rendered.size && lines.subList(0, rendered.size) == rendered && chatBox.childCount == rendered.size
+        if (appendOnly) {
+            for (i in rendered.size until lines.size) addLine(lines, i, animate = true)
+            rendered = lines
+            chatScroll.post { chatScroll.fullScroll(View.FOCUS_DOWN) }
+            return
+        }
+        if (lines == rendered && chatBox.childCount > 0) return
         chatBox.removeAllViews()
+        rendered = lines
         if (lines.isEmpty()) {
             chatBox.addView(TextView(this).apply {
                 text = "Say \"Hey Jarvis\" or double-tap the back of your phone, then say what you want. He does it and goes back to sleep.\n\nTry: \"play Kesariya\" · \"tell Rahul I'm 10 minutes away\" · \"what's the weather tomorrow?\" · \"who is Ratan Tata?\" · \"turn on the torch\""
                 textSize = 13.5f; setTextColor(Ui.MUTED); typeface = Hud.LIGHT; gravity = Gravity.CENTER; setPadding(dp(18), dp(10), dp(18), dp(10)); setLineSpacing(0f, 1.2f)
             })
         }
-        lines.forEachIndexed { i, l ->
-            val (v, tv) = card(l.text, l.fromUser, l.detail)
-            chatBox.addView(v)
-            if (i >= shownLines) {
-                v.alpha = 0f; v.translationY = dp(16).toFloat()
-                v.animate().alpha(1f).translationY(0f).setStartDelay(((i - shownLines) * 60L).coerceAtMost(240)).setDuration(300).setInterpolator(DecelerateInterpolator(1.6f)).start()
-                // Jarvis's newest reply types itself out.
-                if (!l.fromUser && !l.detail && i == lines.lastIndex && l.text.length < 600) {
-                    typing?.cancel()
-                    val full = l.text
-                    typing = lifecycleScope.launch {
-                        val step = maxOf(1, full.length / 70)
-                        var n = 0
-                        while (n < full.length) { n = minOf(full.length, n + step); tv.text = full.substring(0, n); delay(14) }
-                    }
-                }
-            }
-        }
+        for (i in lines.indices) addLine(lines, i, animate = i >= shownLines)
         shownLines = lines.size
         chatScroll.post { chatScroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun addLine(lines: List<ai.nexus.app.ChatLine>, i: Int, animate: Boolean) {
+        val l = lines[i]
+        val (v, tv) = card(l.text, l.fromUser, l.detail)
+        chatBox.addView(v)
+        shownLines = maxOf(shownLines, i + 1)
+        if (!animate) return
+        v.alpha = 0f; v.translationY = dp(16).toFloat()
+        v.animate().alpha(1f).translationY(0f).setDuration(280).setInterpolator(DecelerateInterpolator(1.6f)).start()
+        // Jarvis's newest reply types itself out.
+        if (!l.fromUser && !l.detail && i == lines.lastIndex && l.text.length < 600) {
+            typing?.cancel()
+            val full = l.text
+            typing = lifecycleScope.launch {
+                val step = maxOf(1, full.length / 70)
+                var n = 0
+                while (n < full.length) { n = minOf(full.length, n + step); tv.text = full.substring(0, n); delay(14) }
+            }
+        }
     }
 
     /** Mode, next deadline and top tasks at a glance. */
@@ -331,8 +371,18 @@ class MainActivity : AppCompatActivity() {
     private fun renderSetup() {
         if (!::setupBox.isInitialized) return
         setupBox.removeAllViews()
-        data class Step(val title: String, val why: String, val ok: Boolean, val fix: () -> Unit)
+        data class Step(val title: String, val why: String, val ok: Boolean, val action: String = "ALLOW", val skip: (() -> Unit)? = null, val fix: () -> Unit)
+        val prefs = getSharedPreferences("nexus", MODE_PRIVATE)
+        val installedAt = runCatching { packageManager.getPackageInfo(packageName, 0).firstInstallTime }.getOrDefault(0L)
+        // A fresh install with nothing in memory: offer to bring back a backup (an uninstall wipes the app's own files).
+        val offerRestore = app.memory.items.isEmpty() && app.life.data.tasks.isEmpty() && !prefs.getBoolean("restore_offered", false) &&
+            System.currentTimeMillis() - installedAt < 3 * 86_400_000L
+        val restoreDone = { prefs.edit().putBoolean("restore_offered", true).apply() }
         val steps = listOf(
+            Step("Restore your memory", "Used Jarvis before? Pick your backup file from Downloads/Jarvis.", !offerRestore, "RESTORE", skip = { restoreDone(); renderSetup() }) {
+                restoreDone()
+                startActivity(Intent(this, PanelActivity::class.java).putExtra("section", "privacy").putExtra("restore", true))
+            },
             Step("Microphone", "So Jarvis can hear \"Hey Jarvis\"", granted(Manifest.permission.RECORD_AUDIO)) { ensureMic() },
             Step("Phone control", "Accessibility, so Jarvis can operate apps", accessibilityOn()) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
             Step("Display over apps", "For the edge glow and the bubble", Settings.canDrawOverlays(this)) { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) },
@@ -340,10 +390,16 @@ class MainActivity : AppCompatActivity() {
                 ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE, Manifest.permission.SEND_SMS, Manifest.permission.ANSWER_PHONE_CALLS), 2)
             },
             Step("Notifications", "To read messages and control music", notificationsOn()) { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
+            Step("Show alerts", "For reminders and \"tap to wake Jarvis\" after a restart", Build.VERSION.SDK_INT < 33 || granted(Manifest.permission.POST_NOTIFICATIONS)) {
+                if (Build.VERSION.SDK_INT >= 33) ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 4)
+            },
+            Step("Keep Jarvis awake", "So Android doesn't put him to sleep in the background", KeepAlive.batteryExempt(this)) { KeepAlive.askBatteryExemption(this) },
+            Step("Background running (${Build.MANUFACTURER})", "Your phone stops apps in the background unless you allow it. Allow Jarvis there, then come back.", !KeepAlive.needsVendorStep(this)) { KeepAlive.openVendorSettings(this) },
         )
         val missing = steps.filter { !it.ok }
         if (missing.isEmpty()) return
-        setupBox.addView(TextView(this).apply { text = "SETUP · ${steps.size - missing.size}/${steps.size}"; setTextColor(Hud.CYAN); typeface = Hud.MONO; textSize = 10.5f; letterSpacing = 0.2f; setPadding(dp(2), dp(2), 0, dp(4)) })
+        val counted = steps.filter { it.skip == null }
+        setupBox.addView(TextView(this).apply { text = "SETUP · ${counted.count { it.ok }}/${counted.size}"; setTextColor(Hud.CYAN); typeface = Hud.MONO; textSize = 10.5f; letterSpacing = 0.2f; setPadding(dp(2), dp(2), 0, dp(4)) })
         for (s in missing.take(2)) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), dp(8), dp(8), dp(8))
@@ -353,8 +409,14 @@ class MainActivity : AppCompatActivity() {
             txt.addView(TextView(this).apply { text = s.title; setTextColor(Color.WHITE); textSize = 14f; typeface = Hud.MEDIUM })
             txt.addView(TextView(this).apply { text = s.why; setTextColor(Ui.MUTED); textSize = 12f })
             row.addView(txt, LinearLayout.LayoutParams(0, -2, 1f))
+            s.skip?.let { skip ->
+                row.addView(TextView(this).apply {
+                    text = "SKIP"; setTextColor(Ui.MUTED); typeface = Hud.MONO; textSize = 11f; letterSpacing = 0.1f; setPadding(dp(10), dp(8), dp(10), dp(8))
+                    setOnClickListener { skip() }
+                })
+            }
             row.addView(TextView(this).apply {
-                text = "ALLOW"; setTextColor(Color.BLACK); typeface = Hud.MONO; textSize = 11f; letterSpacing = 0.1f; setPadding(dp(14), dp(8), dp(14), dp(8))
+                text = s.action; setTextColor(Color.BLACK); typeface = Hud.MONO; textSize = 11f; letterSpacing = 0.1f; setPadding(dp(14), dp(8), dp(14), dp(8))
                 background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(Hud.CYAN) }
                 setOnClickListener { s.fix() }
             })

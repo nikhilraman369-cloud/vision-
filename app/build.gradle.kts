@@ -11,8 +11,8 @@ android {
         applicationId = "ai.nexus.app"
         minSdk = 28
         targetSdk = 35
-        versionCode = 48
-        versionName = "4.2.1"
+        versionCode = 49
+        versionName = "5.0.0"
         // The on-device brain ships native code; arm64 covers every modern phone and keeps the APK small.
         ndk { abiFilters += setOf("arm64-v8a") }
     }
@@ -38,6 +38,10 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
+
+    // Jarvis's built-in voice and the wake-word models are read straight from the APK: stored uncompressed, they're
+    // mapped into memory instead of being unpacked into RAM first (faster start, ~60 MB less memory while loading).
+    androidResources { noCompress += listOf("onnx") }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

@@ -95,7 +95,7 @@ object HearingTest {
     }.sortedWith(compareByDescending<EngineScore> { it.understood }.thenByDescending { it.avgAccuracy }.thenBy { it.avgMs })
 
     fun report(trials: List<Trial>, device: String): String = buildString {
-        append("NEXUS Hearing Test · ").append(device).append('\n')
+        append("Jarvis Hearing Test · ").append(device).append('\n')
         append("Phrases: ").append(trials.map { it.phrase }.distinct().size).append("\n\n")
         append("RESULTS (best first)\n")
         for (s in score(trials)) append("• ${s.engine}: understood ${s.understood}/${s.tried} · words ${s.avgAccuracy}% · ${s.avgMs} ms" + (if (s.errors > 0) " · ${s.errors} errors" else "") + "\n")

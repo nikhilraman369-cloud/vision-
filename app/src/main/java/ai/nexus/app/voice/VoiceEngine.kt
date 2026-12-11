@@ -197,6 +197,12 @@ class VoiceEngine(
     // ---------------- voice output: neural pack first, then the system voice (always something is tried)
     @Volatile var cinematic: CinematicVoice? = null
     @Volatile var useNeural = true
+    /** After a failure the phone's voice covers for a minute while Jarvis's voice reloads (never switched off for good). */
+    @Volatile private var neuralCooldownUntil = 0L
+    private var neuralFailures = 0
+    /** Asked to reload Jarvis's voice after it failed (set by the app). */
+    var onNeuralBroken: (() -> Unit)? = null
+    private var warnedVolume = false
     @Volatile var pitch = 0.95f
     @Volatile var effects = true
     @Volatile var muted = false
@@ -241,7 +247,10 @@ class VoiceEngine(
         pauseRecognizer()
         speakingText = text
         val c = cinematic
-        if (useNeural && c != null && c.ready && !Devanagari.containsDevanagari(text)) {
+        // Speaking into a muted phone looks like a broken voice: say why once (and vibrate), then speak anyway.
+        if (c?.volumeIsZero() == true) { if (!warnedVolume) { warnedVolume = true; fail("the phone's media volume is at zero, so you can't hear me. Turn the volume up") } }
+        else warnedVolume = false
+        if (useNeural && c != null && c.ready && System.currentTimeMillis() >= neuralCooldownUntil && !Devanagari.containsDevanagari(text)) {
             neuralQueue.addLast(text)
             if (!neuralBusy) playNextNeural()
             return@post
@@ -283,7 +292,7 @@ class VoiceEngine(
     }
 
     private fun playNextNeural() {
-        val c = cinematic?.takeIf { useNeural && it.ready } ?: run {
+        val c = cinematic?.takeIf { useNeural && it.ready && System.currentTimeMillis() >= neuralCooldownUntil } ?: run {
             // No downloaded voice: the phone's voice says whatever is queued.
             val rest = neuralQueue.toList(); neuralQueue.clear(); neuralBusy = false
             if (rest.isEmpty()) afterSpeaking() else rest.forEach { speakSystem(it) }
@@ -294,21 +303,26 @@ class VoiceEngine(
         neuralStarted = false
         val token = ++neuralToken
         _state.value = VoiceState.SPEAKING
-        val ok = c.speak(next, speechRate, pitch, effects,
-            onStart = { main.post { if (token == neuralToken) { neuralStarted = true; _issue.value = null; _state.value = VoiceState.SPEAKING; pauseRecognizer() } } },
+        val ok = c.speak(next, speechRate,
+            onStart = { main.post { if (token == neuralToken) { neuralStarted = true; neuralFailures = 0; if (!warnedVolume) _issue.value = null; _state.value = VoiceState.SPEAKING; pauseRecognizer() } } },
             onDone = { main.post { if (token == neuralToken) playNextNeural() } },
             onFail = { why -> main.post { if (token == neuralToken) neuralFailed(next, why) } })
         if (!ok) { neuralFailed(next, "the voice isn't loaded"); return }
         // The first sentence should start within a few seconds; if not, use the phone's voice.
-        main.postDelayed({ if (token == neuralToken && !neuralStarted) { cinematic?.stop(); neuralFailed(next, "the voice took too long to start") } }, 10_000)
+        main.postDelayed({ if (token == neuralToken && !neuralStarted) { cinematic?.stop(); neuralFailed(next, "the voice took too long to start") } }, c.startTimeoutMs)
     }
 
-    /** The neural voice made no sound: say it (and anything queued) with the phone's voice instead. */
+    /**
+     * Jarvis's voice made no sound: this reply (and anything queued) is said by the phone's voice, and Jarvis's
+     * voice is reloaded and tried again after a short pause (1, 2, then 5 minutes), never switched off for good.
+     */
     private fun neuralFailed(text: String, why: String) {
         neuralToken++
         neuralBusy = false
-        useNeural = false
-        fail("the downloaded voice couldn't play ($why), so I'm using the phone's voice")
+        neuralFailures++
+        neuralCooldownUntil = System.currentTimeMillis() + when (neuralFailures) { 1 -> 60_000L; 2 -> 120_000L; else -> 300_000L }
+        runCatching { onNeuralBroken?.invoke() }
+        fail("Jarvis's voice couldn't play ($why), so the phone's voice is covering for a moment while it restarts")
         val rest = neuralQueue.toList(); neuralQueue.clear()
         speakSystem(text)
         rest.forEach { speakSystem(it) }
@@ -317,7 +331,9 @@ class VoiceEngine(
     /** For the "Test voice" button: speaks and reports what happened. */
     fun diagnose(): String = buildString {
         append(if (muted) "Voice is muted. " else "")
-        append(if (useNeural && cinematic?.ready == true) "Neural voice: loaded. " else "Neural voice: not in use" + (cinematic?.lastError?.let { " ($it)" } ?: "") + ". ")
+        append(if (useNeural && cinematic?.ready == true) "Jarvis's voice: loaded" + (cinematic?.speedNote()?.let { ", $it" } ?: "") + ". " else "Jarvis's voice: not loaded" + (cinematic?.lastError?.let { " ($it)" } ?: "") + ". ")
+        if (System.currentTimeMillis() < neuralCooldownUntil) append("It failed a moment ago and is restarting; the phone's voice covers until then. ")
+        if (cinematic?.volumeIsZero() == true) append("Media volume is at zero. ")
         append(if (ttsReady) "Phone voice: ready. " else "Phone voice: NOT ready. ")
         _issue.value?.let { append("Last problem: $it. ") }
         bluetoothHint()?.let { append(it) }
@@ -450,7 +466,7 @@ class VoiceEngine(
                 main.postDelayed({ if (windowOpen()) startRecognizer() }, delayMs)
             }
             when (error) {
-                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> hearingFailed("NEXUS isn't allowed to use the microphone (Settings → Apps → NEXUS → Permissions → Microphone)")
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> hearingFailed("Jarvis isn't allowed to use the microphone (Settings → Apps → Jarvis → Permissions → Microphone)")
                 // No internet: try the recogniser's offline English once.
                 SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER ->
                     if (!offlineRetry && left > 800) { offlineRetry = true; retry(100) }

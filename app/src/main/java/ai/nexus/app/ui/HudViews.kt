@@ -12,7 +12,10 @@ import android.view.View
 import kotlin.math.sin
 import kotlin.random.Random
 
-/** The living backdrop: deep space black, a faint perspective grid, drifting particles, scan line, vignette. */
+/**
+ * The living backdrop: deep space black, a faint perspective grid, drifting particles, scan line, vignette.
+ * Drawn at 30 fps with nothing allocated per frame, and paused while the screen isn't showing it.
+ */
 class HudBackground(context: Context) : View(context) {
     private data class P(var x: Float, var y: Float, val s: Float, val v: Float, val tw: Float)
     private val parts = ArrayList<P>()
@@ -20,19 +23,27 @@ class HudBackground(context: Context) : View(context) {
     private val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 1f }
     private val vignette = Paint()
     private val scan = Paint()
+    private val scanMatrix = android.graphics.Matrix()
     private val start = System.nanoTime()
-
-    init { setLayerType(LAYER_TYPE_HARDWARE, null) }
+    private var lastT = 0f
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         if (w <= 0 || h <= 0) return
         parts.clear()
         repeat(70) { parts += P(Random.nextFloat() * w, Random.nextFloat() * h, 0.6f + Random.nextFloat() * 1.8f, 4f + Random.nextFloat() * 14f, Random.nextFloat() * 6f) }
         vignette.shader = RadialGradient(w / 2f, h * 0.38f, maxOf(w, h) * 0.85f, intArrayOf(0x00000000, 0x00000000, 0xE6000000.toInt()), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
+        // The scan line's gradient is built once at y = 0 and moved down with a matrix.
+        scan.shader = LinearGradient(0f, -60f, 0f, 2f, intArrayOf(0x0000E5FF, 0x1400E5FF, 0x3300E5FF), null, Shader.TileMode.CLAMP)
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility == VISIBLE) invalidate()
     }
 
     override fun onDraw(c: Canvas) {
         val t = (System.nanoTime() - start) / 1e9f
+        val dt = (t - lastT).coerceIn(0f, 0.1f); lastT = t
         val w = width.toFloat(); val h = height.toFloat()
         c.drawColor(0xFF04060B.toInt())
         // Perspective grid on the lower half, slowly scrolling toward you.
@@ -46,9 +57,9 @@ class HudBackground(context: Context) : View(context) {
             grid.color = Color.argb((10 + 40 * f).toInt(), 0, 229, 255)
             c.drawLine(0f, y, w, y, grid)
         }
-        // Drifting particles that twinkle.
+        // Drifting particles that twinkle (moved by elapsed time, so the frame rate doesn't change their speed).
         for (p in parts) {
-            p.y -= p.v * 0.016f
+            p.y -= p.v * dt
             if (p.y < -4) { p.y = h + 4; p.x = Random.nextFloat() * w }
             val a = (120 + 100 * sin(t * 1.3f + p.tw)).toInt().coerceIn(30, 230)
             dot.color = Color.argb(a, 150, 230, 255)
@@ -56,10 +67,10 @@ class HudBackground(context: Context) : View(context) {
         }
         // A soft scan line sweeping down every few seconds.
         val sy = ((t * 0.18f) % 1f) * h
-        scan.shader = LinearGradient(0f, sy - 60, 0f, sy + 2, intArrayOf(0x0000E5FF, 0x1400E5FF, 0x3300E5FF), null, Shader.TileMode.CLAMP)
+        scanMatrix.setTranslate(0f, sy); scan.shader?.setLocalMatrix(scanMatrix)
         c.drawRect(0f, sy - 60, w, sy + 2, scan)
         c.drawRect(0f, 0f, w, h, vignette)
-        postInvalidateOnAnimation()
+        if (windowVisibility == VISIBLE) postInvalidateDelayed(33)
     }
 }
 

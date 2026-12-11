@@ -30,7 +30,7 @@ class VoiceId(private val context: Context) {
     fun download(progress: (Int) -> Unit): Boolean = runCatching {
         if (modelReady()) return true
         val tmp = File(dir, "speaker.part")
-        ai.nexus.app.util.Downloader.download(MODEL_URL, tmp, { true }, progress)
+        ai.nexus.app.util.Downloader.download(MODEL_URL, tmp, { true }, progress = progress)
         tmp.renameTo(modelFile)
         modelReady()
     }.getOrDefault(false)

@@ -16,7 +16,7 @@ class HelpActivity : AppCompatActivity() {
         val app = NexusApp.get(this)
         val box = vbox(16).apply { setBackgroundColor(Ui.BG) }
         box.addView(label("What can I say?", 22f, bold = true))
-        box.addView(label("Speak naturally — English, Hindi or Hinglish. NEXUS looks at your screen first, so you can name anything you see. Tap an example to try it.", 13.5f, Ui.MUTED))
+        box.addView(label("Speak naturally — English, Hindi or Hinglish. Jarvis looks at your screen first, so you can name anything you see. Tap an example to try it.", 13.5f, Ui.MUTED))
         for ((title, examples) in SECTIONS) {
             box.addView(label(title, 13f, Ui.ACCENT, bold = true), Ui.matchWrap().apply { topMargin = dp(16) })
             for (e in examples) box.addView(button(e, Ui.CARD) { app.ask(e); finish() }.apply { textSize = 13.5f; isAllCaps = false }, Ui.matchWrap().apply { topMargin = dp(4) })

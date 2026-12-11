@@ -15,7 +15,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * "Teach NEXUS an app": while recording, every *different kind* of screen you open (in any app except NEXUS)
+ * "Teach Jarvis an app": while recording, every *different kind* of screen you open (in any app except NEXUS)
  * is saved as a structure dump: ids, buttons, texts, positions. Typed text is never saved.
  * The file is then shared so NEXUS can be taught that app from its real screens.
  */
@@ -34,7 +34,7 @@ object AppMapRecorder {
         ownPackage = ctx.packageName
         val dir = File(ctx.filesDir, "maps").apply { mkdirs() }
         file = File(dir, "nexus-app-map-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.ENGLISH).format(Date()) + ".txt").apply {
-            writeText("NEXUS app map · ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}\n\n")
+            writeText("Jarvis app map · ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}\n\n")
         }
         seen.clear()
         _count.value = 0
@@ -63,7 +63,7 @@ object AppMapRecorder {
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, f.name)
             put(MediaStore.Downloads.MIME_TYPE, "text/plain")
-            put(MediaStore.Downloads.RELATIVE_PATH, "Download/NEXUS")
+            put(MediaStore.Downloads.RELATIVE_PATH, "Download/Jarvis")
         }
         val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
         ctx.contentResolver.openOutputStream(uri)?.use { out -> f.inputStream().use { it.copyTo(out) } }

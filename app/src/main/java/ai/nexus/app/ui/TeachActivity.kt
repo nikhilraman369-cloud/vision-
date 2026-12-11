@@ -77,7 +77,7 @@ class TeachActivity : AppCompatActivity() {
 
     private fun refresh() {
         box.removeAllViews()
-        box.addView(label("Teach NEXUS", 26f, bold = true))
+        box.addView(label("Teach Jarvis", 26f, bold = true))
         box.addView(label("Show me a task once. I'll remember it and do it myself, even with different names or messages.", 13.5f, Ui.MUTED))
 
         // ---- recording in progress
@@ -98,17 +98,17 @@ class TeachActivity : AppCompatActivity() {
             }
             card {
                 addView(label("How it works", 15f, bold = true))
-                addView(label("1. Name it and tap Start. NEXUS takes you home.\n2. Do the task yourself: open the app, tap, type. Passwords and OTPs are never recorded.\n3. Tap Done on the red bar. That's it.\n\nNext time just say the name. If you taught it with a name or message inside (like “send hi to Rahul”), you can swap those: “send I'm late to Priya”.", 12.5f, Ui.MUTED))
+                addView(label("1. Name it and tap Start. Jarvis takes you home.\n2. Do the task yourself: open the app, tap, type. Passwords and OTPs are never recorded.\n3. Tap Done on the red bar. That's it.\n\nNext time just say the name. If you taught it with a name or message inside (like “send hi to Rahul”), you can swap those: “send I'm late to Priya”.", 12.5f, Ui.MUTED))
             }
             card {
                 addView(label("What about screen recordings?", 15f, bold = true))
-                addView(label("A video file can't be turned into reliable taps on the phone, because NEXUS needs to know exactly which buttons you pressed. Recording live here does that precisely, so use “Start recording” instead.", 12.5f, Ui.MUTED))
+                addView(label("A video file can't be turned into reliable taps on the phone, because Jarvis needs to know exactly which buttons you pressed. Recording live here does that precisely, so use “Start recording” instead.", 12.5f, Ui.MUTED))
             }
         }
 
         // ---- library
         val skills = app.life.data.skills.sortedByDescending { it.lastUsedMs ?: it.createdMs }
-        box.addView(label("WHAT NEXUS KNOWS HOW TO DO (${skills.size})", 13f, Ui.ACCENT, bold = true), Ui.matchWrap().apply { topMargin = dp(20) })
+        box.addView(label("WHAT Jarvis KNOWS HOW TO DO (${skills.size})", 13f, Ui.ACCENT, bold = true), Ui.matchWrap().apply { topMargin = dp(20) })
         if (skills.isEmpty()) box.addView(label("Nothing yet. Teach me something above, or I'll ask when I get stuck.", 13f, Ui.MUTED))
         skills.forEach { skillCard(it) }
     }
@@ -147,7 +147,7 @@ class TeachActivity : AppCompatActivity() {
         if (phrase.isBlank()) { Toast.makeText(this, "Type what you'll say first.", Toast.LENGTH_SHORT).show(); return }
         // NEXUS records taps through "Phone control"; without it there is nothing to record.
         if (NexusAccessibilityService.instance == null) {
-            Toast.makeText(this, "Turn on NEXUS under Accessibility first (Phone control).", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Turn on Jarvis under Accessibility first (Phone control).", Toast.LENGTH_LONG).show()
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); return
         }
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {

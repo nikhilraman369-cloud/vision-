@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Jarvis launcher icon, one colour (Android 13+ themed icons). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M60.45,23.68 A31,31 0 0 1 83.48,63.58" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.8" android:strokeLineCap="round"/>
+    <path android:pathData="M77.04,74.74 A31,31 0 0 1 30.96,74.74" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.8" android:strokeLineCap="round"/>
+    <path android:pathData="M24.52,63.58 A31,31 0 0 1 47.55,23.68" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.8" android:strokeLineCap="round"/>
+    <path android:pathData="M54.0,29.5 A24.5,24.5 0 1 1 54.0,78.5 A24.5,24.5 0 1 1 54.0,29.5" android:strokeColor="#FFFFFFFF" android:strokeWidth="3.6"/>
+    <path android:pathData="M42.0,51.0 L42.0,57.0" android:strokeColor="#FFFFFFFF" android:strokeWidth="3.6" android:strokeLineCap="round"/>
+    <path android:pathData="M48.0,47.5 L48.0,60.5" android:strokeColor="#FFFFFFFF" android:strokeWidth="3.6" android:strokeLineCap="round"/>
+    <path android:pathData="M54.0,43.5 L54.0,64.5" android:strokeColor="#FFFFFFFF" android:strokeWidth="3.6" android:strokeLineCap="round"/>
+    <path android:pathData="M60.0,47.5 L60.0,60.5" android:strokeColor="#FFFFFFFF" android:strokeWidth="3.6" android:strokeLineCap="round"/>
+    <path android:pathData="M66.0,51.0 L66.0,57.0" android:strokeColor="#FFFFFFFF" android:strokeWidth="3.6" android:strokeLineCap="round"/>
+</vector>

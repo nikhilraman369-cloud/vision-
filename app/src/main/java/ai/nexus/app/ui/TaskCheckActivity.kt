@@ -71,8 +71,8 @@ class TaskCheckActivity : AppCompatActivity() {
             val ears = app.voice.available
             r += Triple("Speech recogniser (hears your commands)", ears, if (ears) "Uses ${app.voice.recognizerName}" + (app.voice.hearingIssue.value?.let { ". Last problem: $it" } ?: "") else "None found. Install or update the Google app from the Play Store.")
             r += Triple("Jarvis knows your voice (auto-duck)", ai.nexus.app.voice.VoiceId(this@TaskCheckActivity).enrolled(), "Settings → Jarvis → Train Jarvis to my voice.")
-            r += Triple("Screen control (Accessibility)", acc, if (acc) "On" else "Needed to type and tap in apps. Fix: Permissions → Accessibility → NEXUS.")
-            r += Triple("Display over other apps", Settings.canDrawOverlays(this@TaskCheckActivity), "Needed so NEXUS can open apps from the bubble.")
+            r += Triple("Screen control (Accessibility)", acc, if (acc) "On" else "Needed to type and tap in apps. Fix: Permissions → Accessibility → Jarvis.")
+            r += Triple("Display over other apps", Settings.canDrawOverlays(this@TaskCheckActivity), "Needed so Jarvis can open apps from the bubble.")
             // WhatsApp
             val wa = installed("com.whatsapp")
             r += Triple("WhatsApp installed", wa, "Install WhatsApp.")
@@ -84,7 +84,7 @@ class TaskCheckActivity : AppCompatActivity() {
             r += Triple("YouTube installed", installed("com.google.android.youtube"), "Install YouTube.")
             r += Triple("YouTube Music installed", installed("com.google.android.apps.youtube.music"), "Install YouTube Music.")
             val lookup = withTimeoutOrNull(9000) { runCatching { app.systemActions.resolveVideoId("kesariya", true) }.getOrNull() }
-            r += Triple("Song lookup online", lookup != null, if (lookup != null) "Works (finds the song so it starts playing directly)" else "Couldn't reach YouTube. Check internet; NEXUS will fall back to tapping results.")
+            r += Triple("Song lookup online", lookup != null, if (lookup != null) "Works (finds the song so it starts playing directly)" else "Couldn't reach YouTube. Check internet; Jarvis will fall back to tapping results.")
             r += Triple("Media control (notification access)", ai.nexus.app.service.NexusNotificationListener.connected, "For pause / next / previous. Fix: Permissions → Notification access.")
             // AI apps
             r += Triple("ChatGPT installed", installed("com.openai.chatgpt"), "Install ChatGPT.")
@@ -102,7 +102,7 @@ class TaskCheckActivity : AppCompatActivity() {
             r += Triple("Phone state (caller announced)", granted(Manifest.permission.READ_PHONE_STATE), "Tap \"Grant permissions\".")
             r += Triple("Calendar (agenda, join meeting, briefing)", granted(Manifest.permission.READ_CALENDAR), "Tap \"Grant permissions\".")
             r += Triple("Location (send my location)", granted(Manifest.permission.ACCESS_FINE_LOCATION) || granted(Manifest.permission.ACCESS_COARSE_LOCATION), "Tap \"Grant permissions\".")
-            r += Triple("Usage access (screen time)", app.systemActions.hasUsageAccess(), "Tap \"Grant permissions\", then switch NEXUS on in the Usage access list.")
+            r += Triple("Usage access (screen time)", app.systemActions.hasUsageAccess(), "Tap \"Grant permissions\", then switch Jarvis on in the Usage access list.")
             results.clear(); results += r
             render()
         }
@@ -197,11 +197,11 @@ class TaskCheckActivity : AppCompatActivity() {
     }
 
     private fun copy() {
-        val text = "NEXUS Category A self-check (${android.os.Build.MODEL}, Android ${android.os.Build.VERSION.RELEASE}, NEXUS ${runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull()})\n" +
+        val text = "Jarvis Category A self-check (${android.os.Build.MODEL}, Android ${android.os.Build.VERSION.RELEASE}, Jarvis ${runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull()})\n" +
             results.joinToString("\n") { (n, ok, d) -> "${if (ok) "OK  " else "FAIL"}  $n" + if (!ok || d.startsWith("Works") || d.endsWith("directly")) " — $d" else "" } +
             "\n\n" + ai.nexus.app.voice.NexusVoiceService.diagnostics() +
             (java.io.File(filesDir, "crash.txt").takeIf { it.exists() }?.readText()?.takeLast(3500)?.let { "\n\n--- crash log (latest) ---\n$it" } ?: "\n\nNo crashes logged.")
-        getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(android.content.ClipData.newPlainText("NEXUS check", text))
+        getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(android.content.ClipData.newPlainText("Jarvis check", text))
         Toast.makeText(this, "Copied — paste it in the chat", Toast.LENGTH_SHORT).show()
     }
 }

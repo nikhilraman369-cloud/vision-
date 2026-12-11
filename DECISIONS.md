@@ -33,3 +33,14 @@ Choices made without asking, as the build prompt asked. Each one can be changed 
 | 27 | Removed the volume-up+down shortcut entirely; added a quick-settings tile | Three interception designs all disturbed normal volume on the user's phone; not worth the risk | none |
 | 28 | Power-button support via VoiceInteractionService (no hardware-key interception) | The phone itself owns the power button; we only receive the assistant gesture, so normal power use is untouched | Settings > Listening |
 | 29 | YouTube Music songs: look the song up online and open the watch link in the app | The app's search shortcut never autoplays; tapping results was unreliable | Needs internet; falls back to UI |
+
+## 5.0
+
+| # | Decision | Why | Setting |
+|---|----------|-----|---------|
+| 30 | Jarvis's voice is Piper `en_GB-alan-medium`, **bundled in the APK** (+~60 MB) | 4.x depended on a download that sometimes didn't finish, so the phone's voice took over. Alan is British, male, calm and fast enough on the phone (Kokoro is more natural but needs a 132 MB download and is slower). No real person's voice is imitated or cloned. | Panel → Jarvis's voice |
+| 31 | Optional voices are Kokoro "George" (Jarvis Natural) and "Emma" (British female) from one 132 MB download | One file gives both the deeper male and the female voice you asked for | Panel → Jarvis's voice |
+| 32 | The voice is shaped in code (JarvisFx), not with Android's audio effects | Android's reverb and bass boost behave differently on every phone and sometimes not at all | — |
+| 33 | Backups are a plain JSON file in Downloads/Jarvis, saved only when you ask | The app's encryption key is deleted when the app is uninstalled, so an encrypted backup couldn't be restored. Logs and message summaries are left out. | Panel → Data & privacy |
+| 34 | The brain unloads under memory pressure or heat and reloads on the next wake | Android closes whole apps (ears included) when memory runs out; the brain is the biggest thing to give back | — |
+| 35 | The official Anthropic SDK stays for the optional online brain | It keeps the online brain current; its size cost is accepted | Settings → AI brain |

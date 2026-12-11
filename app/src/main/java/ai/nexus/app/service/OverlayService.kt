@@ -113,13 +113,13 @@ class OverlayService : Service() {
 
     private fun startForegroundCompat() {
         val nm = getSystemService(NotificationManager::class.java)!!
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "NEXUS assistant", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Jarvis assistant", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, Intent(this, OverlayService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
         val listen = PendingIntent.getService(this, 2, Intent(this, OverlayService::class.java).setAction(ACTION_LISTEN), PendingIntent.FLAG_IMMUTABLE)
         val n: Notification = Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("NEXUS is ready")
+            .setSmallIcon(ai.nexus.app.R.drawable.ic_stat_jarvis)
+            .setContentTitle("Jarvis is ready")
             .setContentText("Microphone is used only while the bubble glows green.")
             .setContentIntent(open)
             .addAction(Notification.Action.Builder(null, "Talk", listen).build())
@@ -148,7 +148,7 @@ class OverlayService : Service() {
         val s = app.memory.settings
         val b = OrbView(this).apply {
             alpha = s.bubbleOpacity
-            contentDescription = "NEXUS. Tap for the command card, double tap to talk, long press for the menu."
+            contentDescription = "Jarvis. Tap for the command card, double tap to talk, long press for the menu."
         }
         val lp = overlayParams(size, size).apply { x = dockX(s.bubbleSide); y = (s.bubbleY * screenH).toInt().coerceIn((60 * dp).toInt(), screenH - (160 * dp).toInt()) }
         val gestures = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
@@ -335,13 +335,13 @@ class OverlayService : Service() {
                 c.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) })
             }
             "menu" -> {
-                text(c, "NEXUS", 15f, Color.WHITE, bold = true)
+                text(c, "Jarvis", 15f, Color.WHITE, bold = true)
                 val s = app.memory.settings
                 val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
                 chip(grid, if (s.voiceMuted) "🔊 Unmute voice" else "🔇 Mute voice") { app.ask(if (s.voiceMuted) "unmute voice" else "mute voice"); hideCard() }
                 chip(grid, if (s.notificationWatching) "⏸ Pause notification watching" else "▶ Resume notification watching") { app.ask(if (s.notificationWatching) "pause notifications" else "resume notifications"); hideCard() }
                 chip(grid, "■ Stop speaking") { app.voice.shutUp(); hideCard() }
-                chip(grid, "☰ Open NEXUS") { openMain(null); hideCard() }
+                chip(grid, "☰ Open Jarvis") { openMain(null); hideCard() }
                 chip(grid, "✕ Hide bubble", 0xFF8A2E2E.toInt()) { stopSelf() }
                 c.addView(grid)
             }

@@ -171,6 +171,32 @@ class EverydayTest {
         assertTrue(r.last().contains("private"), r.toString())
     }
 
+    // 9b: no online brain: the phone brain summarizes, and a long chat is cut to its latest part so it fits the model.
+    @Test fun summarizeWorksOfflineOnThePhoneBrain() {
+        val (p, n, r) = setup()
+        val model = JarvisBrainTest.FakeModel("Exams move to March. New admit cards come in February.<|im_end|>")
+        n.phoneBrain = model.brain
+        p.foreground = "com.android.chrome"; p.pages = listOf(listOf("University exams postponed to March this year, says the notice.", "Students will get new admit cards by February."))
+        run(n, "summarize this")
+        assertEquals(1, model.prompts.size, r.toString())
+        assertTrue(model.prompts.single().contains("University exams postponed to March"), model.prompts.single())
+        assertEquals(listOf("Exams move to March.", "New admit cards come in February."), r.takeLast(2), r.toString())
+        p.foreground = "net.one97.paytm"; p.pages = listOf(listOf("Your wallet balance is 2,450 rupees today."))
+        run(n, "summarize this")
+        assertEquals(1, model.prompts.size, "a payment app is never summarized, even on the phone")
+    }
+
+    @Test fun phoneBrainSummaryPromptFitsTheModel() {
+        val brain = JarvisBrainTest.FakeModel("ok").brain
+        val chat = "FIRST-LINE " + (1..400).joinToString(" ") { "message $it said something" } + " LAST-LINE"
+        val pc = brain.summaryPrompt(chat, chat = true, app = "WhatsApp", boss = "Boss")
+        assertTrue(pc.contains("LAST-LINE") && !pc.contains("FIRST-LINE"), "a chat keeps its latest messages")
+        val pp = brain.summaryPrompt(chat, chat = false, app = "Chrome", boss = "Boss")
+        assertTrue(pp.contains("FIRST-LINE") && !pp.contains("LAST-LINE"), "a page keeps its start")
+        // ~3.3 characters per token for this kind of text: the prompt must leave room for the answer in 1280 tokens.
+        assertTrue(pc.length < 3300 && pp.length < 3300, "prompt too long: ${pc.length} / ${pp.length}")
+    }
+
     // 10
     @Test fun readAloudReadsEveryPageThenStops() {
         val (p, n, r) = setup()

@@ -126,6 +126,7 @@ class SettingsActivity : AppCompatActivity() {
                     is ai.nexus.app.brain.JarvisBrain.State.Loading -> "Waking the brain up… (about 10 s)"
                     is ai.nexus.app.brain.JarvisBrain.State.Ready -> "✓ Ready on the ${st.backend}" + (jb.lastFirstWordMs.takeIf { it > 0 }?.let { " · last answer started in %.1f s".format(it / 1000.0) } ?: "")
                     is ai.nexus.app.brain.JarvisBrain.State.Off -> "Switched off (downloaded, not using memory)."
+                    is ai.nexus.app.brain.JarvisBrain.State.Resting -> "Resting because ${st.why}. It wakes up with you next time."
                     is ai.nexus.app.brain.JarvisBrain.State.Error -> "⚠ " + st.message
                 }
                 brainAction.text = when (st) {
@@ -133,6 +134,7 @@ class SettingsActivity : AppCompatActivity() {
                     is ai.nexus.app.brain.JarvisBrain.State.Downloading -> "Stop download"
                     is ai.nexus.app.brain.JarvisBrain.State.Off -> "Switch it on"
                     is ai.nexus.app.brain.JarvisBrain.State.Error -> "Try again"
+                    is ai.nexus.app.brain.JarvisBrain.State.Resting -> "Wake it now"
                     else -> ""
                 }
                 brainAction.visibility = if (brainAction.text.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE
@@ -143,8 +145,8 @@ class SettingsActivity : AppCompatActivity() {
         val voice = card("🔊  Voice")
         voice.toggle("Speak replies", s.speakResponses) { v -> update { it.copy(speakResponses = v) } }
         voice.toggle("Say \"done\" after a task (off: just a vibration)", s.spokenAcks) { v -> update { it.copy(spokenAcks = v) } }
-        val packTitle = VoicePackManager.PACKS.firstOrNull { it.id == s.voicePack }?.title
-        voice.addView(label("Voice: " + if (s.voiceEngine == "neural" && packTitle != null && app.voicePacks.installed(s.voicePack)) packTitle else "the phone's own voice", 12.5f, Ui.MUTED), Ui.matchWrap().apply { topMargin = dp(6) })
+        val packTitle = VoicePackManager.PACKS.firstOrNull { it.id == s.voicePack && app.voicePacks.available(it.id) }?.title ?: "Jarvis"
+        voice.addView(label("Voice: " + if (app.cinematic.ready) packTitle else "starting… (the phone's voice covers until then)", 12.5f, Ui.MUTED), Ui.matchWrap().apply { topMargin = dp(6) })
         voice.addView(button("Choose Jarvis's voice →", Ui.BG) { startActivity(Intent(this, PanelActivity::class.java).putExtra("section", "voice")) }, Ui.matchWrap().apply { topMargin = dp(6) })
         voice.addView(label("Speaking speed", 13f, Ui.MUTED), Ui.matchWrap().apply { topMargin = dp(8) })
         voice.addView(SeekBar(this).apply {

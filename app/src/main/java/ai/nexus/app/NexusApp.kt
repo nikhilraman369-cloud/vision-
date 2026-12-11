@@ -35,6 +35,8 @@ class NexusApp : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + guard)
     lateinit var memory: LongTermMemory
     lateinit var life: ai.nexus.core.life.LifeEngine
+    lateinit var memoryFile: ai.nexus.app.util.EncryptedStorage
+    lateinit var lifeFile: ai.nexus.app.util.EncryptedStorage
     lateinit var systemActions: AndroidSystemActions
     lateinit var voicePacks: ai.nexus.app.voice.VoicePackManager
     lateinit var cinematic: ai.nexus.app.voice.CinematicVoice
@@ -63,8 +65,10 @@ class NexusApp : Application() {
     override fun onCreate() {
         super.onCreate()
         // Everything is stored encrypted on the phone (AES-GCM, key in the Android Keystore).
-        memory = LongTermMemory(ai.nexus.app.util.EncryptedStorage(File(filesDir, "nexus-memory.json")))
-        life = ai.nexus.core.life.LifeEngine(ai.nexus.core.life.LifeStore(ai.nexus.app.util.EncryptedStorage(File(filesDir, "nexus-life.json"))), memory)
+        memoryFile = ai.nexus.app.util.EncryptedStorage(File(filesDir, "nexus-memory.json"))
+        lifeFile = ai.nexus.app.util.EncryptedStorage(File(filesDir, "nexus-life.json"))
+        memory = LongTermMemory(memoryFile)
+        life = ai.nexus.core.life.LifeEngine(ai.nexus.core.life.LifeStore(lifeFile), memory)
         installCrashLog()
         device = AndroidDevice(this)
         systemActions = AndroidSystemActions(this)
@@ -77,6 +81,7 @@ class NexusApp : Application() {
         migrateTo21()
         migrateTo23()
         migrateTo413()
+        migrateTo50()
         applySettings()
 
         // Real answers without any key: Wikipedia, weather, dictionary, news.
@@ -85,6 +90,7 @@ class NexusApp : Application() {
         // Jarvis's own brain on the phone (free, offline): loads in the background if downloaded.
         jarvisBrain = ai.nexus.app.brain.JarvisBrain(this, scope) { b -> nexus.phoneBrain = b }
         jarvisBrain.start(memory.settings.usePhoneBrain)
+        watchPressure()
         haptics = ai.nexus.app.voice.HapticEngine(this)
         edgeGlow = ai.nexus.app.ui.EdgeGlow(this)
         watchGlow()
@@ -93,6 +99,9 @@ class NexusApp : Application() {
         voicePacks = ai.nexus.app.voice.VoicePackManager(this, scope)
         cinematic = ai.nexus.app.voice.CinematicVoice(this, voicePacks)
         voice.cinematic = cinematic
+        voice.onNeuralBroken = { reloadVoiceSoon() }
+        // Old voice downloads nothing uses any more (the built-in voice replaced them): free the space.
+        scope.launch(Dispatchers.IO) { runCatching { voicePacks.deleteLeftovers() } }
         nexus.waitForSpeech = {
             kotlinx.coroutines.withTimeoutOrNull(4000) { voice.state.first { it == ai.nexus.app.voice.VoiceState.SPEAKING } }
             kotlinx.coroutines.withTimeoutOrNull(180_000) { voice.state.first { it != ai.nexus.app.voice.VoiceState.SPEAKING } }
@@ -102,6 +111,8 @@ class NexusApp : Application() {
         powers.start()
         loadVoice()
         life.store.cleanup()
+        // A saved file that couldn't be read in full was recovered (or kept aside): say so once, plainly.
+        listOfNotNull(memory.loadProblem, life.store.loadProblem).forEach { add(ChatLine(false, "⚠ $it", detail = true)) }
         scope.launch { refreshVocabulary() }
         nexus.onSchedule = { a -> runCatching { ai.nexus.app.life.ReminderScheduler.scheduleAction(this@NexusApp, a) } }
         nexus.onUnschedule = { id -> runCatching { ai.nexus.app.life.ReminderScheduler.cancelAction(this@NexusApp, id) } }
@@ -184,6 +195,57 @@ class NexusApp : Application() {
     /** "Hey Jarvis, open YouTube" → "open YouTube" (the recogniser sometimes hears the wake word again). */
     private fun stripWake(t: String) = t.replace(WAKE_PREFIX, "").trim()
 
+    // ---------------------------------------------------------------- memory and heat
+    // The brain holds about 1.5 GB of RAM and works the GPU hard. When the phone runs short of memory, Android
+    // closes whole apps, ears included; when it's hot, the brain makes it hotter. So the brain rests at those
+    // times (commands keep working without it) and comes back on the next wake once things are fine.
+
+    private fun availMemBytes(): Pair<Long, Boolean> = runCatching {
+        val mi = android.app.ActivityManager.MemoryInfo()
+        getSystemService(android.app.ActivityManager::class.java)?.getMemoryInfo(mi)
+        mi.availMem to mi.lowMemory
+    }.getOrDefault(Long.MAX_VALUE to false)
+
+    private fun thermal(): Int = if (android.os.Build.VERSION.SDK_INT >= 29)
+        runCatching { getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus ?: 0 }.getOrDefault(0) else 0
+
+    private fun watchPressure() {
+        if (android.os.Build.VERSION.SDK_INT >= 29) runCatching {
+            getSystemService(android.os.PowerManager::class.java)?.addThermalStatusListener(mainExecutor) { st ->
+                if (st >= android.os.PowerManager.THERMAL_STATUS_SEVERE) jarvisBrain.rest("the phone is hot")
+            }
+        }
+        scope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(90_000)
+                checkMemory()
+            }
+        }
+    }
+
+    private fun checkMemory() {
+        val (avail, low) = availMemBytes()
+        if ((low || avail < 450_000_000L) && jarvisBrain.loaded && nexus.state.value != AgentState.THINKING) jarvisBrain.rest("the phone was short of memory")
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        @Suppress("DEPRECATION")
+        if (level >= TRIM_MEMORY_BACKGROUND || level == TRIM_MEMORY_RUNNING_CRITICAL) {
+            if (::cinematic.isInitialized) runCatching { cinematic.trim() }
+            if (::jarvisBrain.isInitialized) checkMemory()
+        }
+    }
+
+    /** On every wake: bring a resting brain back if memory and heat allow (with some headroom, so it doesn't flap). */
+    fun wakeBrain() {
+        if (!::jarvisBrain.isInitialized || !memory.settings.usePhoneBrain || jarvisBrain.loaded) return
+        if (jarvisBrain.state.value !is ai.nexus.app.brain.JarvisBrain.State.Resting) return
+        val (avail, low) = availMemBytes()
+        if (low || avail < 800_000_000L || thermal() >= android.os.PowerManager.THERMAL_STATUS_SEVERE) return
+        jarvisBrain.start(true)
+    }
+
     /** The recogniser heard your command: show it on the glowing edge, wake the screen if the command needs it, do it. */
     private fun onHeard(text: String) {
         ai.nexus.app.voice.NexusVoiceService.showHeard(text)
@@ -196,6 +258,7 @@ class NexusApp : Application() {
      */
     fun wake() {
         if (voice.listening) return
+        wakeBrain()
         if (::haptics.isInitialized) haptics.tick()
         if (memory.settings.earcons) sounds.activate()
         voice.startListening()
@@ -248,13 +311,13 @@ class NexusApp : Application() {
     private fun teachNotification(active: Boolean) {
         val nm = getSystemService(android.app.NotificationManager::class.java) ?: return
         if (!active) { nm.cancel(TEACH_NOTIF); return }
-        nm.createNotificationChannel(android.app.NotificationChannel("nexus_teach", "NEXUS teaching", android.app.NotificationManager.IMPORTANCE_DEFAULT))
+        nm.createNotificationChannel(android.app.NotificationChannel("nexus_teach", "Jarvis teaching", android.app.NotificationManager.IMPORTANCE_DEFAULT))
         val done = android.app.PendingIntent.getActivity(this, 31, Intent(this, ai.nexus.app.ui.TeachActivity::class.java).putExtra("finish", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
         val cancel = android.app.PendingIntent.getBroadcast(this, 32, Intent(this, ai.nexus.app.life.LifeReceiver::class.java).setAction(ai.nexus.app.life.LifeReceiver.ACTION_TEACH_CANCEL),
             android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
-        nm.notify(TEACH_NOTIF, android.app.Notification.Builder(this, "nexus_teach").setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle("● NEXUS is watching").setContentText("Do the task yourself, then tap Done.")
+        nm.notify(TEACH_NOTIF, android.app.Notification.Builder(this, "nexus_teach").setSmallIcon(ai.nexus.app.R.drawable.ic_stat_jarvis)
+            .setContentTitle("● Jarvis is watching").setContentText("Do the task yourself, then tap Done.")
             .addAction(android.app.Notification.Action.Builder(null, "Done ✓", done).build())
             .addAction(android.app.Notification.Action.Builder(null, "Cancel", cancel).build())
             .setOngoing(true).build())
@@ -278,26 +341,52 @@ class NexusApp : Application() {
     val voiceStatus: StateFlow<String> = _voiceStatus
 
     /**
-     * Load the neural voice. If the selected pack isn't downloaded but another one is, switch to that
-     * one (otherwise nothing would ever load). [onResult] is called with true when it's ready to speak.
+     * Load Jarvis's voice. The built-in voice always works; the optional Natural/Emma voice falls back to it if
+     * it isn't downloaded or can't start. A build without the built-in voice downloads it once (any network:
+     * it's the main voice), with the phone's voice covering meanwhile. [onResult] gets true when it's ready.
      */
     fun loadVoice(onResult: (Boolean) -> Unit = {}) {
         val s = memory.settings
-        voice.useNeural = s.voiceEngine == "neural"
-        if (s.voiceEngine != "neural") { _voiceStatus.value = "Using the phone's own voice."; onResult(false); return }
-        var id = s.voicePack
-        if (!voicePacks.installed(id)) {
-            val other = ai.nexus.app.voice.VoicePackManager.PACKS.firstOrNull { voicePacks.installed(it.id) }
-            if (other == null) { _voiceStatus.value = "No voice downloaded yet, so the phone's own voice is speaking. Download a pack below."; voice.useNeural = false; onResult(false); return }
-            id = other.id
-            memory.updateSettings { it.copy(voicePack = id) }
+        val packs = ai.nexus.app.voice.VoicePackManager
+        voice.useNeural = s.voiceEngine != "system"
+        if (s.voiceEngine == "system") { _voiceStatus.value = "Using the phone's own voice."; onResult(false); return }
+        var id = s.voicePack.takeIf { voicePacks.pack(it) != null } ?: packs.JARVIS
+        if (!voicePacks.available(id)) id = packs.JARVIS
+        if (id == packs.JARVIS && !voicePacks.available(packs.JARVIS)) {
+            _voiceStatus.value = "Getting Jarvis's voice (64 MB, one time)… the phone's voice speaks until it's ready."
+            voice.useNeural = false
+            if (!voicePacks.busy()) voicePacks.download(packs.JARVIS, wifiOnly = false) { loadVoice() }
+            onResult(false); return
         }
         val title = voicePacks.pack(id)?.title ?: id
-        _voiceStatus.value = "Loading $title… (a few seconds)"
+        _voiceStatus.value = "Loading $title…"
         cinematic.load(id) { ok ->
-            if (!ok) voice.useNeural = false
-            _voiceStatus.value = if (ok) "✅ Butler voice ready: $title" else "⚠ The downloaded voice couldn't start: ${cinematic.lastError ?: "unknown reason"}. Using the phone's voice."
+            if (!ok && id != packs.JARVIS && voicePacks.available(packs.JARVIS)) {
+                val why = cinematic.lastError ?: "unknown reason"
+                cinematic.load(packs.JARVIS) { ok2 ->
+                    voice.useNeural = ok2
+                    _voiceStatus.value = if (ok2) "⚠ $title couldn't start ($why), so Jarvis's built-in voice is speaking." else "⚠ Jarvis's voice couldn't start: ${cinematic.lastError ?: why}. The phone's voice is covering."
+                    onResult(ok2)
+                }
+                return@load
+            }
+            voice.useNeural = ok
+            _voiceStatus.value = if (ok) "✅ $title is speaking" + (if (id != packs.JARVIS) "" else " (built in)") else "⚠ Jarvis's voice couldn't start: ${cinematic.lastError ?: "unknown reason"}. The phone's voice is covering for now."
             onResult(ok)
+        }
+    }
+
+    private var lastVoiceReload = 0L
+
+    /** Jarvis's voice failed while speaking: rebuild it from scratch (at most every 30 s). */
+    private fun reloadVoiceSoon() {
+        val now = System.currentTimeMillis()
+        if (now - lastVoiceReload < 30_000) return
+        lastVoiceReload = now
+        val id = cinematic.loadedPack ?: memory.settings.voicePack
+        scope.launch(Dispatchers.Main) {
+            kotlinx.coroutines.delay(1500)
+            cinematic.load(id, force = true) { ok -> if (!ok) loadVoice() }
         }
     }
 
@@ -320,7 +409,7 @@ class NexusApp : Application() {
     suspend fun llmText(prompt: String): String? {
         val b = nexus.brain as? ClaudeBrain ?: return null
         if (memory.settings.llmProvider != "claude") return null
-        return runCatching { b.complete("You are NEXUS, a concise writing assistant.", prompt, 1200) }.getOrNull()
+        return runCatching { b.complete("You are Jarvis, a concise writing assistant.", prompt, 1200) }.getOrNull()
     }
 
     /** Crashes are written to the diagnostics log, so they can be reviewed in the app. */
@@ -380,6 +469,15 @@ class NexusApp : Application() {
         if (prefs.getBoolean("migrated413", false)) return
         memory.updateSettings { it.copy(spokenAcks = false) }
         prefs.edit().putBoolean("migrated413", true).apply()
+    }
+
+    /** 5.0: everyone gets Jarvis's own voice (built in); the old voice packs are gone. */
+    private fun migrateTo50() {
+        val prefs = getSharedPreferences("nexus", MODE_PRIVATE)
+        if (prefs.getBoolean("migrated50", false)) return
+        val ids = ai.nexus.app.voice.VoicePackManager.PACKS.map { it.id }
+        memory.updateSettings { it.copy(voiceEngine = "neural", voicePack = if (it.voicePack in ids) it.voicePack else ai.nexus.app.voice.VoicePackManager.JARVIS) }
+        prefs.edit().putBoolean("migrated50", true).apply()
     }
 
     /** 2.3: NEXUS talks through every task ("On it" → result). Make sure speech is on and never "quiet". */
@@ -461,7 +559,7 @@ class NexusApp : Application() {
         val s = memory.settings
         voice.language = s.language
         voice.speechRate = s.speechRate
-        // Clean voice: no pitch shifting, no reverb or bass effects, just the voice itself.
+        // Jarvis's voice is shaped by JarvisFx; this pitch only applies to the phone's voice when it has to cover.
         voice.pitch = 1f
         voice.effects = false
         voice.muted = s.voiceMuted

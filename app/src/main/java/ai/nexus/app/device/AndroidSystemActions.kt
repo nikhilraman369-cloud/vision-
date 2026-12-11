@@ -292,7 +292,7 @@ class AndroidSystemActions(private val context: Context) : SystemActions {
                 SysResult.Done(if (target) "Do not disturb is on." else "Do not disturb is off.")
             } else {
                 start(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
-                SysResult.NeedsPermission("dnd", "Please allow NEXUS to control Do Not Disturb, then ask again.")
+                SysResult.NeedsPermission("dnd", "Please allow Jarvis to control Do Not Disturb, then ask again.")
             }
         }
 
@@ -315,7 +315,7 @@ class AndroidSystemActions(private val context: Context) : SystemActions {
 
     private fun needWriteSettings(): SysResult {
         start(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${context.packageName}")))
-        return SysResult.NeedsPermission("write_settings", "Please allow NEXUS to modify system settings, then ask again.")
+        return SysResult.NeedsPermission("write_settings", "Please allow Jarvis to modify system settings, then ask again.")
     }
 
     override suspend fun setVolume(percent: Int, relative: Boolean): SysResult {
@@ -498,7 +498,7 @@ class AndroidSystemActions(private val context: Context) : SystemActions {
         val nm = context.getSystemService(NotificationManager::class.java)!!
         if (mode != "normal" && !nm.isNotificationPolicyAccessGranted) {
             start(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
-            return SysResult.NeedsPermission("dnd", "Please allow NEXUS to control Do Not Disturb (needed for silent mode), then ask again.")
+            return SysResult.NeedsPermission("dnd", "Please allow Jarvis to control Do Not Disturb (needed for silent mode), then ask again.")
         }
         am.ringerMode = when (mode) { "silent" -> AudioManager.RINGER_MODE_SILENT; "vibrate" -> AudioManager.RINGER_MODE_VIBRATE; else -> AudioManager.RINGER_MODE_NORMAL }
         return SysResult.Done(when (mode) { "silent" -> "Silent mode on."; "vibrate" -> "Vibrate mode on."; else -> "Sound is back on." })

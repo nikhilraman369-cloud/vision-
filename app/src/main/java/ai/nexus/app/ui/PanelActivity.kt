@@ -65,6 +65,25 @@ class PanelActivity : AppCompatActivity() {
             lifecycleScope.launch { app.voicePacks.state.collect { refresh() } }
             lifecycleScope.launch { app.voiceStatus.collect { refresh() } }
         }
+        if (savedInstanceState == null && intent.getBooleanExtra("restore", false)) pickBackup()
+    }
+
+    private fun pickBackup() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+            .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/plain", "application/octet-stream"))
+        runCatching { startActivityForResult(i, REQ_RESTORE) }.onFailure { Toast.makeText(this, "This phone has no file picker.", Toast.LENGTH_LONG).show() }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_RESTORE || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        AlertDialog.Builder(this).setMessage("Replace Jarvis's memory and tasks with this backup?")
+            .setPositiveButton("Restore") { _, _ ->
+                runCatching { ai.nexus.app.util.Backup.restore(app, uri) }
+                    .onSuccess { Toast.makeText(this, it, Toast.LENGTH_LONG).show(); refresh() }
+                    .onFailure { Toast.makeText(this, it.message ?: "Couldn't restore that file.", Toast.LENGTH_LONG).show() }
+            }.setNegativeButton("Cancel", null).show()
     }
 
     override fun onResume() { super.onResume(); refresh() }
@@ -148,7 +167,7 @@ class PanelActivity : AppCompatActivity() {
         .setPositiveButton("Copy") { _, _ -> copy(body) }.setNegativeButton("Close", null).show()
 
     private fun copy(text: String) {
-        getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(android.content.ClipData.newPlainText("NEXUS", text))
+        getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(android.content.ClipData.newPlainText("Jarvis", text))
         Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
     }
 
@@ -157,6 +176,8 @@ class PanelActivity : AppCompatActivity() {
         else if (sec == "skills") startActivity(Intent(this, TeachActivity::class.java))
         else startActivity(Intent(this, PanelActivity::class.java).putExtra("section", sec))
     private fun fmtTime(ms: Long) = SimpleDateFormat("d MMM, h:mm a", Locale.ENGLISH).format(Date(ms))
+
+    private companion object { const val REQ_RESTORE = 71 }
 
     // ------------------------------------------------------------ sections
 
@@ -173,7 +194,7 @@ class PanelActivity : AppCompatActivity() {
     /** Record an app's real screens so NEXUS can be taught it properly. */
     private fun appMap() {
         val rec = ai.nexus.app.learn.AppMapRecorder
-        title("Teach NEXUS an app", "Records the layout of each screen you open (buttons, lists, ids, positions), so NEXUS can be taught that app from its real screens. What you type is never saved.")
+        title("Teach Jarvis an app", "Records the layout of each screen you open (buttons, lists, ids, positions), so Jarvis can be taught that app from its real screens. What you type is never saved.")
         if (rec.recording) {
             card {
                 addView(label("● Recording · ${rec.saved()} screens saved", 16f, 0xFFFF6B6B.toInt(), bold = true))
@@ -183,7 +204,7 @@ class PanelActivity : AppCompatActivity() {
         } else {
             card {
                 addView(label("How to do it (2–3 minutes per app)", 15f, bold = true))
-                addView(label("1. Tap Start.\n2. Open the app and visit its main screens, e.g. for YouTube Music: home → search → type a song → results → play a song → the player → library.\n3. Tap the bar at the top to stop.\n4. Tap Share file and send it to the person improving NEXUS.\n\nYou can do several apps in one recording.", 13f, Ui.MUTED))
+                addView(label("1. Tap Start.\n2. Open the app and visit its main screens, e.g. for YouTube Music: home → search → type a song → results → play a song → the player → library.\n3. Tap the bar at the top to stop.\n4. Tap Share file and send it to the person improving Jarvis.\n\nYou can do several apps in one recording.", 13f, Ui.MUTED))
                 actions("● Start" to {
                     rec.start(this@PanelActivity)
                     android.widget.Toast.makeText(this@PanelActivity, "Recording. Open the app now.", android.widget.Toast.LENGTH_LONG).show()
@@ -199,7 +220,7 @@ class PanelActivity : AppCompatActivity() {
                             val uri = runCatching { rec.exportToDownloads(this@PanelActivity) }.getOrNull()
                             if (uri != null) {
                                 startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Send the app map"))
-                                note("Also saved in Downloads/NEXUS.")
+                                note("Also saved in Downloads/Jarvis.")
                             } else copy(f.readText().take(200_000))
                         },
                         "Preview" to { show(f.name, f.readText().take(6000)) },
@@ -241,13 +262,13 @@ class PanelActivity : AppCompatActivity() {
     }
 
     private fun skills() {
-        title("Skills", "Things you taught NEXUS. It checks these first. Say \"teach me\" any time, or tap Re-teach.")
+        title("Skills", "Things you taught Jarvis. It checks these first. Say \"teach me\" any time, or tap Re-teach.")
         card { addView(label("Weekly self-review", 15f, bold = true)); addView(label(Briefs.weekly(app.life.data, now), 13f, Ui.MUTED))
             val fails = app.life.data.diagnostics.filter { it.ms > now - 7 * 86_400_000L && it.result != "Success" }.groupBy { it.request }.entries.sortedByDescending { it.value.size }.take(5)
             fails.forEach { (req, list) -> addView(label("✗ \"$req\" failed ${list.size}×: ${list.last().detail.take(70)}", 12.5f)); actions("Re-teach" to { app.nexus.teach(req); finish() }) }
         }
         val list = app.life.data.skills
-        if (list.isEmpty()) note("No skills yet. When NEXUS gets stuck it will ask you to teach it.")
+        if (list.isEmpty()) note("No skills yet. When Jarvis gets stuck it will ask you to teach it.")
         for (sk in list.sortedByDescending { it.lastUsedMs ?: it.createdMs }) card {
             addView(label(sk.name + (if (!sk.enabled) "  (off)" else "") + (if (sk.weak) "  ⚠ weak" else ""), 15f, bold = true))
             addView(label("Say: " + sk.triggers.joinToString("  |  "), 12.5f))
@@ -302,7 +323,7 @@ class PanelActivity : AppCompatActivity() {
     }
 
     private fun notifications() {
-        title("Notification rules", "NEXUS reads only the apps you choose. OTPs, bank and payment messages are always ignored and never stored.")
+        title("Notification rules", "Jarvis reads only the apps you choose. OTPs, bank and payment messages are always ignored and never stored.")
         val r = app.life.data.rules
         toggle("Watch notifications", s.notificationWatching && r.enabled) { v -> update { it.copy(notificationWatching = v) }; app.life.store.mutate { d -> d.copy(rules = d.rules.copy(enabled = v)) } }
         toggle("Tell me about important ones out loud (never in calls, sleep or quiet hours)", r.announce) { v -> app.life.store.mutate { d -> d.copy(rules = d.rules.copy(announce = v)) } }
@@ -338,9 +359,10 @@ class PanelActivity : AppCompatActivity() {
     }
 
     private fun voice() {
-        title("Voice", "All voices run offline on your phone. Download a pack once, then tap any voice in it to use it.")
+        title("Jarvis's voice", "Built into the app, works offline. Every reply gets the same polish, so it sounds like Jarvis on earbuds and on the speaker.")
         app.voiceStatus.value.takeIf { it.isNotBlank() }?.let { note(it) }
         app.voice.bluetoothHint()?.let { note("🎧 $it") }
+        if (app.cinematic.volumeIsZero()) note("🔇 Media volume is at zero, so you won't hear Jarvis. Turn the volume up.")
         card {
             addView(label("Can you hear me?", 15.5f, bold = true))
             addView(label("Plays a sentence, then tells you what worked and what didn't.", 12f, Ui.MUTED))
@@ -354,35 +376,41 @@ class PanelActivity : AppCompatActivity() {
                 }
             })
         }
-        spinner("Voice engine", listOf("neural" to "Neural voices (best)", "system" to "Phone's own voice (no download)"), s.voiceEngine) { v -> update { it.copy(voiceEngine = v) }; app.loadVoice(); refresh() }
         val st = app.voicePacks.state.value
         if (st is VoicePackManager.State.Downloading) note("Downloading… ${st.percent}%")
         if (st is VoicePackManager.State.Unpacking) note("Unpacking…")
         if (st is VoicePackManager.State.Error) note("⚠ ${st.message}")
-        app.cinematic.lastError?.let { note("Voice engine: $it — using the phone's voice instead.") }
-        fun use(id: String, test: Boolean) {
+        fun use(id: String) {
             update { it.copy(voicePack = id, voiceEngine = "neural") }
-            app.loadVoice(); refresh()
-            if (test) window.decorView.postDelayed({ app.voice.speak("Good evening, ${s.addressAs}. All systems are ready, and I'm at your service.") }, 700)
+            app.loadVoice { ok -> if (ok) runOnUiThread { app.voice.speak("Good evening, ${s.addressAs}. All systems are online, and I'm at your service.") } }
+            refresh()
         }
-        for ((folder, voices) in VoicePackManager.groups()) card {
-            val first = voices.first()
-            val inst = app.voicePacks.installed(first.id)
-            val packName = if (folder.startsWith("kokoro")) "Studio pack — ${voices.size} voices" else if (voices.size > 1) "Semaine pack — ${voices.size} voices" else first.title
-            addView(label(packName, 15.5f, bold = true))
-            addView(label(first.size + if (inst) " · downloaded" else "", 12f, Ui.MUTED))
-            if (!inst) actions("Download" to { app.voicePacks.download(first.id, s.wifiOnlyDownloads) { runOnUiThread { use(first.id, true) } } })
-            if (inst || voices.size > 1) for (v in voices) {
-                val selected = s.voicePack == v.id
-                val row = LinearLayout(this@PanelActivity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(6), 0, 0) }
-                row.addView(label((if (selected) "● " else "○ ") + v.title, 14f, if (selected) Ui.OK else Ui.TEXT), LinearLayout.LayoutParams(0, -2, 1f))
-                if (inst) row.addView(button("▶ Use", if (selected) Ui.OK else Ui.BG) { use(v.id, true) }.apply { textSize = 12f })
+        card {
+            addView(label("Voice", 15.5f, bold = true))
+            for (p in VoicePackManager.PACKS) {
+                val selected = (s.voicePack == p.id) && app.voicePacks.available(p.id) || (p.id == VoicePackManager.JARVIS && !app.voicePacks.available(s.voicePack))
+                val avail = app.voicePacks.available(p.id)
+                val row = LinearLayout(this@PanelActivity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(8), 0, 0) }
+                val text = LinearLayout(this@PanelActivity).apply { orientation = LinearLayout.VERTICAL }
+                text.addView(label((if (selected) "● " else "○ ") + p.title, 14.5f, if (selected) Ui.OK else Ui.TEXT, bold = selected))
+                text.addView(label(p.blurb, 11.5f, Ui.MUTED))
+                row.addView(text, LinearLayout.LayoutParams(0, -2, 1f))
+                val busy = app.voicePacks.busy()
+                when {
+                    avail && !selected -> row.addView(button("▶ Use", Ui.BG) { use(p.id) }.apply { textSize = 12f })
+                    !avail && !busy -> row.addView(button("⬇ ${p.sizeMb} MB", Ui.BG) { app.voicePacks.download(p.id, s.wifiOnlyDownloads) { runOnUiThread { use(p.id) } } }.apply { textSize = 12f })
+                }
                 addView(row, Ui.matchWrap())
             }
-            if (inst) actions("Delete pack" to { app.voicePacks.delete(first.id); refresh() })
+            if (app.voicePacks.busy()) actions("Cancel download" to { app.voicePacks.cancel(); refresh() })
+            if (app.voicePacks.installed(VoicePackManager.NATURAL)) actions("Delete the Natural download (132 MB)" to {
+                if (s.voicePack != VoicePackManager.JARVIS) update { it.copy(voicePack = VoicePackManager.JARVIS) }
+                app.voicePacks.delete(VoicePackManager.NATURAL); app.loadVoice(); refresh()
+            })
         }
-        toggle("Download voice packs on Wi-Fi only", s.wifiOnlyDownloads) { v -> update { it.copy(wifiOnlyDownloads = v) } }
-        slider("Speed", 60, 160, (s.speechRate * 100).toInt(), { "${it}%" }) { v -> update { it.copy(speechRate = v / 100f) } }
+        app.cinematic.speedNote()?.let { note("Speed: ${app.voicePacks.pack(app.cinematic.loadedPack ?: "")?.title ?: "Jarvis"} is $it.") }
+        slider("Speaking speed", 60, 160, (s.speechRate * 100).toInt(), { "${it}%" }) { v -> update { it.copy(speechRate = v / 100f) } }
+        toggle("Download voices on Wi-Fi only", s.wifiOnlyDownloads) { v -> update { it.copy(wifiOnlyDownloads = v) } }
         toggle("Chime when listening starts", s.earcons) { v -> update { it.copy(earcons = v) } }
         toggle("Speak replies", s.speakResponses) { v -> update { it.copy(speakResponses = v) } }
         toggle("Say \"On it\" for longer tasks", s.spokenAcks) { v -> update { it.copy(spokenAcks = v) } }
@@ -424,10 +452,15 @@ class PanelActivity : AppCompatActivity() {
     }
 
     private fun diagnostics() {
-        title("Diagnostics", "Every action NEXUS took, how long it took, and why anything failed.")
+        title("Diagnostics", "Every action Jarvis took, how long it took, and why anything failed.")
         val all = app.life.data.diagnostics
         val fails = all.count { it.result != "Success" }
         note("${all.size} actions logged · $fails not successful · avg ${if (all.isEmpty()) 0 else all.map { it.durationMs }.average().toLong()} ms per step")
+        val storage = listOfNotNull(app.memory.loadProblem, app.life.store.loadProblem,
+            app.memoryFile.lastError?.let { "Memory file: $it" }, app.lifeFile.lastError?.let { "Tasks file: $it" })
+        val free = ai.nexus.app.util.Downloader.freeBytes(filesDir)
+        note((if (storage.isEmpty()) "Storage: memory and tasks are saved and readable." else "Storage: " + storage.joinToString(" · ")) +
+            (if (free == Long.MAX_VALUE) "" else " · ${free / 1_000_000} MB free on the phone"))
         box.addView(button("Copy failure report", Ui.CARD) {
             copy(all.filter { it.result != "Success" }.takeLast(30).joinToString("\n\n") { "${fmtTime(it.ms)} \"${it.request}\" → ${it.step}: ${it.result} ${it.detail}\nScreen: ${it.screen}" })
         }, Ui.matchWrap().apply { topMargin = dp(6) })
@@ -436,7 +469,7 @@ class PanelActivity : AppCompatActivity() {
         all.takeLast(80).reversed().forEach { e -> card {
             addView(label("${if (e.result == "Success") "✓" else "✗"} ${e.step}", 13.5f, bold = true))
             addView(label("${fmtTime(e.ms)} · ${e.durationMs} ms · ${e.app.substringAfterLast('.')}\n\"${e.request}\"${if (e.detail.isNotBlank()) "\n${e.detail}" else ""}", 12f, Ui.MUTED))
-            if (e.result != "Success") actions("Re-teach" to { app.nexus.teach(e.request); finish() }, "Screen" to { show("What NEXUS saw", e.screen) })
+            if (e.result != "Success") actions("Re-teach" to { app.nexus.teach(e.request); finish() }, "Screen" to { show("What Jarvis saw", e.screen) })
         } }
     }
 
@@ -455,9 +488,10 @@ class PanelActivity : AppCompatActivity() {
             Triple("Notification access", "To understand messages and control media.", (Settings.Secure.getString(contentResolver, "enabled_notification_listeners") ?: "").contains(packageName)) to { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
             Triple("Show notifications", "For reminders and briefs.", Build.VERSION.SDK_INT < 33 || granted(Manifest.permission.POST_NOTIFICATIONS)) to { if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2) },
             Triple("Exact alarms", "So reminders fire on time.", alarms) to { if (Build.VERSION.SDK_INT >= 31) startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName"))) },
-            Triple("Unrestricted battery", "So Android doesn't stop NEXUS in the background.", pm?.isIgnoringBatteryOptimizations(packageName) == true) to {
+            Triple("Unrestricted battery", "So Android doesn't stop Jarvis in the background.", pm?.isIgnoringBatteryOptimizations(packageName) == true) to {
                 runCatching { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }.onFailure { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
             },
+            Triple("Background running (${Build.MANUFACTURER})", "Some phones stop apps in the background unless allowed in their own settings.", !ai.nexus.app.util.KeepAlive.needsVendorStep(this)) to { ai.nexus.app.util.KeepAlive.openVendorSettings(this) },
             Triple("Contacts, calls & SMS", "To call and message by name.", granted(Manifest.permission.READ_CONTACTS) && granted(Manifest.permission.CALL_PHONE)) to { requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE, Manifest.permission.SEND_SMS, Manifest.permission.ANSWER_PHONE_CALLS), 3) },
             Triple("Do Not Disturb access", "For Study/Sleep modes and silent mode.", nm?.isNotificationPolicyAccessGranted == true) to { startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) },
             Triple("Modify system settings", "For brightness and auto-rotate.", Settings.System.canWrite(this)) to { startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName"))) },
@@ -472,7 +506,7 @@ class PanelActivity : AppCompatActivity() {
             addView(label(info.second, 12f, Ui.MUTED))
             if (!info.third) actions("Fix" to fix)
         }
-        note("If \"Phone control\" is greyed out: Settings → Apps → NEXUS → ⋮ → Allow restricted settings.")
+        note("If \"Phone control\" is greyed out: Settings → Apps → Jarvis → ⋮ → Allow restricted settings.")
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -484,18 +518,23 @@ class PanelActivity : AppCompatActivity() {
         header("WHAT IS STORED")
         note("• Memory: facts, people, preferences, aliases you taught (until you delete them)\n• Tasks, modes, skills, study log, expenses\n• Notifications: only from watched apps; raw text kept 7 days, then only the summary\n• Diagnostics: the last 600 actions\n• Never stored: passwords, OTPs, card/bank numbers, ID numbers, payment messages")
         header("BACKUP")
-        box.addView(button("Export everything (share as text)", Ui.CARD) {
-            val all = "{\"memory\":${app.memory.exportJson()},\"life\":${app.life.store.export()}}"
-            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, all), "Export NEXUS data"))
+        val last = ai.nexus.app.util.Backup.lastBackupMs(app)
+        note(if (last == 0L) "No backup file yet. Save one before uninstalling Jarvis or moving to a new phone: once the app is uninstalled, its own files can't be read."
+            else "Last backup file: ${fmtTime(last)}, in Downloads/Jarvis.")
+        box.addView(button("Save a backup file", Ui.ACCENT) {
+            runCatching { ai.nexus.app.util.Backup.save(app) }
+                .onSuccess { where -> Toast.makeText(this, "Saved to $where. It isn't encrypted, so keep it private.", Toast.LENGTH_LONG).show(); refresh() }
+                .onFailure { Toast.makeText(this, "Couldn't save the backup: ${it.message}", Toast.LENGTH_LONG).show() }
         }, Ui.matchWrap().apply { topMargin = dp(6) })
-        box.addView(button("Import (paste exported text)", Ui.CARD) {
-            dialog("Import", listOf("Paste the exported text" to "")) { (t) ->
-                runCatching {
-                    val o = org.json.JSONObject(t)
-                    o.optJSONObject("memory")?.let { app.memory.importJson(it.toString()) }
-                    o.optJSONObject("life")?.let { app.life.store.import(it.toString()) }
-                    Toast.makeText(this, "Imported", Toast.LENGTH_SHORT).show()
-                }.onFailure { Toast.makeText(this, "That doesn't look like a NEXUS export.", Toast.LENGTH_LONG).show() }
+        box.addView(button("Restore from a backup file", Ui.CARD) { pickBackup() }, Ui.matchWrap().apply { topMargin = dp(6) })
+        box.addView(button("Share as text", Ui.CARD) {
+            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, ai.nexus.app.util.Backup.text(app)), "Export Jarvis data"))
+        }, Ui.matchWrap().apply { topMargin = dp(6) })
+        box.addView(button("Paste exported text", Ui.CARD) {
+            dialog("Restore", listOf("Paste the exported text" to "")) { (t) ->
+                runCatching { ai.nexus.app.util.Backup.restoreText(app, t) }
+                    .onSuccess { Toast.makeText(this, it, Toast.LENGTH_LONG).show(); refresh() }
+                    .onFailure { Toast.makeText(this, it.message ?: "That doesn't look like a Jarvis export.", Toast.LENGTH_LONG).show() }
             }
         }, Ui.matchWrap().apply { topMargin = dp(6) })
         header("ERASE")

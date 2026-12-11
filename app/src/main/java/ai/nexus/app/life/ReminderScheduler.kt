@@ -59,7 +59,7 @@ object ReminderScheduler {
     /** Phone is locked with a PIN: ask to unlock, then it runs. */
     fun notifyRunWhenUnlocked(ctx: Context, id: String, text: String) {
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "NEXUS reminders", NotificationManager.IMPORTANCE_HIGH))
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Jarvis reminders", NotificationManager.IMPORTANCE_HIGH))
         val run = PendingIntent.getActivity(ctx, ("now$id").hashCode(), Intent(ctx, MainActivity::class.java).putExtra("runScheduled", id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         nm.notify(id.hashCode(), android.app.Notification.Builder(ctx, CHANNEL).setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
@@ -98,7 +98,7 @@ object ReminderScheduler {
 
     fun notify(ctx: Context, id: Int, title: String, text: String, section: String = "tasks") {
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "NEXUS reminders", NotificationManager.IMPORTANCE_HIGH))
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Jarvis reminders", NotificationManager.IMPORTANCE_HIGH))
         val open = PendingIntent.getActivity(ctx, id, Intent(ctx, PanelActivity::class.java).putExtra("section", section), PendingIntent.FLAG_IMMUTABLE)
         nm.notify(id, android.app.Notification.Builder(ctx, CHANNEL).setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle(title).setContentText(text).setStyle(android.app.Notification.BigTextStyle().bigText(text)).setContentIntent(open).setAutoCancel(true).build())
@@ -151,14 +151,20 @@ class LifeReceiver : BroadcastReceiver() {
                 NotificationBrain.markReply(app, id, "dismissed")
                 ctx.getSystemService(NotificationManager::class.java)?.cancel(id.hashCode())
             }
+            // The clock or time zone changed: daily briefs and modes are set by local time, so set them again.
+            Intent.ACTION_TIMEZONE_CHANGED, Intent.ACTION_TIME_CHANGED -> ReminderScheduler.scheduleAll(ctx)
             Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED, "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" -> {
                 ReminderScheduler.scheduleAll(ctx)
                 // Android doesn't let apps start the microphone at boot: offer a one-tap start.
                 val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
-                nm.createNotificationChannel(NotificationChannel(ReminderScheduler.CHANNEL, "NEXUS reminders", NotificationManager.IMPORTANCE_HIGH))
+                nm.createNotificationChannel(NotificationChannel(ReminderScheduler.CHANNEL, "Jarvis reminders", NotificationManager.IMPORTANCE_HIGH))
                 val open = PendingIntent.getActivity(ctx, 77, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-                nm.notify(77, android.app.Notification.Builder(ctx, ReminderScheduler.CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now)
-                    .setContentTitle("NEXUS is ready").setContentText("Tap to bring back the bubble.").setContentIntent(open).setAutoCancel(true).build())
+                val updated = intent.action == Intent.ACTION_MY_PACKAGE_REPLACED
+                if (intent.action == "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED") return
+                nm.notify(77, android.app.Notification.Builder(ctx, ReminderScheduler.CHANNEL).setSmallIcon(ai.nexus.app.R.drawable.ic_stat_jarvis)
+                    .setContentTitle(if (updated) "Jarvis is updated: tap to wake him" else "Tap to wake Jarvis")
+                    .setContentText("One tap turns his ears back on. Android needs it after ${if (updated) "an update" else "a restart"}.")
+                    .setContentIntent(open).setAutoCancel(true).build())
             }
         }
     }

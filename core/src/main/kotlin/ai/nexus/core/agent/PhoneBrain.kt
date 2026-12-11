@@ -77,38 +77,61 @@ class PhoneBrain(private val gen: TextGenerator, private val streamer: TextStrea
         if (!busyFlag.compareAndSet(false, true)) return null
         try {
             val listy = LISTY.containsMatchIn(question)
-            val limit = if (listy) MAX_LIST_LINES else MAX_SENTENCES
-            val p = conversationPrompt(question, facts, history, boss, now, listy)
-            val st = streamer
-            if (st != null && onSentence != null) {
-                var emitted = 0
-                var consumed = 0
-                val out = st.stream(p) { soFar ->
-                    val body = visible(soFar)
-                    val ended = soFar.contains("<|im_end|>") || soFar.contains("<|im_start|>")
-                    // Emit every sentence or line that is complete (followed by more text).
-                    while (emitted < limit) {
-                        val rest = body.substring(consumed.coerceAtMost(body.length))
-                        val end = sentenceEnd(rest) ?: break
-                        consumed += end
-                        speakable(rest.substring(0, end))?.let { onSentence(it); emitted++ }
-                    }
-                    !(ended || emitted >= limit)
-                }
-                val body = visible(out)
-                if (emitted < limit) speakable(body.substring(consumed.coerceAtMost(body.length)))?.let { onSentence(it); emitted++ }
-                return if (emitted == 0) null else body.trim()
-            }
-            val body = visible(gen.generate(p))
-            val parts = ArrayList<String>()
-            var rest = body
-            while (rest.isNotBlank() && parts.size < limit) {
-                val end = sentenceEnd(rest) ?: rest.length
-                speakable(rest.substring(0, end))?.let { parts += it }
-                rest = rest.substring(end)
-            }
-            return parts.joinToString(" ").takeIf { it.isNotBlank() }?.take(900)
+            return speak(conversationPrompt(question, facts, history, boss, now, listy), if (listy) MAX_LIST_LINES else MAX_SENTENCES, onSentence)
         } finally { busyFlag.set(false) }
+    }
+
+    /**
+     * "Summarize this" / "catch me up on this chat", on the phone, when there's no online brain. The model holds
+     * 1280 tokens (prompt + answer), so the text is cut to fit: the latest part of a chat, the start of a page.
+     */
+    suspend fun summarize(text: String, chat: Boolean, app: String, boss: String, onSentence: ((String) -> Unit)? = null): String? {
+        if (!busyFlag.compareAndSet(false, true)) return null
+        try { return speak(summaryPrompt(text, chat, app, boss), MAX_SUMMARY_SENTENCES, onSentence) } finally { busyFlag.set(false) }
+    }
+
+    fun summaryPrompt(text: String, chat: Boolean, app: String, boss: String) = buildString {
+        val body = (if (chat) text.takeLast(SUMMARY_CHARS) else text.take(SUMMARY_CHARS)).trim()
+        append("<|im_start|>system\n")
+        append("You are Jarvis, a calm, witty British-butler assistant, talking out loud to ").append(boss).append(". ")
+        append("Reply in simple English in 2-4 short spoken sentences. No markdown, emojis or lists. Only use what the text says.<|im_end|>\n")
+        append("<|im_start|>user\n")
+        append(if (chat) "Catch me up on this chat from $app: who said what that matters, and anything I need to reply to or do."
+            else "Summarize this screen from $app, then mention anything I need to act on.")
+        append("\n\n").append(body).append("<|im_end|>\n<|im_start|>assistant\n")
+    }
+
+    /** Runs [p] and hands each finished sentence to [onSentence] as it streams in (or all at once without streaming). */
+    private suspend fun speak(p: String, limit: Int, onSentence: ((String) -> Unit)?): String? {
+        val st = streamer
+        if (st != null && onSentence != null) {
+            var emitted = 0
+            var consumed = 0
+            val out = st.stream(p) { soFar ->
+                val body = visible(soFar)
+                val ended = soFar.contains("<|im_end|>") || soFar.contains("<|im_start|>")
+                // Emit every sentence or line that is complete (followed by more text).
+                while (emitted < limit) {
+                    val rest = body.substring(consumed.coerceAtMost(body.length))
+                    val end = sentenceEnd(rest) ?: break
+                    consumed += end
+                    speakable(rest.substring(0, end))?.let { onSentence(it); emitted++ }
+                }
+                !(ended || emitted >= limit)
+            }
+            val body = visible(out)
+            if (emitted < limit) speakable(body.substring(consumed.coerceAtMost(body.length)))?.let { onSentence(it); emitted++ }
+            return if (emitted == 0) null else body.trim()
+        }
+        val body = visible(gen.generate(p))
+        val parts = ArrayList<String>()
+        var rest = body
+        while (rest.isNotBlank() && parts.size < limit) {
+            val end = sentenceEnd(rest) ?: rest.length
+            speakable(rest.substring(0, end))?.let { parts += it }
+            rest = rest.substring(end)
+        }
+        return parts.joinToString(" ").takeIf { it.isNotBlank() }?.take(900)
     }
 
     /** Short on purpose: the phone reads a shorter prompt faster, so the first word comes sooner. */
@@ -189,6 +212,9 @@ class PhoneBrain(private val gen: TextGenerator, private val streamer: TextStrea
 
     companion object {
         private const val MAX_SENTENCES = 3
+        private const val MAX_SUMMARY_SENTENCES = 4
+        /** About 750 tokens of text: with the instructions and a 4-sentence answer it stays inside the 1280-token window. */
+        const val SUMMARY_CHARS = 2600
         private const val MAX_LIST_LINES = 7
         /** Plans, steps and lists get a few short lines instead of 1–3 sentences. */
         val LISTY = Regex("\\b(?:plan|schedule|steps?|list|routine|timetable|split|ideas|tips|how (?:do|should|can) i|kaise)\\b", RegexOption.IGNORE_CASE)

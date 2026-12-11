@@ -76,7 +76,7 @@ class BrainTestActivity : AppCompatActivity() {
         box.addView(runBtn, Ui.matchWrap().apply { topMargin = dp(10) })
         box.addView(button("Copy results", Ui.CARD) {
             val text = BrainBench.report(results, phone())
-            getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("NEXUS brain test", text))
+            getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Jarvis brain test", text))
             Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
         }, Ui.matchWrap().apply { topMargin = dp(8) })
         box.addView(button("Share results", Ui.CARD) {

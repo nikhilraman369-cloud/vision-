@@ -156,7 +156,7 @@ class NexusVoiceService : Service() {
         val stop = PendingIntent.getService(this, 1, Intent(this, NexusVoiceService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
         val talk = PendingIntent.getService(this, 2, Intent(this, NexusVoiceService::class.java).setAction(ACTION_WAKE), PendingIntent.FLAG_IMMUTABLE)
         val n = Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setSmallIcon(ai.nexus.app.R.drawable.ic_stat_jarvis)
             .setContentTitle("Say \"Hey Jarvis\"")
             .setContentText("Or double-tap the back of your phone. The wake word runs on your phone only.")
             .setContentIntent(open)
@@ -367,7 +367,7 @@ class NexusVoiceService : Service() {
                         }
                         return
                     }
-                    if (prefs.getBoolean("knock_on", true) && knock.onSample(e.values[0], e.values[1], e.values[2], now)) wakeNow()
+                    if (prefs.getBoolean("knock_on", true) && knock.onSample(e.values[0], e.values[1], e.values[2], now)) knocked(now)
                     if (prefs.getBoolean("wave_on", true)) wave.tick(now)?.let { waveAction(it) }
                 }
                 Sensor.TYPE_PROXIMITY -> {
@@ -396,6 +396,24 @@ class NexusVoiceService : Service() {
         waveLast = "✓ $name"
         app.haptics.tick()
         app.scope.launch { app.systemActions.mediaKey(if (a == WaveDetector.Action.NEXT) MediaKey.NEXT else MediaKey.PLAY_PAUSE) }
+    }
+
+    /**
+     * A double-tap was felt. Not everything that feels like one is: a finger tapping or typing on the screen, the
+     * phone bumping in a pocket or bag, or a call against your ear. Those are ignored (and the reason shown in
+     * Settings) instead of waking Jarvis by mistake.
+     */
+    private fun knocked(now: Long) {
+        if (app.voice.listening) return // already listening: nothing to do
+        val inCall = am.mode == AudioManager.MODE_IN_CALL || am.mode == AudioManager.MODE_IN_COMMUNICATION || am.mode == AudioManager.MODE_RINGTONE
+        val why = when {
+            now - ai.nexus.app.service.NexusAccessibilityService.lastTouchAt < 900 -> "a finger was on the screen"
+            proxNear && proxNearAt > 0 && now - proxNearAt > 1200 -> "the phone seems to be in a pocket or face down"
+            inCall -> "a call is on"
+            else -> null
+        }
+        knockLast = if (why != null) "double-tap ignored: $why" else "✓ double-tap woke Jarvis"
+        if (why == null) wakeNow()
     }
 
     private var knockPeakAt = 0L
@@ -495,6 +513,7 @@ class NexusVoiceService : Service() {
         @Volatile private var proxNearAt = 0L
         @Volatile private var proxEvents = 0
         @Volatile private var waveLast = ""
+        @Volatile private var knockLast = ""
         @Volatile private var lightPresent = false
         @Volatile private var lightEvents = 0
         @Volatile private var lightLux = 0f
@@ -527,7 +546,7 @@ class NexusVoiceService : Service() {
 
         fun diagnostics(): String = "Hey Jarvis: ${if (instance != null) "service running" else "service NOT running"} · ears ${_status.value} · " +
             "wake words heard ${_heard.value}" + (if (_lastHeard.value.isNotBlank()) " (last: ${_lastHeard.value})" else "") + " · mic level ${(level.value * 100).toInt()}%" +
-            " · last tap strength ${"%.1f".format(_knockPeak.value)}" +
+            " · last tap strength ${"%.1f".format(_knockPeak.value)}" + (if (knockLast.isNotBlank()) " · $knockLast" else "") +
             (instance?.app?.voice?.let { v -> " · recogniser ${v.recognizerName}" + (v.hearingIssue.value?.let { " · last hearing problem: $it" } ?: "") } ?: "")
 
         /** One friendly line for Settings. */

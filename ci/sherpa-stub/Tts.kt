@@ -12,7 +12,7 @@ data class OfflineTtsVitsModelConfig(
 
 data class OfflineTtsKokoroModelConfig(
     var model: String = "", var voices: String = "", var tokens: String = "", var dataDir: String = "", var lexicon: String = "",
-    var dictDir: String = "", var lengthScale: Float = 1.0f,
+    var lang: String = "", var dictDir: String = "", var lengthScale: Float = 1.0f,
 )
 
 data class OfflineTtsModelConfig(

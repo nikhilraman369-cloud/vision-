@@ -143,6 +143,8 @@ data class Turn(val role: String, val text: String, val atMs: Long = System.curr
 interface MemoryStorage {
     fun read(): String?
     fun write(data: String)
+    /** The saved text couldn't be read in full: keep a copy of it aside before the next save replaces it. */
+    fun keepAside(reason: String) {}
 }
 
 class FileMemoryStorage(private val file: File) : MemoryStorage {
@@ -152,6 +154,9 @@ class FileMemoryStorage(private val file: File) : MemoryStorage {
         val tmp = File(file.path + ".tmp")
         tmp.writeText(data)
         if (!tmp.renameTo(file)) { file.writeText(data); tmp.delete() }
+    }
+    override fun keepAside(reason: String) {
+        if (file.exists()) runCatching { file.copyTo(File(file.path + ".unreadable-" + System.currentTimeMillis()), overwrite = true) }
     }
 }
 
@@ -171,14 +176,28 @@ class LongTermMemory(private val storage: MemoryStorage) {
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true; encodeDefaults = true }
     private val lock = Any()
 
+    /** Set when the saved file couldn't be read in full (shown in Diagnostics). Declared before [data] so load() can set it. */
+    @Volatile
+    var loadProblem: String? = null
+        private set
+
     @Volatile
     var data: MemoryData = load()
         private set
 
-    private fun load(): MemoryData = try {
-        storage.read()?.let { json.decodeFromString(MemoryData.serializer(), it) } ?: MemoryData()
-    } catch (e: Exception) {
-        MemoryData()
+    private fun load(): MemoryData {
+        val text = try { storage.read() } catch (e: Exception) {
+            storage.keepAside("couldn't open: ${e.message}")
+            loadProblem = "Memory couldn't be opened (${e.message}). A copy of the file was kept; Jarvis started with fresh memory."
+            null
+        } ?: return MemoryData()
+        return try { json.decodeFromString(MemoryData.serializer(), text) } catch (e: Exception) {
+            storage.keepAside("couldn't read every part: ${e.message}")
+            val r = Salvage.decode(json, MemoryData.serializer(), text)
+            loadProblem = if (r != null) "Memory recovered; ${r.dropped} damaged part(s) were left out. A copy of the original file was kept."
+                else "Memory couldn't be read. A copy of the file was kept; Jarvis started with fresh memory."
+            r?.value ?: MemoryData()
+        }
     }
 
     private fun save() = storage.write(json.encodeToString(MemoryData.serializer(), data))
@@ -262,7 +281,14 @@ class LongTermMemory(private val storage: MemoryStorage) {
     }
 
     fun exportJson(): String = json.encodeToString(MemoryData.serializer(), data)
-    fun importJson(text: String) = mutate { json.decodeFromString(MemoryData.serializer(), text) }
+    /** Replaces memory with an exported copy; one from another version is read as far as it can be. Returns the memories restored. */
+    fun importJson(text: String): Int {
+        val d = runCatching { json.decodeFromString(MemoryData.serializer(), text) }.getOrNull()
+            ?: Salvage.decode(json, MemoryData.serializer(), text)?.value
+            ?: throw IllegalArgumentException("not a Jarvis memory export")
+        mutate { d }
+        return d.items.size
+    }
 
     /** Forget items matching free text ("forget that I like pizza"). Returns how many were removed. */
     fun forgetMatching(text: String): Int {

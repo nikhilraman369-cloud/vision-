@@ -28,4 +28,6 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    // Optional: render voice samples through Jarvis's voice chain (see JarvisFxTest).
+    listOf("jarvisfx.in", "jarvisfx.out").forEach { k -> System.getProperty(k)?.let { systemProperty(k, it) } }
 }

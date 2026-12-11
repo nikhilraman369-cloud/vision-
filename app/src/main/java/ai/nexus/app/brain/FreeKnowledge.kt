@@ -25,7 +25,7 @@ class FreeKnowledge(private val context: Context, private val system: AndroidSys
     private fun get(url: String): String? = runCatching {
         val c = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 5000; readTimeout = 6000
-            setRequestProperty("User-Agent", "NEXUS-Assistant/4 (Android)")
+            setRequestProperty("User-Agent", "Jarvis-Assistant/4 (Android)")
             setRequestProperty("Accept", "application/json, application/xml, text/xml, */*")
         }
         if (c.responseCode !in 200..299) null else c.inputStream.bufferedReader().use { it.readText() }
