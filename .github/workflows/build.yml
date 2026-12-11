@@ -19,10 +19,14 @@ jobs:
           java-version: "17"
 
       # GitHub's Ubuntu runners already include the Android SDK (ANDROID_HOME is set).
+      # Gradle's downloads are cached on this branch too (by default only the main branch writes the cache), so a
+      # build doesn't fetch the whole Android toolchain from Maven Central each time; that got rate-limited (429).
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
 
       - name: Unit tests (core brain)
-        run: ./gradlew :core:test --no-daemon
+        run: bash ci/gradle-retry.sh :core:test
 
       # The neural butler voice runtime (sherpa-onnx, Apache-2.0) is not on Maven,
       # so fetch its Kotlin API + arm64 native libraries from its GitHub releases.
@@ -101,13 +105,19 @@ jobs:
           else
             echo "SIGNING=temporary key (add the NEXUS_SIGNING_KEY secret)" >> "$GITHUB_ENV"
           fi
-          if ! ./gradlew :app:assembleDebug --no-daemon; then
+          # Download problems are retried by ci/gradle-retry.sh. Only a real compile failure switches to the stub:
+          # a network hiccup must never ship an APK without Jarvis's voice runtime.
+          rc=0; bash ci/gradle-retry.sh :app:assembleDebug || rc=$?
+          if [ "$rc" = 75 ]; then
+            echo "::error::The build tools couldn't be downloaded; the last published build stays up"
+            exit 1
+          elif [ "$rc" != 0 ]; then
             echo "Build with the neural runtime failed; retrying with the fallback stub"
             rm -f app/src/main/java/com/k2fsa/sherpa/onnx/*.kt
             cp ci/sherpa-stub/*.kt app/src/main/java/com/k2fsa/sherpa/onnx/
             rm -f app/src/main/jniLibs/arm64-v8a/*.so
             echo "VOICE_RUNTIME=system voice only (neural runtime failed to compile)" >> "$GITHUB_ENV"
-            ./gradlew :app:assembleDebug --no-daemon
+            bash ci/gradle-retry.sh :app:assembleDebug
           fi
           cp app/build/outputs/apk/debug/app-debug.apk nexus.apk
 

@@ -204,4 +204,6 @@ Spec: `core/src/test/resources/category_a_corpus.txt` (217 phrases, English + Hi
   - Reminders are re-set when the clock or time zone changes.
   - Clearer "tap to wake Jarvis" after a restart or update.
   - "Can't see the screen" says how to turn Phone control back on.
+- **Smoother, lighter on battery:** the installed app is no longer a debuggable build, so Android runs it with its precompiled code and without checking every native call.
+- **Build server:** downloads are cached and retried, and a download problem can no longer produce an APK without Jarvis's voice.
 - Tests: 171 core tests (13 new: salvage, the voice effects chain, offline summaries), all pass. 1,032 regexes compile on Android's ICU, and the 22 regexes in the app code are valid on ICU too.

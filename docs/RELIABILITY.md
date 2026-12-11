@@ -127,6 +127,8 @@ already in place and were re-checked.
 |---|---|
 | The newest sherpa-onnx release breaks the API | The build tries a known-good version (1.13.8) first. |
 | The voice runtime can't be fetched | The build retries with a stub so an APK is always produced; the release notes say so. |
+| Maven Central rate-limits the build ("429 Too Many Requests"), as it did when two builds ran at once | **5.0** Downloads are now cached on the build branch, and download failures are retried up to 4 times with growing pauses. If they still fail, the build stops and the last good download stays up. |
+| A download hiccup is mistaken for a broken voice runtime, so the APK ships with the phone's voice | **5.0** Only a real compile error switches to the stub; a download problem never does. |
 | The voice model can't be downloaded during the build | **5.0** Tried 3 times; if it still fails the APK is built without it and the voice downloads on first run. The release notes say which. |
 | A regex that works on desktop Java crashes on Android | A test scans every regex in the code for what Android's ICU engine rejects; before a release, every regex the tests run is also compiled with ICU itself. |
 
@@ -135,5 +137,6 @@ already in place and were re-checked.
 | What can go wrong | What happens |
 |---|---|
 | Animations drain the battery or stutter | **5.0** Shaders and blur are built once and reused; 30 fps when idle, 60 when active; nothing is drawn while the screen isn't visible. |
+| The whole app feels slower than it should, and the always-on ears cost battery | **5.0** The installed build is no longer debuggable. Android now runs it with its own precompiled code and without checking every native call (the ears make one many times a second). |
 | A long chat makes the home screen slow | **5.0** Only the last 80 lines are shown and new lines are added without rebuilding the list. |
 | Setup steps forgotten | **5.0** The home screen lists what's missing (microphone, Phone control, overlays, contacts, notifications, alerts, battery, background running, restore). |

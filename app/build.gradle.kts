@@ -30,7 +30,11 @@ android {
     }
 
     buildTypes {
+        // The APK that gets installed. Not debuggable: a debuggable app runs Android's own code without its
+        // precompiled form and checks every native call (CheckJNI), which costs smoothness, and battery for the
+        // always-listening ears that hand audio to native code many times a second. Nothing here needs a debugger.
         debug {
+            isDebuggable = false
             if (nexusKey != null) signingConfig = signingConfigs.getByName("nexus")
         }
         release {
@@ -38,6 +42,10 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
+
+    // Lint's release check follows the debuggable flag, so it would now run on every build; it isn't the quality
+    // gate here (the core tests and the ICU regex checks are), and it must not block an update.
+    lint { checkReleaseBuilds = false }
 
     // Jarvis's built-in voice and the wake-word models are read straight from the APK: stored uncompressed, they're
     // mapped into memory instead of being unpacked into RAM first (faster start, ~60 MB less memory while loading).
