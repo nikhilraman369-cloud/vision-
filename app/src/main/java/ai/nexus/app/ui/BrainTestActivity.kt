@@ -12,6 +12,7 @@ import android.widget.ScrollView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import ai.nexus.app.NexusApp
 import ai.nexus.app.brain.BrainBench
 import ai.nexus.app.ui.Ui.button
 import ai.nexus.app.ui.Ui.dp
@@ -30,6 +31,8 @@ class BrainTestActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Free the GPU and memory for the test; Jarvis's brain comes back when you leave.
+        NexusApp.get(this).jarvisBrain.unload()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val box = vbox(20).apply { setBackgroundColor(Ui.BG) }
         box.addView(label("🧠  Brain speed test", 24f, bold = true))
@@ -112,7 +115,11 @@ class BrainTestActivity : AppCompatActivity() {
         }
     }
 
-    override fun onDestroy() { job?.cancel(); super.onDestroy() }
+    override fun onDestroy() {
+        job?.cancel()
+        NexusApp.get(this).let { it.jarvisBrain.start(it.memory.settings.usePhoneBrain) }
+        super.onDestroy()
+    }
 
     private fun gb(b: Long) = if (b >= 1e9) "%.1f GB".format(b / 1e9) else "%.0f MB".format(b / 1e6)
     private fun phone() = "${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} · ${if (Build.VERSION.SDK_INT >= 31) Build.SOC_MODEL else Build.HARDWARE}"

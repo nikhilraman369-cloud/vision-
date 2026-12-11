@@ -173,3 +173,12 @@ Spec: `core/src/test/resources/category_a_corpus.txt` (217 phrases, English + Hi
 ## 4.1.4 — brain speed test
 - Settings → Phone brain (test) → Brain speed test. The build server checks free, no-login on-device models on Hugging Face each build (MediaPipe `.task` files; gated ones such as Gemma are skipped) and publishes `brain_models.json` next to the APK. The phone downloads the ones you tick (resumable), loads each on CPU and GPU, and asks the same 10 questions (chat, facts, planning, Hinglish, command understanding, writing, summarising). It reports load time, RAM, time to first word (median/worst), words per second (median/slowest/fastest), battery temperature and thermal state, and every answer, with Copy/Share. "Delete downloaded models" frees the space.
 - MediaPipe LLM Inference 0.10.27 is back as a dependency (models are not bundled).
+
+## 4.2.0 — Jarvis's own brain
+- **Qwen 2.5 1.5B on the phone's GPU** (CPU if the GPU can't load it), chosen from the brain speed test: first word in ~1.6 s every time, ~5 words/s, ~1.5 GB RAM, no heat. Free, offline, no key. Settings → 🧠 Jarvis's brain: download once (1.6 GB, resumes), then it loads in the background at start and stays warm. Switch off / delete there. If the speed test already downloaded it, it is reused.
+- **What goes to it:** conversation, explaining, advice, plans and drafts, in English or Hinglish (English letters only; any Hindi-script sentence is dropped). Answers are 1–3 sentences; plans and lists up to 6 short lines, spoken line by line as they're written.
+- **What never waits for it:** phone commands, time/date/battery, weather/news/Wikipedia, sums and Jarvis's banter stay instant. The brain is asked only after those.
+- Whole requests: "plan my evening, gym at 6, study 2 hours, dinner" goes to the brain as one request instead of being split into clauses. "How should I…" advice is answered instead of opening a web search ("search how to…" still searches). "Write a polite message to my professor…" is drafted instead of messaging a contact called "polite".
+- Phrases the rules don't understand can be turned into actions by the brain, but a guess never sends a message or places a call.
+- Fixed: "study time" in a sentence no longer answers with the clock.
+- Tests: 158 core tests (7 new for the brain), all pass; 1,032 regexes checked against Android's ICU.

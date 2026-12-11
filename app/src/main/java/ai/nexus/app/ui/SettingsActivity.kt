@@ -98,9 +98,46 @@ class SettingsActivity : AppCompatActivity() {
         eb.toggle("Announce who's calling", jp.getBoolean("announce_calls", true)) { v -> jp.edit().putBoolean("announce_calls", v).apply() }
         eb.toggle("Quick briefing when I put them in", jp.getBoolean("earbuds_briefing", true)) { v -> jp.edit().putBoolean("earbuds_briefing", v).apply() }
 
-        // ---- Phone brain (test before building it in)
-        val brain = card("🧠  Phone brain (test)", "A free AI brain that runs on the phone, offline. First we measure how fast it is on your phone.")
-        brain.addView(button("Run brain speed test →", Ui.BG) { startActivity(Intent(this, BrainTestActivity::class.java)) }, Ui.matchWrap().apply { topMargin = dp(8) })
+        // ---- Jarvis's brain (Qwen 2.5 1.5B on the phone)
+        val brain = card("🧠  Jarvis's brain", "Free and offline, on your phone. Commands stay instant; the brain talks, explains and plans (first word in about 2 s).")
+        val jb = app.jarvisBrain
+        val brainStatus = label("", 13f, Hud.CYAN)
+        brain.addView(brainStatus, Ui.matchWrap().apply { topMargin = dp(8) })
+        val brainAction = button("", Ui.ACCENT) {
+            when (jb.state.value) {
+                is ai.nexus.app.brain.JarvisBrain.State.Downloading -> jb.stopDownload()
+                is ai.nexus.app.brain.JarvisBrain.State.Off -> { update { it.copy(usePhoneBrain = true) }; jb.start(true) }
+                else -> if (jb.downloaded) jb.start(app.memory.settings.usePhoneBrain) else jb.download()
+            }
+        }
+        brain.addView(brainAction, Ui.matchWrap().apply { topMargin = dp(6) })
+        brain.toggle("Use the brain for conversation", s.usePhoneBrain) { v -> update { it.copy(usePhoneBrain = v) }; jb.start(v) }
+        brain.addView(button("Run brain speed test →", Ui.BG) { startActivity(Intent(this, BrainTestActivity::class.java)) }, Ui.matchWrap().apply { topMargin = dp(6) })
+        brain.addView(button("Delete the brain (frees ${"%.1f".format(jb.sizeBytes / 1e9)} GB)", Ui.BG) {
+            android.app.AlertDialog.Builder(this).setMessage("Delete Jarvis's brain? You can download it again any time.")
+                .setPositiveButton("Delete") { _, _ -> jb.delete() }.setNegativeButton("Keep", null).show()
+        }, Ui.matchWrap().apply { topMargin = dp(6) })
+        lifecycleScope.launch {
+            jb.state.collect { st ->
+                val size = "%.1f GB".format(jb.sizeBytes / 1e9)
+                brainStatus.text = when (st) {
+                    is ai.nexus.app.brain.JarvisBrain.State.NotDownloaded -> "Not downloaded yet ($size, Wi-Fi recommended)."
+                    is ai.nexus.app.brain.JarvisBrain.State.Downloading -> "Downloading… ${st.percent}% of $size (you can leave this screen)"
+                    is ai.nexus.app.brain.JarvisBrain.State.Loading -> "Waking the brain up… (about 10 s)"
+                    is ai.nexus.app.brain.JarvisBrain.State.Ready -> "✓ Ready on the ${st.backend}" + (jb.lastFirstWordMs.takeIf { it > 0 }?.let { " · last answer started in %.1f s".format(it / 1000.0) } ?: "")
+                    is ai.nexus.app.brain.JarvisBrain.State.Off -> "Switched off (downloaded, not using memory)."
+                    is ai.nexus.app.brain.JarvisBrain.State.Error -> "⚠ " + st.message
+                }
+                brainAction.text = when (st) {
+                    is ai.nexus.app.brain.JarvisBrain.State.NotDownloaded -> "Download the brain ($size)"
+                    is ai.nexus.app.brain.JarvisBrain.State.Downloading -> "Stop download"
+                    is ai.nexus.app.brain.JarvisBrain.State.Off -> "Switch it on"
+                    is ai.nexus.app.brain.JarvisBrain.State.Error -> "Try again"
+                    else -> ""
+                }
+                brainAction.visibility = if (brainAction.text.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE
+            }
+        }
 
         // ---- Voice
         val voice = card("🔊  Voice")

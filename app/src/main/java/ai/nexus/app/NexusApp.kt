@@ -46,6 +46,7 @@ class NexusApp : Application() {
     private val _mode = MutableStateFlow<String?>(null)
     val mode: StateFlow<String?> = _mode
     lateinit var nexus: Nexus
+    lateinit var jarvisBrain: ai.nexus.app.brain.JarvisBrain
     lateinit var voice: VoiceEngine
     lateinit var device: AndroidDevice
     lateinit var haptics: ai.nexus.app.voice.HapticEngine
@@ -81,6 +82,9 @@ class NexusApp : Application() {
         // Real answers without any key: Wikipedia, weather, dictionary, news.
         val free = ai.nexus.app.brain.FreeKnowledge(this, systemActions)
         nexus.knowledge = { q -> free.answer(q) }
+        // Jarvis's own brain on the phone (free, offline): loads in the background if downloaded.
+        jarvisBrain = ai.nexus.app.brain.JarvisBrain(this, scope) { b -> nexus.phoneBrain = b }
+        jarvisBrain.start(memory.settings.usePhoneBrain)
         haptics = ai.nexus.app.voice.HapticEngine(this)
         edgeGlow = ai.nexus.app.ui.EdgeGlow(this)
         watchGlow()

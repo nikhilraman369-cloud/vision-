@@ -21,6 +21,7 @@ import ai.nexus.core.nlu.Fuzzy
 import ai.nexus.core.nlu.IntentParser
 import ai.nexus.core.nlu.Level
 import ai.nexus.core.nlu.Numbers
+import ai.nexus.core.nlu.ParsedRequest
 import ai.nexus.core.nlu.ParsedStep
 import ai.nexus.core.nlu.Reaction
 import ai.nexus.core.nlu.Section
@@ -250,12 +251,18 @@ class Nexus(
                 return@withLock
             }
 
+            // Talk with no phone action in it ("plan my evening, gym at 6, dinner at 9", "kal jaldi uthna hai, koi tip do")
+            // goes to Jarvis's brain whole, not clause by clause.
+            if (localBrain() != null && brainShouldTalk(request, norm)) {
+                request = ParsedRequest(request.original, request.normalized, listOf(ParsedStep(Command.Chat(text), text, 0.9)))
+            }
+
             // Only the parts the rules didn't understand get help: a phrase learned
             // before (instant), else the phone brain — never the whole request.
             val learnPairs = ArrayList<Pair<String, List<Command>>>()
             val cloudReady = brain != null && memory.settings.useCloudAi
             // Real questions go to the conversation brain (chat); rough commands go to the translator.
-            val talkReady = talker != null
+            val talkReady = talker != null || localBrain() != null
             fun answerable(s: String) = IntentParser.isConversational(s) || Knowledge.classify(s) != null || Wit.chat(s, boss, null, 0) != null || OfflineChat.handles(s)
             fun isQuestion(st: ParsedStep) = st.command is Command.Chat && (cloudReady || talkReady || answerable(st.source))
             fun unclearStep(st: ParsedStep) = !isQuestion(st) && (st.command is Command.Agentic || st.confidence < 0.55 ||
@@ -278,7 +285,8 @@ class Nexus(
                         // Detached: if the model is slow or stuck, we stop waiting and it can never block later commands.
                         val work = scope.async { runCatching { pb.translate(st.source, snap) }.getOrNull() }
                         val translated = kotlinx.coroutines.withTimeoutOrNull(PHONE_BRAIN_TIMEOUT_MS) { work.await() }
-                            ?.filter { it !is Command.Chat && it !is Command.Agentic }
+                            // A guess never sends a message or places a call on its own.
+                            ?.filter { it !is Command.Chat && it !is Command.Agentic && it !is Command.SendMessage && it !is Command.Call && it !is Command.CallBack }
                         if (!translated.isNullOrEmpty()) {
                             translated.forEach { newSteps += ParsedStep(it, st.source, 0.8) }
                             learnPairs += clauseKey to translated
@@ -1553,7 +1561,7 @@ class Nexus(
                 spoken += sentence
             }
         }
-        if (spoken.isEmpty()) (if (work.isCompleted) work.await().exceptionOrNull() else null)?.let { emit(NexusEvent.Error("Online conversation failed: ${it.message?.take(80)}")) }
+        if (spoken.isEmpty()) (if (work.isCompleted) work.await().exceptionOrNull() else null)?.let { emit(NexusEvent.Error("Conversation failed: ${it.message?.take(80)}")) }
         return spoken
     }
 
@@ -2055,16 +2063,55 @@ class Nexus(
         // Jarvis's own personality: banter, jokes, moods. Instant, offline.
         Wit.chat(text, boss, memory.settings.name, system.nowMs())?.let { say(it); return }
         // Time, date, battery.
-        if (OfflineChat.factual(text) || OfflineChat.handles(text)) { say(OfflineChat.reply(text, memory, system)); return }
+        if (OfflineChat.factual(text) || OfflineChat.handles(text)) OfflineChat.reply(text, memory, system)?.let { say(it); return }
         // Maths before the encyclopedia: "what's the square root of 144" is a sum, not an article.
         Calc.evaluate(text)?.let { say("That's ${Calc.format(it)}."); return }
         // Real answers from free public sources (Wikipedia, dictionary). No key, no cost.
         if (!live) knowledge?.let { k -> kotlinx.coroutines.withTimeoutOrNull(9000) { runCatching { k(text) }.getOrNull() }?.let { say(it); return } }
+        // Jarvis's own brain on the phone: conversation, explaining, planning. Free and offline.
+        localBrain()?.let { pb -> if (talkLocal(pb, text)) return }
         // Honest: no made-up answers. Offer to look it up instead.
         ask(Wit.dontKnow(boss), listOf("yes", "no")) { idx ->
             if (idx == 0) report(search(Command.Search(text.trimEnd('?', '.'), "web")), "search") else say(Wit.pick("noq", listOf("Fair enough.", "Okay, moving on.", "Noted.")))
         }
         return
+    }
+
+    /**
+     * True when the whole request is talk for Jarvis's brain: nothing in it is a phone action
+     * the rules understood, or it is advice/drafting the rules mistook for a web search or a message.
+     */
+    private fun brainShouldTalk(request: ParsedRequest, norm: String): Boolean {
+        val steps = request.steps
+        if (steps.isEmpty() || ACTIONISH.containsMatchIn(norm)) return false
+        if (steps.size == 1) {
+            val c = steps[0].command
+            // "how should I split my study time" is advice, not a Google search; "search how to..." stays a search.
+            if (c is Command.Search && c.app == "web" && ADVICE.containsMatchIn(norm) && !SEARCHY.containsMatchIn(norm)) return true
+            // "write a polite message to my professor asking for..." is a draft, not a message to "polite".
+            if (c is Command.SendMessage && c.contact != null && DRAFT_WORDS.matches(c.contact.trim())) return true
+            if (c is Command.Agentic) return TALKY.containsMatchIn(norm) && !ACTION_ANYWHERE.containsMatchIn(norm)
+        }
+        return steps.size > 1 && steps.all { it.command is Command.Chat || it.command is Command.Agentic } && !ACTION_ANYWHERE.containsMatchIn(norm)
+    }
+
+    /** The on-device brain, when it is loaded and switched on. */
+    private fun localBrain(): PhoneBrain? = phoneBrain?.takeIf { memory.settings.usePhoneBrain }
+
+    /** The phone brain answers, spoken sentence by sentence as it streams in. False = busy or nothing came out. */
+    private suspend fun talkLocal(pb: PhoneBrain, text: String): Boolean {
+        if (pb.busy) return false
+        val history = ctx.conversation.toList().map { it.role to it.text }
+            .let { h -> if (h.lastOrNull()?.let { it.first == "user" } == true) h.dropLast(1) else h }.takeLast(4)
+        val facts = memory.items.filter { it.kind == MemoryKind.FACT || it.kind == MemoryKind.PREFERENCE }.takeLast(6)
+            .joinToString("; ") { (it.key?.let { k -> "$k: " } ?: "") + it.value }
+        val now = java.text.SimpleDateFormat("EEEE d MMMM yyyy, h:mm a", java.util.Locale.ENGLISH).format(java.util.Date(system.nowMs()))
+        val spoken = streamTalk { out -> pb.answer(text, facts, history, boss, now, out) ?: "" }
+        if (spoken.isEmpty()) return false
+        val full = spoken.joinToString(" ")
+        ctx.addTurn("assistant", full); memory.recordTurn("assistant", full)
+        conversations.reply(full)
+        return true
     }
 
     /** Online conversation, spoken sentence by sentence as it streams in. False = it failed: use the other brains. */
@@ -2074,6 +2121,7 @@ class Nexus(
         if (spoken.isEmpty()) return false
         val full = spoken.joinToString(" ")
         ctx.addTurn("assistant", full); memory.recordTurn("assistant", full)
+        conversations.reply(full)
         return true
     }
 
@@ -2223,6 +2271,14 @@ class Nexus(
     companion object {
         const val MAX_AGENT_STEPS = 20
         const val PHONE_BRAIN_TIMEOUT_MS = 5000L
+        /** Sounds like a phone action: never handed to the conversation brain. */
+        private val ACTIONISH = Regex("^(?:(?:please|jarvis|hey jarvis|can you|could you)\\s+)*(?:open|tap|click|press|send|message|text|call|dial|play|pause|resume|turn|switch|set|start|stop|go to|goto|scroll|search|find|share|delete|remind|wake me|book|order|reply|post|like|follow|subscribe|show)\\b|\\b(?:kholo|khol do|chalao|chala do|bhejo|bhej do|lagao|laga do|band karo?|on karo?|off karo?)\\b", RegexOption.IGNORE_CASE)
+        private val ACTION_ANYWHERE = Regex("\\b(?:open|tap|click|send|call|dial|play|turn (?:on|off)|switch (?:on|off)|scroll|search|google|whatsapp|instagram|insta|youtube|spotify|settings|wifi|bluetooth|flashlight|torch|volume|brightness|alarm|timer|remind)\\b", RegexOption.IGNORE_CASE)
+        private val ADVICE = Regex("^(?:how (?:should|can|do|could|would) (?:i|we)|what should (?:i|we)|should i|how to (?:deal|handle|stay|stop|be|get|make (?:friends|money)|study|focus|sleep|wake|manage|prepare|plan|improve))\\b", RegexOption.IGNORE_CASE)
+        private val SEARCHY = Regex("\\b(?:search|google|look (?:it )?up|on the web|online)\\b", RegexOption.IGNORE_CASE)
+        private val DRAFT_WORDS = Regex("(?:a |an )?(?:polite|formal|short|nice|sweet|funny|long|quick|proper|professional|good|cute|romantic|birthday|thank you|thanks|sorry|apology|leave|sick leave|cover|follow[- ]up)(?: (?:and|&) \\w+)?", RegexOption.IGNORE_CASE)
+        /** Sounds like talk: a question, advice, a plan, an explanation. */
+        private val TALKY = Regex("\\?|^(?:what|why|how|who|when|where|which|should|is|are|can|could|would|do|does|explain|tell me|give me|suggest|plan|help me)\\b|^(?:i|i'm|im|i am|i have|i had|i feel|i was|my|mujhe|main|mera|meri|aaj)\\b|\\b(?:tips?|advice|idea|ideas|plan|explain|kya|kaise|kyun|kyu|batao|bata do|samjhao|suggest)\\b", RegexOption.IGNORE_CASE)
         const val ANSWER_TIMEOUT_MS = 30_000L
         const val STEP_TIMEOUT_MS = 30_000L
     }

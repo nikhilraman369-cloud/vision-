@@ -64,11 +64,11 @@ class PhoneBrain(private val gen: TextGenerator, private val streamer: TextStrea
     }
 
     /**
-     * Free, offline conversation: answers questions and small talk with the
-     * on-device model. Short replies (they are spoken aloud). With a streaming
-     * engine, each finished sentence goes to [onSentence] the moment it is
-     * written, so NEXUS starts talking after the first sentence instead of
-     * waiting for the whole answer. Null if busy or empty.
+     * Jarvis's own brain, free and offline: conversation, explaining and planning with the
+     * on-device model. Answers in English, or in Hinglish written in English letters when
+     * the user speaks Hinglish. With a streaming engine, each finished sentence (or list
+     * line) goes to [onSentence] the moment it is written, so Jarvis starts talking after
+     * the first one instead of waiting for the whole answer. Null if busy or empty.
      */
     suspend fun answer(
         question: String, facts: String, history: List<Pair<String, String>>, boss: String, now: String,
@@ -76,47 +76,87 @@ class PhoneBrain(private val gen: TextGenerator, private val streamer: TextStrea
     ): String? {
         if (!busyFlag.compareAndSet(false, true)) return null
         try {
-            // Kept short on purpose: a shorter prompt is read faster by the phone's model.
-            val p = buildString {
-                append("<|im_start|>system\n")
-                append("You are NEXUS, a witty, warm assistant with the manner of a calm British butler. Call the user \"").append(boss)
-                append("\". Reply in the user's language (English, Hindi or Hinglish), correctly, in 1-3 short spoken sentences. No lists, markdown or emojis. Now: ").append(now).append(".\n")
-                if (facts.isNotBlank()) append("About the user: ").append(facts.take(400).replace('\n', ';')).append('\n')
-                append("<|im_end|>\n")
-                for ((role, text) in history.takeLast(4)) {
-                    append("<|im_start|>").append(if (role == "user") "user" else "assistant").append('\n').append(text.take(200)).append("<|im_end|>\n")
-                }
-                append("<|im_start|>user\n").append(question).append("<|im_end|>\n<|im_start|>assistant\n")
-            }
+            val listy = LISTY.containsMatchIn(question)
+            val limit = if (listy) MAX_LIST_LINES else MAX_SENTENCES
+            val p = conversationPrompt(question, facts, history, boss, now, listy)
             val st = streamer
             if (st != null && onSentence != null) {
                 var emitted = 0
                 var consumed = 0
                 val out = st.stream(p) { soFar ->
-                    val body = clean(soFar.substringBefore("<|im_end|>").substringBefore("<|im_start|>"))
+                    val body = visible(soFar)
                     val ended = soFar.contains("<|im_end|>") || soFar.contains("<|im_start|>")
-                    // Emit every sentence that is complete (followed by more text).
-                    while (emitted < MAX_SENTENCES) {
+                    // Emit every sentence or line that is complete (followed by more text).
+                    while (emitted < limit) {
                         val rest = body.substring(consumed.coerceAtMost(body.length))
-                        val m = SENTENCE_END.find(rest) ?: break
-                        val sentence = rest.substring(0, m.range.last + 1).trim()
-                        consumed += m.range.last + 1
-                        if (sentence.isNotEmpty()) { onSentence(sentence); emitted++ }
+                        val end = sentenceEnd(rest) ?: break
+                        consumed += end
+                        speakable(rest.substring(0, end))?.let { onSentence(it); emitted++ }
                     }
-                    !(ended || emitted >= MAX_SENTENCES)
+                    !(ended || emitted >= limit)
                 }
-                val body = clean(out.substringBefore("<|im_end|>").substringBefore("<|im_start|>"))
-                if (emitted < MAX_SENTENCES) body.substring(consumed.coerceAtMost(body.length)).trim().takeIf { it.isNotEmpty() }?.let { onSentence(it); emitted++ }
-                return body.takeIf { it.isNotBlank() }
+                val body = visible(out)
+                if (emitted < limit) speakable(body.substring(consumed.coerceAtMost(body.length)))?.let { onSentence(it); emitted++ }
+                return if (emitted == 0) null else body.trim()
             }
-            val out = clean(gen.generate(p).substringBefore("<|im_end|>").substringBefore("<|im_start|>"))
-            if (out.isBlank()) return null
-            return out.split(Regex("(?<=[.!?।])\\s+")).take(MAX_SENTENCES).joinToString(" ").take(420)
+            val body = visible(gen.generate(p))
+            val parts = ArrayList<String>()
+            var rest = body
+            while (rest.isNotBlank() && parts.size < limit) {
+                val end = sentenceEnd(rest) ?: rest.length
+                speakable(rest.substring(0, end))?.let { parts += it }
+                rest = rest.substring(end)
+            }
+            return parts.joinToString(" ").takeIf { it.isNotBlank() }?.take(900)
         } finally { busyFlag.set(false) }
     }
 
-    private fun clean(s: String) = s.replace(Regex("[*#_`]+"), "").replace(Regex("\\s+"), " ").trimStart()
+    /** Short on purpose: the phone reads a shorter prompt faster, so the first word comes sooner. */
+    fun conversationPrompt(question: String, facts: String, history: List<Pair<String, String>>, boss: String, now: String, listy: Boolean = LISTY.containsMatchIn(question)) = buildString {
+        append("<|im_start|>system\n")
+        append("You are Jarvis, a smart, warm personal assistant with a calm, witty British-butler manner, talking out loud to ").append(boss).append(". ")
+        append("Reply in English. If the user writes Hinglish, reply in Hinglish written only in English letters. Never use Hindi script. ")
+        if (listy) append("Give a short plan or list: at most 6 short lines, one item per line, with times if useful. ")
+        else append("Answer in 1-3 short spoken sentences. ")
+        append("No markdown, emojis or headings. You cannot see live news, weather or prices: say so instead of guessing. ")
+        append("You only talk here; never claim you did something on the phone. Now: ").append(now).append(".\n")
+        if (facts.isNotBlank()) append("About ").append(boss).append(": ").append(facts.take(300).replace('\n', ';')).append('\n')
+        append("<|im_end|>\n")
+        for ((role, text) in history.takeLast(4)) {
+            append("<|im_start|>").append(if (role == "user") "user" else "assistant").append('\n').append(text.take(200)).append("<|im_end|>\n")
+        }
+        append("<|im_start|>user\n").append(question.take(400)).append("<|im_end|>\n<|im_start|>assistant\n")
+    }
 
+    /** The model's text up to its end marker, without thinking tags. */
+    private fun visible(raw: String) = raw.substringBefore("<|im_end|>").substringBefore("<|im_start|>").substringBefore("<|endoftext|>")
+        .replace(THINK, "").replace('\r', '\n')
+
+    /** Length of the first complete sentence or line in [s], or null if none is complete yet. */
+    private fun sentenceEnd(s: String): Int? {
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            if (c == '\n') { if (s.substring(0, i).isNotBlank()) return i + 1 }
+            else if ((c == '.' || c == '!' || c == '?' || c == '।') && i + 1 < s.length && s[i + 1].isWhitespace()) {
+                val before = s.substring(0, i).trimEnd().substringAfterLast(' ').substringAfterLast('\n')
+                // "1." starts a list item and "Mr." / "e.g." don't end a sentence.
+                val notAnEnd = c == '.' && (before.all { it.isDigit() } || before.lowercase() in ABBREV || (before.length == 1 && before[0].isLetter()))
+                if (!notAnEnd) return i + 1
+            }
+            i++
+        }
+        return null
+    }
+
+    /** What can be said aloud: no list markers or markdown; null for empty or Hindi-script text (it comes out garbled). */
+    private fun speakable(raw: String): String? {
+        val t = raw.replace(Regex("[*#_`]+"), "").replace(Regex("\\s+"), " ").trim()
+            .replace(Regex("^(?:[-•]|\\d{1,2}[.)])\\s+"), "").trim()
+        if (t.isEmpty() || t.none { it.isLetterOrDigit() }) return null
+        if (t.any { it in '\u0900'..'\u097F' }) return null
+        return t
+    }
     /** Step-by-step screen agent for unfamiliar screens: one action per call. */
     fun startAgent(goal: String, first: ScreenSnapshot?): AgentSession = object : AgentSession {
         private val done = ArrayList<String>()
@@ -149,8 +189,11 @@ class PhoneBrain(private val gen: TextGenerator, private val streamer: TextStrea
 
     companion object {
         private const val MAX_SENTENCES = 3
-        /** End of a sentence followed by a space (so we know the sentence is complete). */
-        private val SENTENCE_END = Regex("[.!?।](?=\\s)")
+        private const val MAX_LIST_LINES = 7
+        /** Plans, steps and lists get a few short lines instead of 1–3 sentences. */
+        val LISTY = Regex("\\b(?:plan|schedule|steps?|list|routine|timetable|split|ideas|tips|how (?:do|should|can) i|kaise)\\b", RegexOption.IGNORE_CASE)
+        private val THINK = Regex("<think>[\\s\\S]*?(?:</think>|$)")
+        private val ABBREV = setOf("mr", "mrs", "ms", "dr", "st", "vs", "etc", "e.g", "i.e", "approx")
         val SYSTEM = """
 Turn the phone command (English/Hindi/Hinglish, may be rough) into action lines, one per line, nothing else.
 Actions: open_app NAME, tap LABEL, type TEXT, type_send TEXT, send, search Q, open_result N, goto reels|shorts|home|messages|profile, next, previous, like, save, follow, subscribe, comments, comment TEXT, play SONG, pause, resume, next_track, back, home, scroll down|up, message NAME | TEXT, call NAME, toggle wifi|bluetooth|flashlight on|off, volume N|up|down, brightness N|up|down, read_screen, alarm H:MM, timer SECONDS, note TEXT, autoscroll up|down slow|normal|fast, every SECONDS: WORDS, after SECONDS: WORDS, at TIME: WORDS, unknown
