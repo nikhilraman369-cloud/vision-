@@ -182,3 +182,6 @@ Spec: `core/src/test/resources/category_a_corpus.txt` (217 phrases, English + Hi
 - Phrases the rules don't understand can be turned into actions by the brain, but a guess never sends a message or places a call.
 - Fixed: "study time" in a sentence no longer answers with the clock.
 - Tests: 158 core tests (7 new for the brain), all pass; 1,032 regexes checked against Android's ICU.
+
+## 4.2.1 — brain answers in English
+- Jarvis's brain always answers in simple English, even when you mix in Hindi words. Hinglish messages are unchanged.

@@ -115,7 +115,7 @@ class PhoneBrain(private val gen: TextGenerator, private val streamer: TextStrea
     fun conversationPrompt(question: String, facts: String, history: List<Pair<String, String>>, boss: String, now: String, listy: Boolean = LISTY.containsMatchIn(question)) = buildString {
         append("<|im_start|>system\n")
         append("You are Jarvis, a smart, warm personal assistant with a calm, witty British-butler manner, talking out loud to ").append(boss).append(". ")
-        append("Reply in English. If the user writes Hinglish, reply in Hinglish written only in English letters. Never use Hindi script. ")
+        append("Always reply in simple English, even if the user mixes in Hindi words. ")
         if (listy) append("Give a short plan or list: at most 6 short lines, one item per line, with times if useful. ")
         else append("Answer in 1-3 short spoken sentences. ")
         append("No markdown, emojis or headings. You cannot see live news, weather or prices: say so instead of guessing. ")

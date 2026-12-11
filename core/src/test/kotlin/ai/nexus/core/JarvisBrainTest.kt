@@ -62,7 +62,7 @@ class JarvisBrainTest {
         val (_, n, r) = setup(m)
         run(n, "mujhe kal subah jaldi uthna hai, koi tip do yaar")
         assertEquals(1, m.prompts.size, m.prompts.joinToString("\n=====\n"))
-        assertTrue(m.prompts[0].contains("Never use Hindi script"))
+        assertTrue(m.prompts[0].contains("Always reply in simple English"))
         assertEquals(listOf("Dr. Strange would approve.", "Sleep early and keep the alarm across the room.", "Extra sentence."), r.map { it.text })
     }
 
