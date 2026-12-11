@@ -83,14 +83,14 @@ class JarvisFxTest {
 
     /**
      * Not a check: renders WAV files through the chain for listening (set -Djarvisfx.in=dir -Djarvisfx.out=dir).
-     * Files named *natural* use the natural profile.
+     * Files named *natural* use the natural profile, *emma* or *female* the female one, the rest Jarvis's built-in profile.
      */
     @Test fun renderSamplesForListening() {
         val inDir = System.getProperty("jarvisfx.in") ?: return
         val outDir = File(System.getProperty("jarvisfx.out") ?: return).apply { mkdirs() }
         for (f in File(inDir).listFiles().orEmpty().filter { it.name.endsWith(".wav") }.sorted()) {
             val (x, sr) = readWav(f)
-            val p = if (f.name.contains("natural")) JarvisFx.NATURAL else JarvisFx.INSTANT
+            val p = JarvisFx.profile(when { f.name.contains("natural") -> "natural"; f.name.contains("female") || f.name.contains("emma") -> "female"; else -> "instant" })
             writeWav(File(outDir, f.name), JarvisFx.process(x, sr, p), sr)
         }
     }

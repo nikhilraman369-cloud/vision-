@@ -37,7 +37,6 @@ object Backup {
         if (Build.VERSION.SDK_INT < 29) throw IOException("saving a file needs Android 10 or newer; use \"Share as text\" instead")
         val name = "jarvis-backup-" + SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(Date()) + ".json"
         val bytes = text(app).toByteArray(Charsets.UTF_8)
-        Downloader.requireSpace(app.filesDir, bytes.size.toLong())
         val r = app.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name)

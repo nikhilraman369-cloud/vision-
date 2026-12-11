@@ -12,6 +12,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.CountDownLatch
@@ -114,6 +115,8 @@ class JarvisBrain(private val context: Context, private val scope: CoroutineScop
             ?: runCatching { backend = "CPU"; open(path, LlmInference.Backend.CPU) }.getOrElse {
                 _state.value = State.Error("This phone couldn't load the brain: ${it.message?.take(80)}"); return@withContext
             }
+        // Told to rest (low memory, heat) while it was loading: don't keep it.
+        if (!isActive) { runCatching { created.close() }; return@withContext }
         llm = created
         // One small warm-up answer so the first real question doesn't pay for start-up.
         runCatching { oneShot(created, "<|im_start|>user\nSay OK.<|im_end|>\n<|im_start|>assistant\n") }
