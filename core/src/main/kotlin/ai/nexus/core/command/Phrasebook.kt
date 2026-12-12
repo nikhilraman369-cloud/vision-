@@ -8,9 +8,11 @@ class Entry(
     val examples: List<String>,
     val tip: String?,
     val priority: Double,
+    group: Cat? = null,
 ) {
     val templates: List<Template> = sources.map { Template(it, this) }
-    val cat: Cat get() = act.cat
+    /** Where the guide and the PDF list it: the act's own group unless the entry says otherwise. */
+    val cat: Cat = group ?: act.cat
 }
 
 class EntryBuilder(private val act: Act, private val title: String) {
@@ -18,10 +20,12 @@ class EntryBuilder(private val act: Act, private val title: String) {
     private val examples = ArrayList<String>()
     private var tip: String? = null
     var priority = 0.0
+    /** List this entry under another group than its act's (e.g. "Hold the call" is a tap, but belongs with calls). */
+    var group: Cat? = null
     fun say(vararg t: String) { sources += t }
     fun ex(vararg e: String) { examples += e }
     fun tip(t: String) { tip = t }
-    fun build() = Entry(act, title, sources, examples, tip, priority)
+    fun build() = Entry(act, title, sources, examples, tip, priority, group)
 }
 
 /**
@@ -289,7 +293,7 @@ object Phrasebook {
             say("(make|place|start) [a] [phone] call to {contact}", "give {contact} a (call|ring)", "(call|phone) {contact} up")
             say("{contact} ko (call|phone|fon|kol) (karo|kar do|lagao|laga do|milao|mila do)")
             ex("call Mom", "call Rahul Sharma", "dial 9876543210", "phone Priya", "give Amit a call", "Papa ko call karo", "ring Neha", "call Dr Mehta")
-            tip("Say a saved name or the number. Calls start after a 2-second undo window - tap the bubble to cancel.")
+            tip("Say a saved name or the number. Jarvis waits 3 seconds before dialling (change it in Settings) - tap the bubble to cancel.")
         }
         act(Act.CALL_SPEAKER, "Call on speaker") {
             say("(call|dial|ring|phone) {contact} (on|with|using|in) (speaker|loudspeaker) [mode]", "speaker (pe|par) {contact} ko call (karo|kar do)")
@@ -331,6 +335,7 @@ object Phrasebook {
             ex("hang up", "end the call", "disconnect the call", "cut the call")
         }
         act(Act.TAP, "Hold the call") {
+            group = Cat.CALLS
             say("(put|keep) [the|this] call on hold => label=hold", "hold [the|this] call => label=hold", "(unhold|resume|take off hold) [the|this] call => label=resume")
             ex("put the call on hold")
         }

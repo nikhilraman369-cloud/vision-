@@ -192,6 +192,8 @@ object Vocab {
             var bestScore = 0.0
             for ((ws, key) in list) {
                 if (ws.size != 1 || ws[0].length < 5) continue
+                // A plural is a different word here ("Downloads" is a place, "download" a button); the lists spell out plurals they accept.
+                if (words[0] == ws[0] + "s" || words[0] == ws[0] + "es") continue
                 val s = Fuzzy.word(words[0], ws[0])
                 if (s > bestScore) { bestScore = s; best = key }
             }
