@@ -1,4 +1,4 @@
-# NEXUS v2 — Progress
+# Jarvis — Progress
 
 ## 2.10.0 (versionCode 22): Hearing Test (step 1 of the v3 plan)
 - Panel → 🎧 Hearing Test: 30 real phrases from the task list (English + Hinglish). Each is recorded once (16 kHz, noise suppression, earbud mic optional, stops ~1.2 s after you finish) and the same recording is sent to Sarvam (saarika), Deepgram (nova-3 multi), Whisper large-v3-turbo on Groq, and the phone's own recogniser (en-IN, hi-IN; Android 13+).
@@ -207,3 +207,24 @@ Spec: `core/src/test/resources/category_a_corpus.txt` (217 phrases, English + Hi
 - **Smoother, lighter on battery:** the installed app is no longer a debuggable build, so Android runs it with its precompiled code and without checking every native call.
 - **Build server:** downloads are cached and retried, and a download problem can no longer produce an APK without Jarvis's voice.
 - Tests: 171 core tests (13 new: salvage, the voice effects chain, offline summaries), all pass. 1,032 regexes compile on Android's ICU, and the 22 regexes in the app code are valid on ICU too.
+
+## 6.0.0 — Jarvis 6
+A new direction: Jarvis is now a deterministic phone-control bot. Tap, talk, tap; it does it and you feel it.
+- **Removed:** the voice (all speech output), both brains (online and on-phone), the wake word, double-tap, knock and wave
+  gestures, continuous listening, teach-me, and "I don't understand" chat. No API keys anywhere.
+- **New command engine (core):** 140 commands in 13 groups, written as templates with slots and closed word lists,
+  matched with tolerance for recognition slips. Two commands chain with "and". Every example in the phrasebook is a test.
+- **Phone control in every situation:** the bubble, volume up + down, the earbuds button (hands-free, ends when you
+  pause), a pocket shortcut (screen off, music on: volume up, down, up), a Quick Settings tile, a home-screen shortcut
+  and the notification's Talk button. Replies to a waiting message work with the phone locked; other actions unlock
+  through Smart Lock or Android's own prompt.
+- **Silent by design:** haptics for listening, understood, countdown, done and failed. Calls and sends wait 3 seconds
+  (Off / 2 / 3 / 5) and the bubble cancels them.
+- **New look:** line icons throughout; home shows only what setup still needs, recent commands, optional extras and every
+  way to start; a searchable command guide grouped in 13 collapsible sections; settings with icon rows.
+- **Phrasebook PDF:** 73 phone-shaped pages, 1,148 tested phrases (112 Hinglish), the everyday 40, five habits, names
+  for things and the limits. Published next to the APK; built by `tools/phrasebook/make.py`, which also writes
+  COMMANDS.md.
+- **Never:** payments, banking, passwords or OTPs; OTP and bank messages are never read or replied to; the Play Store
+  only gets Install on free apps.
+- Removed obsolete docs (old user manual, roadmap, reliability review, decisions).

@@ -1,80 +1,51 @@
-# NEXUS architecture
+# Jarvis architecture
 
-## Layers
+Jarvis is a deterministic command bot: the same words always do the same thing. There is no language model, no
+cloud service of its own and no voice output.
 
 ```
-app (Android)                         core (pure Kotlin, unit-tested)
-─────────────                         ───────────────────────────────
-MainActivity / Settings / Memory ┐    nlu/      TextNormalizer, Devanagari, CommandSplitter,
-OverlayService (bubble, mic FGS) ├──▶            IntentParser → Command, BuiltInApps, Fuzzy
-VoiceEngine (STT/TTS, wake word) ┘    agent/    Nexus (engine), Ops (observe/act/verify),
-                                                AppDirectory, Outcome/Events, Brain, OfflineChat
-NexusAccessibilityService ─▶ AndroidDevice ─▶  device/DeviceController
-AndroidSystemActions ───────────────────────▶  device/SystemActions
-NexusNotificationListener                      screen/   UiNode, ScreenSnapshot, ElementFinder,
-                                                         ScreenClassifier
-                                               skills/   YouTube, Instagram, WhatsApp, Generic
-                                               memory/   LongTermMemory (JSON, user-controlled),
-                                                         WorkingContext (short-term)
-                                               llm/      ClaudeBrain (chat, screen Q&A, agent)
+ tap / keys / earbuds / tile ──▶ Session ──▶ Ears (Android SpeechRecognizer) ──▶ words
+                                    │
+                                    ▼
+                core: Brain.understand(words) ──▶ Plan [Command, Command…]
+                                    │
+                                    ▼
+                core: Executor.run(plan, Phone) ──▶ Outcome (title, detail, ok, undo)
+                                    │
+                                    ▼
+                 Overlay card + Haptics (no speech) + history
 ```
 
-`core` never touches Android APIs; it talks to the phone only through
-`DeviceController` and `SystemActions`. That is what makes the whole agent
-testable with a simulated phone (`core/src/test/.../fake/FakePhone.kt`), which
-drives scripted Instagram/YouTube screens end-to-end.
+## core (pure Kotlin, no Android)
 
-## Understanding a request
+| Package | What it does |
+|---|---|
+| `command/` | **Phrasebook**: every command (`Act`), its templates such as `(open / launch) [the] {app} [app]`, a tip and real examples. **Template** parses those patterns. **Vocab** holds closed word lists (settings, pages, apps to search in, languages…). **Matcher** fills a template's slots from what was heard, with fuzzy matching for recognition slips. **Brain** splits an utterance on "and" where a new command starts, scores every template and returns a `Plan`. **World** is what the phone has: apps, contacts, defaults. |
+| `exec/` | **Executor** runs each command through a `Phone` interface: intents, accessibility actions on the screen, system settings, media sessions, notifications. **Find** locates things on screen the way a person would (by label, position, look). **Intents** builds intents as plain data. Safety lives here too: OTP, bank and card messages are never shown, read or forwarded; payment and password screens are refused. |
+| `text/` | Words and their cleaning, spoken numbers, times and dates ("tomorrow at 6", "in 20 minutes"), spoken arithmetic, fuzzy similarity. |
+| `screen/` | A platform-free snapshot of the screen (`UiNode` tree). |
 
-1. **Normalise** – Devanagari → Hinglish, strip "hey Nexus"/"please"/"can you…
-   for me", fix common recognition errors, keep the user's casing for text that
-   will be typed.
-2. **Split** – into clauses on `,` / `then` / `and` / `phir` / `aur` …, but only
-   where a new action starts, and never inside text being dictated
-   ("saying I'll come and call you later" stays whole).
-3. **Parse** – ordered rule families (navigation, scrolling, next/previous,
-   screen questions, reactions, comments, messaging, calls, toggles, levels,
-   settings, notifications, files, media, results, sections, search, typing,
-   taps, memory, links, apps). Anything unmatched becomes `Chat` (a question)
-   or `Agentic` (a phone task for Claude). Requests mixing a phone action with
-   reasoning ("…and tell me whether I need an umbrella") go to the agent whole.
+Because `core` never touches Android, all of it is tested on the JVM with a fake phone (`FakePhone`, `FakeWorld`):
 
-## Executing
+- `PhrasebookTest`: every example reads as its own command.
+- `CoverageTest`: everyday phrasings from outside the phrasebook, and the values they come out with.
+- `ExecutorTest`: complete flows on simulated screens.
+- `PhrasebookExport`: the extra phrasings in the PDF, each read back as its own command.
 
-For each step the engine:
+## app (Android)
 
-* resolves references from `WorkingContext` (current contact, chat app,
-  previous app) and `LongTermMemory` (aliases, preferences);
-* asks first if a contact is ambiguous, and resumes the remaining steps after
-  the answer;
-* routes to the skill for the target app (messaging) or the app on screen,
-  falling back to `GenericSkill`;
-* treats outcomes as `Success`, `Uncertain` (done but unconfirmed: reported,
-  never blindly repeated, workflow continues), `Failed` (navigation failures
-  stop dependent steps; others don't), `NeedsAgent` (hand the step to Claude)
-  or `Asked` (wait for the user, then continue).
+| Package | What it does |
+|---|---|
+| `listen/` | **Session** is the state machine (idle, listening, working, confirm, choose, result) shared by the bubble, the card and the app. **Ears** keeps Android's recogniser going from the first tap to the second, and uses the earbuds' microphone when the phone is locked or in a pocket. **ListenActivity** is the entry point for the assistant button, earbuds, tile, shortcut and notification. |
+| `overlay/` | The bubble, the glass card and the tap numbers, drawn as an accessibility overlay above every app. |
+| `service/` | **JarvisAccessibility** reads the screen and taps, types, scrolls; it also catches the volume-key shortcuts. **Notices** reads notifications, so Jarvis can reply from the lock screen. **JarvisService** keeps Jarvis ready with a quiet notification. **TalkTile** is the Quick Settings tile. |
+| `phone/` | **AndroidPhone** implements core's `Phone`. **AndroidWorld** loads apps and contacts. **Reminders** schedules exact alarms. **UnlockActivity** asks Android to dismiss the lock screen (instant with Smart Lock; Jarvis never sees the PIN). |
+| `ui/` | The Jarvis screen (home with setup and history, the searchable command guide, settings) and its widgets and line icons. |
+| root | **Haptics**: one tap when listening, two light taps when understood, a tick for countdowns and choices, two pulses when done, three buzzes on failure. **PocketGuard** knows when the phone is in a pocket. **Prefs** holds settings and the last 40 commands. |
 
-Control words (`stop`, `wait`, `continue`, `that's not what I meant`) are
-handled immediately, even mid-task; a new instruction replaces the running
-task; "continue" after a stop resumes the remaining steps.
+## The phrasebook
 
-## Speed
-
-* Rule-based understanding is instant and offline.
-* `awaitChange` is driven by accessibility events with a 120 ms quiet-period
-  debounce, so the next step starts as soon as the screen settles.
-* Screen fingerprints avoid re-analysing an unchanged screen.
-* Deep links (YouTube search, WhatsApp click-to-chat, media play-from-search)
-  skip whole navigation sequences.
-* Claude is used only when needed; chat runs at low effort, the agent at
-  medium; system prompts and tools are prompt-cached.
-
-## Claude integration
-
-`ClaudeBrain` uses the official Anthropic Java SDK with `claude-opus-5-5`,
-adaptive thinking, and server-side refusal fallbacks (beta, switched off
-automatically if the API rejects it). Chat has the web-search tool for live
-facts. The agent is a manual tool-use loop (one action per turn, parallel tool
-use disabled) so that NEXUS can verify each action on the device before the
-model decides the next one; assistant turns are kept verbatim so thinking
-context carries across steps.
+`Phrasebook.kt` is the single source for what Jarvis understands, the in-app command guide, `COMMANDS.md` and the
+PDF. `PhrasebookExport` (a test, run with `PHRASEBOOK_EXPORT=1`) expands every template, keeps the extra phrasings
+that the engine reads back as the same command, and writes `core/build/phrasebook.json`.
+`tools/phrasebook/make.py` turns that into `docs/Jarvis-Phrasebook.pdf` and `COMMANDS.md`.

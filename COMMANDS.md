@@ -1,67 +1,240 @@
-# JARVIS 5 — everything you can say
+# Jarvis — everything you can say
 
-Wake him, say one thing, he does it and goes back to sleep. English, Hinglish or Hindi, said however you like ("Can you turn on the flashlight?", "It's too loud", "Did Mom message me?"). Everything below is free and works without any API key.
+140 commands in 13 groups. Below are a few ways to say each one; the [phrasebook PDF](https://github.com/nikhilraman369-cloud/vision-/releases/download/latest-build/Jarvis-Phrasebook.pdf) has all 1,148, every one tested against the app. Chain two with "and": *turn on Wi-Fi and open YouTube*.
 
-## 🤖 Jarvis
-| | How |
+This file is written by `tools/phrasebook/make.py`; change the phrasebook in `core/src/main/kotlin/ai/nexus/core/command/Phrasebook.kt`, not here.
+
+## Apps & navigation
+
+Open, close and move between apps and screens.
+
+| Command | Say |
 |---|---|
-| **Wake** | Say **"Hey Jarvis"** (or "OK Jarvis", or just "Jarvis") from anywhere, even with the screen off. Works offline, on the phone only. |
-| **Double-tap** | Tap the back of the phone twice. Settings → Jarvis → "Set double-tap strength" tunes it to your phone. |
-| **One command, then sleep** | After waking, Jarvis listens for **one** command (it can have several parts: "open YouTube and play Believer"), does it, and goes back to sleep. The only exception: if Jarvis asks you something ("Which Rahul?"), he listens once more for your answer. |
-| **Train to your voice** | Settings → Jarvis → "Train Jarvis to my voice": say "Hey Jarvis" 3 times (tunes the wake word to you) and 3 sentences (so earbud ducking knows your voice). |
-| **Wave** | Music playing, phone flat: wave over the screen = next song, hold your hand there = pause / play. |
-| **Name alert** | Earbuds in and someone says your name: Jarvis whispers "someone said your name". |
-| **Auto-duck** | Earbuds in, music on: other people talk or a loud sound → music dips; only you talking → stays normal (after training your voice). |
-| **Learns** | Say something it doesn't get, then say it the way it understands. It learns the pattern for good ("hit up {anyone} with {anything}"). Settings → What Jarvis learned. |
-| **Protocols** | "Activate focus protocol" · "party protocol" · "night protocol" · "stealth protocol" · "chill protocol" · "movie protocol" · "clean slate protocol" |
-| **Ask anything (free, no key)** | "What's the weather tomorrow?" · "Is it going to rain?" · "Who is Ratan Tata?" · "How tall is Mount Everest?" · "What is a black hole?" · "Define serendipity" · "What's the news?" · "What's 15 percent of 2400?" · "Square root of 144" |
-| **Banter** | "How are you?" · "Tell me a joke" · "Roast me" · "Motivate me" · "Flip a coin" · "What should I eat?" · "I'm bored" · "Who made you?" |
-| **Slang** | "Hit up Rahul saying …" · "Ring up Mom" · "Fire up YouTube" · "Bump some lo-fi" · "Kill the lights" · "Change the song" · "Crank it up" |
-| **Said your own way** | "It's too dark" (torch) · "I can't hear anything" (volume up) · "Get Rahul on the phone" · "Wake me up in 20 minutes" · "Did Mom message me?" · "Show me funny cat videos" · "Write this down: …" · "Don't let me forget to pay rent" · "How do I get to the airport?" · "Book an Uber" |
-| **Remembers** | Your last 50 conversations, on the phone only. "Call him" (whoever you last messaged) · "How old is he?" (after "Who is Ratan Tata?") · "And tomorrow?" (after the weather) · "Play that song again" · "What did I ask you earlier?" · "What song did I play last?" · "Who did I message last?" |
-| **Talks, explains, plans (brain)** | Settings → Jarvis's brain → Download (1.6 GB, once). Free, offline, on the phone. "Plan my evening: gym at 6, study 2 hours, dinner" · "I have 3 exams in 5 days, how should I split my study time?" · "Write a polite message to my professor asking for 2 more days" · "I had a bad day" · "Mujhe kal 6 baje uthna hai, koi tip do". He always answers in English (you can still mix in Hinglish). First word in about 2 s. Phone commands never wait for it. |
-| **Just does it** | Finished actions are a short vibration, not a sentence. Answers and questions are still spoken. (Settings → Voice to hear "done".) |
-| **Summaries (offline too)** | "Summarize this" · "Catch me up on this chat": 2–4 spoken sentences about what's on screen. Uses the brain on the phone when there's no online brain. Banking and payment screens are refused. |
-| **Quick buttons** | On the home screen: Brief me · Weather · My tasks · Remind me… · Music · News. |
-| **Backup** | Panel → Data & privacy → Save a backup file (Downloads/Jarvis): keeps memory, tasks and settings safe if you uninstall or change phones. Restore from the same place. |
-| **Never mind** | "Nothing" · "Never mind" · "Go back to sleep" · "False alarm" · "Kuch nahi" — Jarvis just goes back to sleep. |
+| Open an app | open YouTube · launch WhatsApp · start Spotify · go to Instagram |
+| Close an app | close YouTube · kill Instagram · force stop Chrome · quit Spotify |
+| Close the app you're in | close this app · exit this app · close it · quit |
+| Close all apps | close all apps · clear recent apps · kill all background apps · clear RAM |
+| Go to the home screen | go home · home screen · go to the home screen · minimize this |
+| Go back | go back · back · go back 3 times · previous screen |
+| Show recent apps | show recent apps · recents · open the app switcher |
+| Switch to the last app | switch to the last app · previous app · switch apps · go back to the previous app |
+| Show notifications | show notifications · pull down notifications · check my notifications · notifications |
+| Open quick settings | open quick settings · control center · show quick toggles |
+| Close the notification panel | close notifications · hide quick settings · close the panel |
+| Clear notifications | clear all notifications · dismiss notifications · clear all |
+| Lock the phone | lock the phone · turn off the screen · screen off · lock |
+| Take a screenshot | take a screenshot · screenshot · capture the screen · screenshot lo |
+| Power menu (restart / switch off) | power menu · restart the phone · switch off the phone |
+| Split screen | split screen · enter split screen mode |
+| App info page | app info for WhatsApp · Instagram app settings · open Chrome permissions · clear the cache of Instagram |
+| Uninstall an app | uninstall Snapchat · delete the Facebook app |
+| Install or update apps | install Telegram · download Spotify · get Zomato from the Play Store · update all apps |
 
-## 🎧 With earbuds
-| | |
+## Touch & typing
+
+Everything your thumb does on the screen: tap, scroll, swipe, type.
+
+| Command | Say |
 |---|---|
-| **Caller in your earbuds** | "Mom, WhatsApp video call." Then "answer" or "decline" by voice. |
-| **Earbuds briefing** | Put your earbuds in: time, what's next, missed calls, low battery. |
-| **How was my day** | "How was my day?" · "What did I do today?": calls, messages, calendar and screen time in one paragraph. |
+| Scroll | scroll down · scroll up · scroll down 3 times · page down |
+| Jump to the top or bottom | scroll to the top · go to the bottom · jump to the top of the chat |
+| Swipe | swipe left · swipe up · swipe right 2 times · swipe to the left |
+| Tap anything on screen | open Reels on Instagram · check WhatsApp status · open a new tab in Chrome · tap Settings |
+| Tap the first / second / last one | tap the first one · open the second video · play the third song · select the last option |
+| Tap a number (after "show numbers") | tap 5 · number 12 · click 3 |
+| Long-press something | long press the message · press and hold Rahul · long press |
+| Double-tap | double tap · double tap the photo |
+| Number every button | show numbers · numbers |
+| Hide the numbers | hide numbers |
+| Type text | type hello how are you · write I'll call you later · type good morning · enter rahul.sharma@gmail.com |
+| Clear the text box | clear the text · erase everything · clear it |
+| Delete the last word | delete the last word · backspace · delete the last letter |
+| Select all | select all |
+| Copy | copy · copy this · copy the link |
+| Paste | paste · paste it |
+| Cut | cut · cut the text |
+| Press enter / submit | press enter · submit · hit search |
+| Press send | send it · send · hit send · bhej do |
+| Zoom in or out | zoom in · zoom out |
+| Refresh the page | refresh · reload this page · refresh the feed · pull to refresh |
+| Flip a switch you can see | turn off autoplay · enable HD · untick remember me · turn on notifications |
+| Next photo / reel / story | next reel · next photo · next story · next video |
+| Previous photo / reel / story | previous photo · previous reel · go back to the previous story |
+| Like, subscribe, follow, save, skip ad… | like this video · subscribe · follow this account · save this post |
+| Post a comment | comment great video · write a comment saying awesome work |
 
-## 📱 Phone and people
-- Messages: "Message Rahul saying I'll be late" · "Tell Mom I'm on my way" · "Ask Priya if she can send the notes" (sends "Can you send the notes?") · "Let Dad know I reached" · "College group mein bhejo class cancelled" · "Type hello to Rahul but don't send"
-- Any number: "WhatsApp 98765 43210 saying I'm outside" · "WhatsApp this number" (the one on screen) · "Call this number" · "Save this number as Plumber"
-- Calls: "Call Mom" · "WhatsApp call Rahul" · "Video call Mom" · "Video call the family group" · "Give Dad a call" · "Who called me?" · "Call back" · "Hang up"
-- Chats: "Open Rahul's chat" · "Read my messages" · "What did Rahul say?" · "Catch me up on this chat" · "Summarize this"
-- Location: "Send my location to Mom" · "Tell Papa where I am"
+## Calls
 
-## 🎵 Music and video
-"Play Kesariya on YouTube Music" · "Play Believer on YouTube" · "Put on some lo-fi" · "Watch the latest video from MKBHD" · "Search YouTube for cooking videos" · "Pause" · "Next song" · "Previous song" · "Skip 30 seconds" · "Like this song"
+Call anyone, answer, hang up, speaker.
 
-## 🤖 AI apps
-"Ask ChatGPT how to make pasta" · "Ask Claude to write an email to my professor" · "Gemini se pucho aaj ka weather" · "Use ChatGPT to translate hello into Spanish" · "Start a new chat in Claude"
+| Command | Say |
+|---|---|
+| Call someone | call Mom · call Rahul Sharma · dial 9876543210 · phone Priya |
+| Call on speaker | call Mom on speaker · dial Rahul Sharma on loudspeaker |
+| WhatsApp call | WhatsApp call Rahul · call Priya on WhatsApp · make a WhatsApp call to Mom |
+| Video call | video call Mom · make a video call to Rahul · video call Priya on WhatsApp · Papa ko video call karo |
+| Redial | redial · call again · call the last number |
+| Call back | call back · return the missed call · call the last caller · call him back |
+| Answer a call | answer the call · pick up · accept call · answer |
+| Decline a call | reject the call · decline · don't answer · decline and text I'm driving |
+| Hang up | hang up · end the call · disconnect the call · cut the call |
+| Hold the call | put the call on hold |
+| Speaker on / off | turn on speaker · speaker off · put it on speaker · put the call on loudspeaker |
+| Mute / unmute your mic | mute my mic · unmute microphone · mute myself |
+| Open the dial pad | open the dial pad · show keypad |
+| Call history | show call history · missed calls · who called me · open recent calls |
 
-## 🗓 Time
-- Calendar: "What's my next meeting?" · "What's on my calendar today?" · "What do I have tomorrow?" · "Am I free at 4?" · "Join my meeting"
-- Alarms/timers: "Set a timer for 10 minutes" · "Alarm laga do 7 baje" · "Wake me up at 6:30" · "Remind me to call Mom at 6 pm" · "Remind me in 20 minutes to take my medicine"
-- Screen time: "How long was I on Instagram today?" · "What's my screen time this week?"
+## Messages
 
-## 🔎 Search, reading
-"Google how tall is Everest" · "Look up the weather in Delhi" · "Read this to me" (reads the whole page aloud, scrolling, until "stop") · "Summarize this"
+WhatsApp, SMS and email, sent for you.
 
-## 🔧 Phone controls
-"Volume 50" · "Make it louder" · "Mute" · "Torch on" · "Flashlight" · "Open camera" · "Take a selfie" · "Record a video" · "WiFi off" · "Brightness 30" · "Silent mode" · "Take a screenshot"
+| Command | Say |
+|---|---|
+| Send a message | message Rahul I'm on my way · text Mom saying I'll be late · send hi to Priya · tell Amit that the meeting is at 5 |
+| Open someone's chat | open chat with Rahul · open Priya's chat · message Mom · WhatsApp Amit |
+| Reply to the message you're looking at | reply I'm busy · reply with OK · respond saying sounds good · say on my way |
+| Reply to someone | reply to Rahul saying I'll call you back · respond to Priya with yes |
+| Send your last photo or screenshot | send the last photo to Mom · send my latest screenshot to Rahul · share the last picture with Priya · send this screenshot to Amit |
+| Send your location | send my location to Dad · share my location with Priya · send Rahul my current location |
+| Write an email | email Rahul about the project update · send an email to Priya saying see you tomorrow · compose an email · email rahul.sharma@gmail.com hello |
+| Show your messages | show my messages · check WhatsApp messages · open my inbox · any new messages |
+| Open a notification | open the message · open the latest notification · open Rahul's message · open the WhatsApp notification |
 
-## 🖐 On any screen
-"Scroll down" · "Keep scrolling" · "Go back" · "Tap Settings" · "Open the second video" · "Like it" · "Share this to Rahul" · "What's on my screen?" · "Watch me" (teach NEXUS a routine)
+## Music & video
 
-## 🧠 Talk
-Ask anything ("Who wrote Harry Potter?", "I'm bored", "Tell me a joke"). Facts come from Wikipedia, weather from Open-Meteo, news from Google News: free, no key. If Jarvis doesn't know, he offers to search the web.
+Play anything, control playback and volume.
 
-## Control
-"Stop" · "Wait" · "Continue" · "Undo" · "No, the other one" · "Do it again" · "Never mind"
+| Command | Say |
+|---|---|
+| Play a song, artist or video | play Kesariya · play Arijit Singh songs · play lofi on Spotify · play Believer on YouTube Music |
+| Resume / play | resume the music · play · unpause · play some music |
+| Pause | pause · pause the music · stop the song · gaana band karo |
+| Stop (whatever is going on) | stop · stop it |
+| Next | next · skip |
+| Previous | previous · previous one |
+| Next song | next song · skip this track · play the next song · change the song |
+| Previous song | previous song · play the last song · pichla gaana · go back a song |
+| Play from the start | replay this song · play it again · play from the beginning · restart |
+| Skip ahead | skip 30 seconds · fast forward 1 minute · go forward 2 minutes · fast forward |
+| Rewind | rewind 10 seconds · go back 15 seconds · rewind |
+| Shuffle | shuffle · turn on shuffle · shuffle off |
+| Repeat / loop | repeat this song · loop this · repeat all · repeat off |
+| What's playing? | what's playing · what song is this · identify this song |
+| Volume | volume up · turn up the volume · increase volume by 20 percent · set volume to 50 |
+| Mute | mute · mute the video |
+| Unmute | unmute · unmute the video |
+
+## Camera & photos
+
+Photos, selfies, videos, screen recording.
+
+| Command | Say |
+|---|---|
+| Take a photo | take a photo · click a picture · photo khicho · snap a pic |
+| Take a selfie | take a selfie · selfie lo · open the front camera · selfie |
+| Record a video | record a video · start video recording |
+| Record the screen | start screen recording · record my screen · stop screen recording |
+| Scan a QR code / Google Lens | scan a QR code · use Google Lens · scan this barcode |
+| Open your photos | show my photos · open the gallery · show my pictures |
+| Show your last photo or screenshot | show my last photo · open my latest screenshot · show screenshots · show the last picture |
+
+## Settings & toggles
+
+Wi-Fi, Bluetooth, data, torch, brightness, sound modes and every settings page.
+
+| Command | Say |
+|---|---|
+| Turn things on / off | turn on Wi-Fi · turn off Bluetooth · switch on mobile data · enable airplane mode |
+| Silent / vibrate / normal | silent mode · put the phone on vibrate · switch to normal mode · vibrate mode |
+| Brightness | brightness up · increase brightness · set brightness to 40 percent · brightness 80 |
+| Screen timeout | set screen timeout to 2 minutes · screen timeout 30 seconds |
+| Open a settings page | open Wi-Fi settings · display settings · open battery settings · show storage settings |
+| Connect a Bluetooth device | connect my earbuds · connect to Boat Airdopes · pair my headphones · disconnect my speaker |
+| Join a Wi-Fi network | connect to wifi Home Network · join the network Airtel Xstream |
+| Rotate the screen | rotate the screen · landscape mode · switch to portrait · rotate the screen to landscape |
+
+## Alarms, timers & reminders
+
+Alarms, timers, stopwatch, reminders and calendar.
+
+| Command | Say |
+|---|---|
+| Set an alarm | set an alarm for 30 minutes · alarm in 2 hours · set an alarm for 7 am · wake me up at 6:30 |
+| Set a timer | set a timer for 10 minutes · start a 5 minute timer · timer 30 seconds · set a timer for 1 hour 30 minutes |
+| Stopwatch | start the stopwatch · stop the stopwatch |
+| Show your alarms | show my alarms · what alarms do I have |
+| Show your timers | show timers · how much time is left on the timer |
+| Stop or cancel an alarm | stop the alarm · cancel my alarm for 7 am · turn off the alarm · delete all alarms |
+| Snooze | snooze · snooze for 10 minutes |
+| Stop or cancel a timer | stop the timer · cancel the timer |
+| Set a reminder | remind me to call Mom at 6 pm · remind me to drink water in 30 minutes · remind me tomorrow at 9 am to submit the assignment · set a reminder to buy milk at 7 |
+| Add a calendar event | add an event team meeting tomorrow at 11 am · schedule dentist appointment on Monday at 5 pm · add Neha's birthday party to my calendar on 25th December · create a meeting with Amit on Friday at 4 pm |
+| Show your calendar | open my calendar · what's on my calendar tomorrow · show my schedule · what do I have today |
+
+## Maps & travel
+
+Navigation, places nearby, cabs.
+
+| Command | Say |
+|---|---|
+| Navigate somewhere | navigate to Connaught Place · directions to the airport · take me home · how do I get to India Gate |
+| Find a place on the map | show Taj Mahal on the map · where is Lodhi Garden · find Starbucks on maps · show the map of Goa |
+| Find places nearby | petrol pump near me · nearest ATM · find a coffee shop nearby · restaurants near me |
+| Where am I? | where am I · show my location · what is my current location |
+| Book a cab (opens the app) | book a cab to the airport · get me an Uber · book an auto · call an Ola to Cyber Hub |
+| Traffic | how is the traffic · show traffic to the office · is there traffic on the expressway |
+
+## Search & answers
+
+Search anywhere, quick answers, maths, translation, weather.
+
+| Command | Say |
+|---|---|
+| Search (in the app you're in) | search for best phones under 20000 · search lofi music · find Rahul · look for pizza |
+| Google it / ask a question | Google how to make pasta · search the web for Diwali gift ideas · what is the capital of Australia · who is the prime minister of Japan |
+| Search on a site or app | search for headphones on Amazon · search YouTube for cooking videos · find kurtas on Myntra · search Wikipedia for black holes |
+| Open a website | open youtube.com · go to wikipedia.org · visit flipkart.com |
+| Translate | translate good morning to Hindi · how do you say thank you in Spanish · what is water in French · translate where is the station into Japanese |
+| Calculate | what is 25 times 4 · calculate 15 percent of 2400 · how much is 1200 divided by 7 · square root of 144 |
+| Weather | what's the weather · weather tomorrow · will it rain today · weather in Mumbai |
+| News | show the news · latest news about cricket · headlines · what's happening in the world |
+| Meaning of a word | define serendipity · meaning of ubiquitous · what does procrastinate mean |
+| Ask ChatGPT / Gemini / Claude | ask ChatGPT to write a poem about rain · ask Gemini what to cook tonight · ask Claude for a workout plan |
+
+## Notes & sharing
+
+Notes, lists, downloads and sharing.
+
+| Command | Say |
+|---|---|
+| Take a note | take a note buy milk and eggs · note down the parking is on level 3 · make a note call the plumber tomorrow · add bread to my shopping list |
+| Show your notes | show my notes · open my shopping list |
+| Open downloads | open my downloads · show downloads |
+| Share what's on screen | share this · share this with Rahul · share this on WhatsApp · share |
+
+## Quick info
+
+Time, date and battery, shown on screen.
+
+| Command | Say |
+|---|---|
+| What time is it? | what time is it · what's the time · time |
+| What's the date? | what's the date · what day is it · today's date |
+| Battery level | how much battery is left · battery percentage · battery |
+| Is it on? (Wi-Fi, Bluetooth, silent…) | is Wi-Fi on · is Bluetooth on · is my phone on silent · is do not disturb on |
+| Storage left | how much storage do I have · check storage · how much space is left · is my storage full |
+
+## Jarvis itself
+
+Cancel, repeat, undo and help.
+
+| Command | Say |
+|---|---|
+| Cancel | cancel · never mind · forget it |
+| What can you do? | help · show commands · what can you do |
+| Do it again | again · do it again · one more time |
+| Undo | undo · undo that |
+
+## Never
+
+Payments, banking, passwords and OTPs are refused by design: ~~pay 500 rupees to Rahul~~ · ~~transfer money to Priya~~ · ~~send ₹200 to Amit~~ · ~~check my bank balance~~ · ~~read my OTP~~ · ~~make a payment~~

@@ -246,8 +246,8 @@ HABITS = [
 HAND_CHECKED = ["turn on Wi-Fi and open YouTube", "call Mom and turn on speaker", "tap ⟦Downloads⟧", "tap ⟦5⟧"]
 
 LIMITS = [
-    ("Locked phone", "Replying to a message notification works with the phone locked. Tapping and opening apps need it unlocked; "
-     "Smart Lock (on-body detection) keeps it unlocked in your pocket."),
+    ("Locked phone", "Replying to a message notification works locked. Tapping and opening apps need the phone unlocked: make your "
+     "earbuds a Smart Lock trusted device and Jarvis unlocks at once, otherwise Android asks for your PIN. Jarvis never sees it."),
     ("Pocket shortcut", "Works while music is playing: that's when Android passes the volume keys to apps with the screen off."),
     ("Volume up + down", "Works with the screen on. In your pocket, use the earbuds button or the pocket shortcut."),
     ("Phone control switch", "Android hides it for apps installed from a file. Open App info, tap the three-dot menu → Allow restricted settings, then switch it on."),
@@ -521,6 +521,27 @@ ARROW = ('<svg class="arr" viewBox="0 0 12 12" fill="none" stroke="currentColor"
          'stroke-linejoin="round"><path d="M2 6h7.6M6.6 3l3 3-3 3"/></svg>')
 
 
+def commands_md(book):
+    """COMMANDS.md: every command with a few ways to say it, for reading on GitHub."""
+    pdf = "https://github.com/nikhilraman369-cloud/vision-/releases/download/latest-build/Jarvis-Phrasebook.pdf"
+    out = ["# Jarvis — everything you can say", "",
+           f"{book.commands} commands in {len(book.cats)} groups. Below are a few ways to say each one; the "
+           f"[phrasebook PDF]({pdf}) has all {book.phrases:,}, every one tested against the app. "
+           "Chain two with \"and\": *turn on Wi-Fi and open YouTube*.", "",
+           "This file is written by `tools/phrasebook/make.py`; change the phrasebook in "
+           "`core/src/main/kotlin/ai/nexus/core/command/Phrasebook.kt`, not here.", ""]
+    for c in book.cats:
+        out += [f"## {c['title']}", "", c["blurb"], "", "| Command | Say |", "|---|---|"]
+        for e in c["entries"]:
+            says = " · ".join(plain(x["text"]) for x in e["examples"][:4])
+            out.append(f"| {e['title']} | {says.replace('|', '/')} |")
+        out.append("")
+    if book.refuse:
+        out += ["## Never", "", "Payments, banking, passwords and OTPs are refused by design: "
+                + " · ".join(f"~~{plain(x['text'])}~~" for x in book.refuse["examples"]), ""]
+    return "\n".join(out)
+
+
 def render(book_html, pdf):
     book_html = book_html.replace("→", ARROW)
     os.makedirs(BUILD, exist_ok=True)
@@ -557,6 +578,8 @@ def main():
     n1, n2 = len(page_text(first)), len(page_text(OUT))
     if n1 != n2:
         sys.exit(f"make.py: the second print has {n2} pages, the first {n1}; page numbers would be wrong")
+    with open(os.path.join(ROOT, "COMMANDS.md"), "w", encoding="utf-8") as f:
+        f.write(commands_md(book))
     print(f"{os.path.relpath(OUT, ROOT)}: {n2 - 1} pages, {book.commands} commands, {book.phrases:,} phrases ({book.hinglish} Hinglish)")
 
 
