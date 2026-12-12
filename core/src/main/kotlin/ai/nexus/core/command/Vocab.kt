@@ -137,8 +137,8 @@ object Vocab {
     )
 
     val onoff: Map<String, List<String>> = linkedMapOf(
-        "on" to listOf("on", "chalu", "start", "enable", "activate", "open"),
-        "off" to listOf("off", "of", "band", "bandh", "stop", "disable", "deactivate", "close"),
+        "on" to listOf("on", "chalu", "start", "enable", "activate", "open", "jalao", "jala do", "jala", "chalao", "chala do"),
+        "off" to listOf("off", "of", "band", "bandh", "stop", "disable", "deactivate", "close", "bujhao", "bujha do", "bujha"),
     )
 
     val ringer: Map<String, List<String>> = linkedMapOf(

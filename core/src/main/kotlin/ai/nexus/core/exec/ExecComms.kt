@@ -232,6 +232,12 @@ private fun Executor.appSend(app: String, c: ContactInfo, text: String): Outcome
 
 internal fun Executor.openChat(cmd: Command): Outcome {
     val app = cmd.key("msgapp") ?: settings.messagingApp
+    if (!cmd.has("contact")) {
+        // "Send a message" with no name: open the messaging app to pick someone.
+        val pkg = (if (app == "sms") brain.world.defaultApp("sms") else null) ?: installedFirst(Intents.messagingApps[app] ?: emptyList())
+            ?: return Outcome.fail("Message who?")
+        return if (phone.openApp(pkg)) Outcome.done(appLabel(pkg), "Say \"message <name> …\" to send straight away.") else Outcome.fail("Couldn't open ${appLabel(pkg)}")
+    }
     val c = person(cmd, if (app == "sms") Executor.Need.SMS else Executor.Need.WHATSAPP) ?: return Outcome.fail("Whose chat?")
     needScreen()?.let { return it }
     return when (app) {
@@ -353,10 +359,15 @@ internal fun Executor.showMessages(cmd: Command): Outcome {
     if (cmd.text("kind") == "email") return openRole("email", "Inbox", listOf(Intents.GMAIL))
     val app = cmd.key("msgapp") ?: if (cmd.heard.contains("whatsapp", ignoreCase = true)) "whatsapp" else null
     val pkgs = app?.let { Intents.messagingApps[it] ?: listOf("com.google.android.apps.messaging") }
+    val who = cmd.value("contact")
     val notes = phone.notices().filter { it.isMessage && (pkgs == null || it.pkg in pkgs) && !Privacy.sensitive(it.title, it.text) }
+        .filter { who == null || fromPerson(it, who.raw, who.contact?.name) }
+    // "What did Priya say?" with nothing new from her: her chat has the answer.
+    if (who != null && notes.isEmpty()) return openChat(cmd)
     if (notes.isNotEmpty()) {
         val lines = notes.take(6).joinToString("\n") { "${sender(it)}: ${it.text.replace('\n', ' ').take(70)}" }
-        return Outcome.answer("${notes.size} new message" + (if (notes.size > 1) "s" else ""), lines)
+        val title = if (who != null) "From ${sender(notes[0])}" else "${notes.size} new message" + (if (notes.size > 1) "s" else "")
+        return Outcome.answer(title, lines)
     }
     val pkg = pkgs?.let { installedFirst(it) } ?: installedFirst(listOf(Intents.WHATSAPP, Intents.WHATSAPP_BUSINESS))
         ?: brain.world.defaultApp("sms") ?: return Outcome.done("No new messages")

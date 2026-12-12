@@ -49,7 +49,7 @@ data class Command(
 
     override fun toString(): String = buildString {
         append(act)
-        val parts = slots.map { (k, v) -> "$k=" + (v.key ?: v.keys.takeIf { it.isNotEmpty() }?.joinToString("+") ?: v.app?.label ?: v.contact?.name ?: v.calc?.answer ?: v.num?.let { Calc.format(it) } ?: v.clock?.toString() ?: v.seconds?.let { "${it}s" } ?: v.moment?.at?.toString() ?: v.raw) } +
+        val parts = slots.map { (k, v) -> "$k=" + (v.keys.takeIf { it.size > 1 }?.joinToString("+") ?: v.key ?: v.app?.label ?: v.contact?.name ?: v.calc?.answer ?: v.num?.let { Calc.format(it) } ?: v.clock?.toString() ?: v.seconds?.let { "${it}s" } ?: v.moment?.at?.toString() ?: v.raw) } +
             fixed.map { (k, v) -> "$k=$v" }
         if (parts.isNotEmpty()) append(parts.joinToString(", ", "(", ")"))
     }
@@ -218,9 +218,12 @@ class Matcher(private val dir: Directory, private val now: () -> LocalDateTime) 
         private val tlds = Regex("""^(https?://)?(www\.)?[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|in|org|net|co|io|ai|app|dev|me|tv|info|edu|gov|uk|us|xyz|store|shop|online|site|tech|co\.in|org\.in)(/\S*)?$""")
         fun looksUrl(w: String) = tlds.matches(w) && !w.contains('@')
 
+        private val fractions = mapOf("half" to 50.0, "a half" to 50.0, "quarter" to 25.0, "a quarter" to 25.0, "three quarters" to 75.0, "three quarter" to 75.0, "full" to 100.0)
+
         fun percent(ws: List<String>): Double? {
             var w = ws
             if (w.isEmpty()) return null
+            fractions[w.joinToString(" ")]?.let { return it }
             if (w.last() in setOf("percent", "%", "per", "pc", "percentage")) w = w.dropLast(1)
             val v = Numbers.parse(w) ?: return null
             return v.takeIf { it in 0.0..100.0 }

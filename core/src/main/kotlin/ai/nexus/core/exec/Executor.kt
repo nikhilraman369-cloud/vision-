@@ -94,11 +94,12 @@ class Executor(val phone: Phone, val brain: Brain, @Volatile var settings: ExecS
         Act.CLOSE_PANEL -> closePanel()
         Act.CLEAR_NOTIFICATIONS -> clearNotifications()
         Act.LOCK -> globalDone(Global.LOCK, "Locked")
-        Act.SCREENSHOT -> screenshot()
+        Act.SCREENSHOT -> if (cmd.flag("long")) longScreenshot() else screenshot()
         Act.POWER_MENU -> powerMenu(cmd.text("power"))
         Act.SPLIT_SCREEN -> globalDone(Global.SPLIT_SCREEN, "Split screen")
         Act.APP_INFO -> appInfo(cmd)
         Act.UNINSTALL -> uninstall(cmd)
+        Act.STORE -> store(cmd)
 
         // Touch & typing
         Act.SCROLL -> scroll(cmd)
@@ -121,6 +122,7 @@ class Executor(val phone: Phone, val brain: Brain, @Volatile var settings: ExecS
         Act.ENTER -> enter()
         Act.SEND_NOW -> sendNow()
         Act.ZOOM -> zoom(cmd.text("dir") != "out")
+        Act.REFRESH -> refresh()
         Act.TOGGLE_LABEL -> toggleLabel(cmd.text("label") ?: "", cmd.key("onoff"))
         Act.NEXT_ITEM -> nextItem(cmd.heard, forward = true)
         Act.PREV_ITEM -> nextItem(cmd.heard, forward = false)
@@ -135,7 +137,7 @@ class Executor(val phone: Phone, val brain: Brain, @Volatile var settings: ExecS
         Act.REDIAL -> callLast(incoming = false)
         Act.CALL_BACK -> callLast(incoming = true)
         Act.ANSWER -> answer()
-        Act.REJECT -> reject()
+        Act.REJECT -> rejectAndText(cmd)
         Act.HANG_UP -> hangUp()
         Act.SPEAKER -> speaker(cmd.key("onoff") != "off")
         Act.MIC -> mic(cmd.key("onoff") != "off")
@@ -151,6 +153,7 @@ class Executor(val phone: Phone, val brain: Brain, @Volatile var settings: ExecS
         Act.SEND_LOCATION -> sendLocation(cmd)
         Act.EMAIL -> email(cmd)
         Act.SHOW_MESSAGES -> showMessages(cmd)
+        Act.OPEN_NOTICE -> openNotice(cmd)
 
         // Music & video
         Act.PLAY -> play(cmd)
@@ -188,6 +191,7 @@ class Executor(val phone: Phone, val brain: Brain, @Volatile var settings: ExecS
         Act.SETTINGS_PAGE -> settingsPage(cmd.key("page") ?: "system")
         Act.CONNECT_BT -> connectBluetooth(cmd.text("label") ?: "", cmd.key("onoff") == "off")
         Act.CONNECT_WIFI -> connectWifi(cmd.text("label") ?: "")
+        Act.ROTATE -> rotate(cmd)
 
         // Alarms, timers & reminders
         Act.ALARM -> alarm(cmd)
@@ -232,6 +236,8 @@ class Executor(val phone: Phone, val brain: Brain, @Volatile var settings: ExecS
         Act.TIME -> Outcome.answer(phone.now().format(DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)), phone.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.ENGLISH)))
         Act.DATE -> Outcome.answer(phone.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", Locale.ENGLISH)))
         Act.BATTERY -> battery()
+        Act.STATUS -> status(cmd)
+        Act.STORAGE -> if (cmd.text("what") == "ram") ram() else storage()
 
         // Jarvis itself
         Act.CANCEL -> Outcome.done("Cancelled")

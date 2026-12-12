@@ -82,6 +82,10 @@ interface Phone {
     fun callState(): CallState
     fun media(): MediaInfo?
     fun battery(): Battery
+    /** Free and total bytes of the phone's own storage. */
+    fun storage(): Pair<Long, Long>?
+    /** Free and total bytes of memory (RAM). */
+    fun ram(): Pair<Long, Long>?
     /** Current notifications, newest first. */
     fun notices(): List<Notice>
     fun installed(pkg: String): Boolean
@@ -129,6 +133,10 @@ interface Phone {
     fun sendSms(number: String, text: String): Boolean
     fun reply(notice: Notice, text: String): Boolean
     fun clearNotifications(): Boolean
+    /** Opens what a notification points at (the chat, the email, the order), like tapping it. */
+    fun openNotice(notice: Notice): Boolean
+    /** Presses a notification's own button ("Mark as read", "Archive"); the first of [labels] it has. */
+    fun noticeAction(notice: Notice, labels: List<String>): Boolean
 
     // ---------------------------------------------------------------- media and sound
     fun media(cmd: MediaCmd): Boolean
@@ -153,6 +161,8 @@ interface Phone {
     fun setBrightness(pct: Int): Boolean
     fun setScreenTimeout(seconds: Long): Boolean
     fun pairedDevices(): List<String>
+    /** "landscape", "portrait", "flip" (the other way round) or "auto" (follow the phone again). Needs Modify system settings. */
+    fun orientation(mode: String): Boolean
 
     // ---------------------------------------------------------------- time, places, files, web
     fun remind(text: String, at: LocalDateTime): Boolean

@@ -1,5 +1,7 @@
 package ai.nexus.core.exec
 
+import ai.nexus.core.text.Moment
+
 import ai.nexus.core.command.Command
 import ai.nexus.core.text.When
 import java.time.Duration
@@ -29,11 +31,15 @@ private fun Executor.clockApp(): String? = brain.world.defaultApp("clock")?.take
 private fun isClock(pkg: String) = pkg in clockPackages || pkg.contains("clock", ignoreCase = true)
 
 internal fun Executor.alarm(cmd: Command): Outcome {
-    val m = cmd.value("when")?.moment ?: return started(IntentSpec(Intents.SET_ALARM), "New alarm", "Pick a time.")
     val now = phone.now()
+    // "Set an alarm for 30 minutes" means half an hour from now.
+    val m = cmd.value("when")?.moment ?: cmd.value("dur")?.seconds?.let { Moment(now.plusSeconds(it).withSecond(0).withNano(0), hasDate = false, hasTime = true) }
+        ?: return started(IntentSpec(Intents.SET_ALARM), "New alarm", "Pick a time.")
     var at = m.at
-    // "Wake me up at 6:30" means the morning, even said in the afternoon.
-    if (cmd.flag("wake") && m.ambiguous && at.hour >= 12) { at = at.minusHours(12); if (at.isBefore(now)) at = at.plusDays(1) }
+    // "Wake me up at 6:30" means the morning, even said in the afternoon; so does "an alarm for 5 tomorrow".
+    if (m.ambiguous && at.hour >= 12 && (cmd.flag("wake") || (m.hasDate && at.hour in 16..18))) {
+        at = at.minusHours(12); if (at.isBefore(now)) at = at.plusDays(1)
+    }
     val label = cmd.text("text")?.let { cap(it) }
     if (Duration.between(now, at).toHours() >= 24) {
         // Clock apps only take a time of day; days ahead become a reminder instead.
@@ -120,7 +126,7 @@ internal fun Executor.reminder(cmd: Command): Outcome {
 }
 
 internal fun Executor.event(cmd: Command): Outcome {
-    val base = cmd.text("text")?.let { cap(it) } ?: "Event"
+    val base = cmd.text("text")?.let { cap(it) } ?: cmd.text("kind") ?: "Event"
     val title = cmd.text("prefix")?.let { "$it $base" } ?: base
     val m = cmd.value("when")?.moment ?: return started(IntentSpec(Intents.INSERT, data = "content://com.android.calendar/events", extras = mapOf("title" to title)), "New event", "Pick a time.")
     val allDay = !m.hasTime

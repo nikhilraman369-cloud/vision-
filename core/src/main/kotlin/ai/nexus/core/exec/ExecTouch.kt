@@ -197,7 +197,17 @@ internal fun Executor.field(openSearch: Boolean = false): UiNode? {
 }
 
 /** Spoken punctuation ("comma", "question mark", "new line") becomes the mark itself. */
+private val emojiReplies = mapOf(
+    "thumbs up" to "👍", "thumb up" to "👍", "like" to "👍", "heart" to "❤️", "red heart" to "❤️", "love" to "❤️", "smiley" to "🙂", "smile" to "🙂",
+    "laughing" to "😂", "laugh" to "😂", "lol" to "😂", "crying laughing" to "😂", "ok hand" to "👌", "okay hand" to "👌", "folded hands" to "🙏",
+    "namaste" to "🙏", "pray" to "🙏", "thank you hands" to "🙏", "fire" to "🔥", "clap" to "👏", "clapping" to "👏", "party" to "🎉",
+    "sad" to "😢", "crying" to "😢", "wink" to "😉", "kiss" to "😘", "thinking" to "🤔", "hundred" to "💯", "100" to "💯", "angry" to "😠",
+)
+
 internal fun dictation(text: String): String {
+    // A whole reply that is just an emoji's name: "a thumbs up", "heart emoji", "send a laughing emoji".
+    val bare = text.trim().lowercase().removePrefix("a ").removePrefix("an ").removeSuffix(" emoji").removeSuffix(" emojis").removeSuffix(" sign").trim()
+    emojiReplies[bare]?.let { if (text.trim().lowercase() != bare || bare in setOf("thumbs up", "folded hands", "ok hand", "red heart")) return it }
     var t = " " + text.trim() + " "
     val marks = listOf(" full stop" to ".", " period " to ". ", " comma" to ",", " question mark" to "?", " exclamation mark" to "!", " exclamation point" to "!",
         " new line " to "\n", " next line " to "\n", " colon" to ":", " smiley face" to " 🙂", " smiley" to " 🙂", " heart emoji" to " ❤️", " thumbs up emoji" to " 👍")
@@ -369,6 +379,8 @@ private val buttons = mapOf(
     "fullscreen" to Btn("Full screen", listOf("Full screen", "Enter full screen", "Fullscreen", "Exit full screen", "Full Screen"), listOf("fullscreen_button", "full_screen_button", "fullscreen")),
     "captions" to Btn("Captions switched", listOf("Captions", "Turn on captions", "Turn off captions", "Subtitles", "CC", "Closed captions", "Subtitles/closed captions"), listOf("captions_button", "subtitle_button", "cc_button")),
     "repost" to Btn("Reposted", listOf("Repost", "Retweet", "Reshare"), listOf("retweet", "repost_button")),
+    "addlist" to Btn("Added to your playlist", listOf("Add to playlist", "Save to playlist", "Add to library", "Add to Liked Songs", "Add to liked songs", "Save to library", "Save"),
+        listOf("add_to_playlist", "save_to_playlist", "add_to_library", "like_button")),
 )
 
 internal fun Executor.button(key: String, onoff: String?): Outcome {

@@ -129,6 +129,9 @@ class FakePhone(val world: FakeWorld = FakeWorld()) : Phone {
     override fun callState(): CallState = callStateNow
     override fun media(): MediaInfo? = mediaNow
     override fun battery(): Battery = batteryNow
+    var storageNow: Pair<Long, Long>? = 41_500_000_000L to 128_000_000_000L
+    override fun storage(): Pair<Long, Long>? = storageNow
+    override fun ram(): Pair<Long, Long>? = 3_200_000_000L to 8_000_000_000L
     override fun notices(): List<Notice> = noticesNow
     override fun installed(pkg: String): Boolean = pkg in installedPkgs
     override fun canStart(spec: IntentSpec): Boolean = spec.pkg == null || spec.pkg in installedPkgs
@@ -190,6 +193,8 @@ class FakePhone(val world: FakeWorld = FakeWorld()) : Phone {
     override fun sendSms(number: String, text: String): Boolean { log += "sms $number: $text"; return smsOk }
     override fun reply(notice: Notice, text: String): Boolean { log += "reply ${notice.title}: $text"; return true }
     override fun clearNotifications(): Boolean { log += "clear notifications"; noticesNow.clear(); return true }
+    override fun openNotice(notice: Notice): Boolean { log += "open notice ${notice.title}"; return true }
+    override fun noticeAction(notice: Notice, labels: List<String>): Boolean { log += "action ${labels.first()} ${notice.title}"; return true }
 
     override fun media(cmd: MediaCmd): Boolean {
         log += "media $cmd"
@@ -224,6 +229,7 @@ class FakePhone(val world: FakeWorld = FakeWorld()) : Phone {
     override fun setBrightness(pct: Int): Boolean { log += "brightness $pct"; brightnessNow = pct; return true }
     override fun setScreenTimeout(seconds: Long): Boolean { log += "timeout $seconds"; return true }
     override fun pairedDevices(): List<String> = listOf("boAt Airdopes 141", "Car Audio")
+    override fun orientation(mode: String): Boolean { log += "orientation $mode"; return Perm.WRITE_SETTINGS in perms }
 
     override fun remind(text: String, at: LocalDateTime): Boolean { log += "remind $text @ $at"; return true }
     override fun addEvent(title: String, start: LocalDateTime, allDay: Boolean): Boolean { log += "event $title @ $start" + if (allDay) " allday" else ""; return true }

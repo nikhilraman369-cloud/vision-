@@ -157,6 +157,18 @@ class AndroidPhone(private val app: JarvisApp) : Phone {
 
     override fun notices(): List<Notice> = Notices.list()
 
+    override fun storage(): Pair<Long, Long>? = runCatching {
+        // The same numbers Settings shows: the marketed size, and free space counting clearable cache.
+        val ssm = ctx.sys<android.app.usage.StorageStatsManager>()
+        ssm.getFreeBytes(android.os.storage.StorageManager.UUID_DEFAULT) to ssm.getTotalBytes(android.os.storage.StorageManager.UUID_DEFAULT)
+    }.getOrNull() ?: runCatching { val st = android.os.StatFs(android.os.Environment.getDataDirectory().path); st.availableBytes to st.totalBytes }.getOrNull()
+
+    override fun ram(): Pair<Long, Long>? = runCatching {
+        val mi = android.app.ActivityManager.MemoryInfo()
+        ctx.sys<android.app.ActivityManager>().getMemoryInfo(mi)
+        mi.availMem to mi.totalMem
+    }.getOrNull()
+
     override fun installed(pkg: String): Boolean = runCatching { pm.getPackageInfo(pkg, 0); true }.getOrDefault(false)
 
     override fun canStart(spec: IntentSpec): Boolean = intent(spec)?.let { pm.resolveActivity(it, PackageManager.MATCH_DEFAULT_ONLY) != null } ?: false
@@ -399,6 +411,8 @@ class AndroidPhone(private val app: JarvisApp) : Phone {
 
     override fun reply(notice: Notice, text: String): Boolean = Notices.reply(ctx, notice.key, text)
     override fun clearNotifications(): Boolean = Notices.clearAll()
+    override fun openNotice(notice: Notice): Boolean = Notices.open(ctx, notice.key)
+    override fun noticeAction(notice: Notice, labels: List<String>): Boolean = Notices.press(notice.key, labels)
 
     // ================================================================ media and sound
 
@@ -628,6 +642,22 @@ class AndroidPhone(private val app: JarvisApp) : Phone {
     }.getOrDefault(false)
 
     @Suppress("MissingPermission")
+    override fun orientation(mode: String): Boolean {
+        if (!Settings.System.canWrite(ctx)) return false
+        val cr = ctx.contentResolver
+        return runCatching {
+            if (mode == "auto") return Settings.System.putInt(cr, Settings.System.ACCELEROMETER_ROTATION, 1)
+            val cur = ctx.sys<android.hardware.display.DisplayManager>().getDisplay(android.view.Display.DEFAULT_DISPLAY)?.rotation ?: android.view.Surface.ROTATION_0
+            val upright = cur == android.view.Surface.ROTATION_0 || cur == android.view.Surface.ROTATION_180
+            val target = when (mode) {
+                "landscape" -> android.view.Surface.ROTATION_90
+                "portrait" -> android.view.Surface.ROTATION_0
+                else -> if (upright) android.view.Surface.ROTATION_90 else android.view.Surface.ROTATION_0
+            }
+            Settings.System.putInt(cr, Settings.System.ACCELEROMETER_ROTATION, 0) && Settings.System.putInt(cr, Settings.System.USER_ROTATION, target)
+        }.getOrDefault(false)
+    }
+
     override fun pairedDevices(): List<String> = runCatching {
         if (Build.VERSION.SDK_INT >= 31 && !granted(Manifest.permission.BLUETOOTH_CONNECT)) return emptyList()
         ctx.sys<BluetoothManager>().adapter?.bondedDevices?.mapNotNull { it.name }.orEmpty()

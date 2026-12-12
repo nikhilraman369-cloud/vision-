@@ -76,7 +76,7 @@ object Phrasebook {
         act(Act.BACK, "Go back") {
             say("[go] back", "(go|take me|move|step) back {n} (times|steps|screens|pages|levels)", "back {n} times")
             say("(previous|last) (screen|page)", "(press|hit|tap) [the] back [button|key]", "(wapas|peeche|piche|vapas) [jao|chalo|ja|karo]")
-            say("go back (once|one step|a step|one screen)")
+            say("go back (once|one step|a step|one screen)", "[go] back twice => n=2", "[go] back (thrice|three times) => n=3")
             ex("go back", "back", "go back 3 times", "previous screen", "press back", "wapas jao")
         }
         act(Act.RECENTS, "Show recent apps") {
@@ -85,14 +85,16 @@ object Phrasebook {
             ex("show recent apps", "recents", "open the app switcher")
         }
         act(Act.LAST_APP, "Switch to the last app") {
-            say("(switch|go|jump|flip) [back] to [the] (last|previous|other|earlier) app", "(switch|toggle|swap) apps")
+            say("(switch|go|jump|flip) [back] to [the] (last|previous|other|earlier) app", "(switch|toggle|swap|change) (apps|app)")
             say("(last|previous) app", "(open|show) [the] (last|previous) app", "pichla app")
             ex("switch to the last app", "previous app", "switch apps", "go back to the previous app")
         }
         act(Act.NOTIFICATIONS, "Show notifications") {
             say("(open|show|pull down|check|see|expand|view|read) [me] [my|the|all] notifications [panel|shade|bar|tray]")
             say("notifications", "notification (panel|shade|bar)", "(any|new) notifications")
-            ex("show notifications", "pull down notifications", "check my notifications", "notifications")
+            say("(open|show|pull down|expand|swipe down|drag down|bring down) [the] (notification|notifications|status) (bar|panel|shade|tray|center|centre)", "(pull|swipe|drag) down [the] (status bar|notification bar|notifications|shade)")
+            say("(notification|notifications) (dikhao|kholo|batao|dikha do|check karo)")
+            ex("show notifications", "pull down notifications", "check my notifications", "notifications", "pull down the notification bar")
         }
         act(Act.QUICK_SETTINGS, "Open quick settings") {
             say("(open|show|pull down|expand) [the] (quick settings|control center|control centre|quick panel|quick toggles|toggles|shortcuts panel|quick tiles)")
@@ -109,18 +111,19 @@ object Phrasebook {
         }
         act(Act.LOCK, "Lock the phone") {
             say("lock [the|my] (phone|screen|device|mobile)", "(turn|switch) off [the] (screen|display)", "(screen|display) off")
-            say("lock [it]", "(phone|screen) lock (karo|kar do)", "(sleep|go to sleep) [now]")
+            say("lock [it]", "(phone|screen) lock (karo|kar do)", "(sleep|go to sleep) [now]", "lockscreen", "(lock|band) (karo|kar do) [phone|screen]")
             ex("lock the phone", "turn off the screen", "screen off", "lock")
         }
         act(Act.SCREENSHOT, "Take a screenshot") {
             say("(take|capture|grab|get|save|click) [a] (screenshot|screen capture|ss)", "screenshot [this|it|the screen|now|please]")
             say("(capture|grab|save) [the|this] screen", "(screenshot|ss) (lo|le lo|lelo|le|karo)")
+            say("(take|capture|grab) [a] (long|scrolling|full page|full|scroll|extended) (screenshot|ss) => long=1", "(long|scrolling|full page) (screenshot|ss) => long=1")
             ex("take a screenshot", "screenshot", "capture the screen", "screenshot lo")
         }
         act(Act.POWER_MENU, "Power menu (restart / switch off)") {
             say("[show|open] [the] (power menu|power options|power button menu|shutdown menu|power off menu)")
             say("(restart|reboot) [the|my] (phone|device|mobile) => power=restart", "reboot => power=restart")
-            say("(power off|shut down|switch off|turn off|shutdown) [the|my] (phone|device|mobile) => power=off")
+            say("(power off|shut down|switch off|turn off|shutdown) [the|my] (phone|device|mobile) => power=off", "(power off|shut down|shutdown) => power=off", "phone (band karo|band kar do|switch off karo) => power=off")
             ex("power menu", "restart the phone", "switch off the phone")
             tip("Jarvis opens the power menu and taps Restart or Power off. Your phone may still ask you to confirm.")
         }
@@ -140,6 +143,14 @@ object Phrasebook {
             say("(uninstall|delete|remove) [the] {app} [app|application]")
             ex("uninstall Snapchat", "delete the Facebook app")
             tip("You confirm on screen.")
+        }
+        act(Act.STORE, "Install or update apps") {
+            say("(install|download) [the|me] {query} [app|application] [(from|on) [the] playstore] => op=install", "get {query} (from|on) [the] playstore => op=install")
+            say("{query} (install karo|install kar do|download karo|download kar do) => op=install")
+            say("(update|upgrade) [all|all my|all the|my|the] (apps|applications) => op=update", "(check for|check|any|show|show me) [app|apps] updates => op=update")
+            say("(update|upgrade) {app} [app] => op=update", "(sab|saare|sare|all) apps update (karo|kar do) => op=update")
+            ex("install Telegram", "download Spotify", "get Zomato from the Play Store", "update all apps", "check for app updates", "update WhatsApp", "Telegram install karo")
+            tip("Free apps only: Jarvis presses Install, never a price.")
         }
 
         // ============================================================== TOUCH & TYPING
@@ -184,7 +195,7 @@ object Phrasebook {
             ex("long press the message", "press and hold Rahul", "long press")
         }
         act(Act.DOUBLE_TAP, "Double-tap") {
-            say("double (tap|click) [on] [the] [{label}]")
+            say("double (tap|click) [on] [the] [{label}]", "double (tap|click) (to like|on the screen|the screen|the video|the reel|the post|the photo|it|this)")
             ex("double tap", "double tap the photo")
         }
         act(Act.SHOW_NUMBERS, "Number every button") {
@@ -238,6 +249,10 @@ object Phrasebook {
             say("zoom in [more|a bit] => dir=in", "zoom out [more|a bit] => dir=out", "(make it|make the photo|enlarge) bigger => dir=in")
             ex("zoom in", "zoom out")
         }
+        act(Act.REFRESH, "Refresh the page") {
+            say("(refresh|reload) [the|this] [page|feed|screen|site|website|app|tab|it]", "pull (down|to refresh)", "(page|feed) (refresh|reload) (karo|kar do)")
+            ex("refresh", "reload this page", "refresh the feed", "pull to refresh")
+        }
         act(Act.TOGGLE_LABEL, "Flip a switch you can see") {
             say("(turn|switch) {onoff} [the] {label}", "(turn|switch) [the] {label} {onoff}")
             say("(enable|check|tick|activate) [the] {label} => onoff=on", "(disable|uncheck|untick|deactivate) [the] {label} => onoff=off")
@@ -255,6 +270,7 @@ object Phrasebook {
         act(Act.BUTTON, "Like, subscribe, follow, save, skip ad…") {
             say("{btn} [to] [this|it|that|the] [post|video|reel|photo|picture|song|track|channel|account|page|profile|tweet|link|file|comment|story|creator|guy|person|one|ad]")
             say("(tap|press|hit|click) [the] {btn} [button|icon]", "{btn} (karo|kar do)", "(turn|switch) {onoff} [the] {btn}", "(go|enter|make it|switch to|exit|leave) {btn}")
+            say("(add|save) (this|it|the|that) [song|track|video|one|reel|post] to [my|the|a] (playlist|library|liked songs|favourites|favorites|watch later|saved) => btn=addlist")
             ex("like this video", "subscribe", "follow this account", "save this post", "skip ad", "full screen", "download this video",
                 "turn on captions", "like", "subscribe to this channel")
         }
@@ -283,6 +299,7 @@ object Phrasebook {
         act(Act.VIDEO_CALL, "Video call") {
             say("(video call|video chat|facetime) {contact} [(on|via|using|through|over) (whatsapp|wa|meet|google meet|duo)]")
             say("(make|place|start) [a] video call (to|with) {contact} [(on|via|using) (whatsapp|wa|meet|google meet|duo)]", "{contact} ko video call (karo|kar do|lagao)")
+            say("(whatsapp|wa) video (call|chat) {contact}", "(make|place|start) [a] (whatsapp|wa) video call (to|with) {contact}")
             ex("video call Mom", "make a video call to Rahul", "video call Priya on WhatsApp", "Papa ko video call karo")
         }
         act(Act.REDIAL, "Redial") {
@@ -292,6 +309,7 @@ object Phrasebook {
         act(Act.CALL_BACK, "Call back") {
             say("call [them|him|her|it] back", "return [the|my] [last|missed|latest] call", "(call|dial) [back] [the] (last caller|last missed call|missed call|person who called|caller)")
             say("(ring|phone) [them|him|her] back", "(missed call|last caller) ko call (karo|kar do)")
+            say("(call|dial|ring) [the] [last] (person|one|guy|girl|number) (who|that) [just|last] called [me] [last|recently|now|just now]")
             ex("call back", "return the missed call", "call the last caller", "call him back")
         }
         act(Act.ANSWER, "Answer a call") {
@@ -300,11 +318,17 @@ object Phrasebook {
         }
         act(Act.REJECT, "Decline a call") {
             say("(reject|decline|ignore|dismiss) [the|this|that|incoming] [call]", "(do not|dont) (answer|pick up) [it|the call]", "call (reject karo|mat uthao|kaat do|cut karo)")
-            ex("reject the call", "decline", "don't answer")
+            say("(reject|decline|cut) [the|this] [call] (and|then) (send|text) [them|him|her] [a] (message|text|sms|quick reply) => sms=1")
+            say("(reject|decline|cut) [the|this] [call] (and|then) (text|message|tell) [them|him|her] [saying|that] {text} => sms=1", "(reject|decline) (with|and send) [a] (message|text|sms) [saying] [{text}] => sms=1")
+            ex("reject the call", "decline", "don't answer", "decline and text I'm driving", "reject the call and send a message")
         }
         act(Act.HANG_UP, "Hang up") {
             say("(hang up|end|disconnect|stop|finish|cut|drop|terminate) [the|this|my] call", "hang up", "call (band karo|band kar do|khatam karo|kaat do)", "end it")
             ex("hang up", "end the call", "disconnect the call", "cut the call")
+        }
+        act(Act.TAP, "Hold the call") {
+            say("(put|keep) [the|this] call on hold => label=hold", "hold [the|this] call => label=hold", "(unhold|resume|take off hold) [the|this] call => label=resume")
+            ex("put the call on hold")
         }
         act(Act.SPEAKER, "Speaker on / off") {
             say("(turn|switch|put) {onoff} [the] (speaker|loudspeaker)", "(speaker|loudspeaker) {onoff}", "(put|switch|move) (it|the call|this|call|this call) (on|to) (speaker|loudspeaker) => onoff=on")
@@ -313,6 +337,7 @@ object Phrasebook {
         }
         act(Act.MIC, "Mute / unmute your mic") {
             say("(mute|turn off|switch off|disable|silence) [my|the] (mic|microphone|mike|myself|voice) => onoff=off", "(unmute|turn on|switch on|enable) [my|the] (mic|microphone|mike|myself|voice) => onoff=on")
+            say("mute [the|this] call => onoff=off", "unmute [the|this] call => onoff=on")
             ex("mute my mic", "unmute microphone", "mute myself")
         }
         act(Act.DIALER, "Open the dial pad") {
@@ -350,7 +375,10 @@ object Phrasebook {
             say("(open|show|go to|check|see) [my|the] (chat|chats|conversation|messages|whatsapp chat|whatsapp|texts|dm|dms|whatsapp messages) (with|of|from|for) {contact} [(on|in) {msgapp}]")
             say("(open|show|go to) {contact} (chat|conversation|messages|whatsapp chat|dm|dms) [(on|in) {msgapp}]", "(open|go to) {contact} (on|in) {msgapp}")
             say("(message|text|msg|ping|dm) {contact} [(on|via|in) {msgapp}]", "(whatsapp|wa) {contact} => msgapp=whatsapp", "{contact} (ka|ki|ke) (chat|chats|messages) (kholo|khol do|open karo|dikhao)")
-            ex("open chat with Rahul", "open Priya's chat", "message Mom", "show messages from Dad", "WhatsApp Amit", "open Neha on Telegram")
+            say("(send|write|drop) [a|an] (message|msg|text|dm|text message) to {contact} [(on|via|through) {msgapp}]", "(send|write|drop) {contact} [a|an] (message|msg|text|dm|text message) [(on|via|through) {msgapp}]")
+            say("(send|write|drop) [a|an] (whatsapp|whatsapp message) to {contact} => msgapp=whatsapp", "(send|write|drop) {contact} [a|an] (whatsapp|whatsapp message) => msgapp=whatsapp")
+            say("(send|record) [a|an] (voice note|voice message|audio message|voice msg|audio|voice) (to|for) {contact} => msgapp=whatsapp", "(send|write|compose) [a|an|new] (message|text|sms|whatsapp|text message)")
+            ex("open chat with Rahul", "open Priya's chat", "message Mom", "WhatsApp Amit", "open Neha on Telegram", "send Rahul a text", "send a message to Papa")
         }
         act(Act.REPLY, "Reply to the message you're looking at") {
             say("reply [back] [saying|with|that|:] {text}", "(respond|answer|write back|reply back|text back|message back) [saying|with|that|:] {text}")
@@ -385,7 +413,23 @@ object Phrasebook {
             say("(show|open|check|read|see|view) [me] [my|the] [new|unread|latest|recent|all|last] (messages|texts|sms|whatsapp messages|chats|dms) [(on|in) {msgapp}]")
             say("(show|open|check|read|see|view) [me] [my|the] [new|unread|latest|recent|all|last] (emails|mails|inbox|email|mail) => kind=email")
             say("[any] [new|unread] (messages|texts|chats) => prio=-0.1", "[any] [new|unread] (emails|mails) => kind=email,prio=-0.1")
-            ex("show my messages", "check WhatsApp messages", "open my inbox", "any new messages", "check my emails")
+            say("(show|check|read|see|view) [me] [my|the|that|this] [new|unread|latest|recent|last|newest] (message|text|sms|msg|whatsapp message) => prio=-0.05")
+            say("(show|check|read|see|view|any) [me] [the|my] [new|unread|latest|recent|last] (message|messages|texts|text|msgs|chats) from {contact} => prio=0.1")
+            say("what (did|has|does) {contact} (say|said|send|sent|text|texted|message|messaged|write|wrote|reply|replied|want)", "(did|has) {contact} (reply|replied|message|messaged|text|texted|write|wrote|send|sent|respond|responded) [me|back|anything|yet] [back|yet]")
+            say("{contact} (ka|ki|ke) (message|messages|msg) [aaya|aaya kya|kya hai|dikhao|padho|batao]")
+            say("who (messaged|texted|pinged|wrote to|sent) [me] [a message|a text|something] [just now|now|today]", "(kisne|kis ne) (message|msg|text) kiya")
+            ex("show my messages", "check WhatsApp messages", "open my inbox", "any new messages", "check my emails", "read the last message",
+                "show messages from Dad", "what did Priya say", "did Rahul reply", "who messaged me")
+            tip("Shows new messages right on the card. With a name, shows theirs, or opens their chat if there's nothing new.")
+        }
+        act(Act.OPEN_NOTICE, "Open a notification") {
+            say("(open|tap|click|tap on|click on|go to) [the|that|this|my] [new|latest|last|recent|newest] (message|msg|text|chat) => msg=1")
+            say("(open|tap|click|tap on|click on|go to) [the|that|this|my] [new|latest|last|recent|newest|top|first] notification")
+            say("(open|tap|click|go to) {contact} (message|msg|text) => msg=1", "(open|tap|click) [the] (message|msg|text) from {contact} => msg=1")
+            say("(open|tap|click|go to) [the] [latest|last|new] {app} notification", "(open|tap|click) [the] notification from {app}")
+            say("mark [it|this|that|the message|the chat|this chat] as read => action=read", "mark (all|them|everything|all messages|all the messages|all chats) as read => action=read,all=1", "mark {contact} (message|messages|chat) as read => action=read")
+            ex("open the message", "open the latest notification", "open Rahul's message", "open the WhatsApp notification", "open the message from Priya", "mark as read", "mark all as read")
+            tip("Like tapping the notification: opens the chat, the email or the order.")
         }
 
         // ============================================================== MUSIC & VIDEO
@@ -453,6 +497,7 @@ object Phrasebook {
         act(Act.SHUFFLE, "Shuffle") {
             say("shuffle [on|my songs|the songs|the playlist|everything|it|play|mode|all] => onoff=on", "(turn|switch) {onoff} shuffle [mode]", "shuffle {onoff}")
             say("(enable|start) shuffle => onoff=on", "(disable|stop) (shuffle|shuffling) => onoff=off")
+            say("shuffle [my|the] (music|songs|playlist|library|liked songs|tracks) => onoff=on", "play [my|the] (music|songs|playlist) on shuffle => onoff=on", "shuffle play => onoff=on")
             ex("shuffle", "turn on shuffle", "shuffle off")
         }
         act(Act.REPEAT, "Repeat / loop") {
@@ -478,6 +523,8 @@ object Phrasebook {
             say("[{stream}] volume {pct} => op=set", "[{stream}] volume [to] (max|maximum|full|highest|loudest) => op=max", "[set|put|turn] [the] [{stream}] volume (to|at) (max|maximum|full|highest) => op=max")
             say("(max|maximum|full|highest|loudest) [{stream}] (volume|sound) => op=max", "(min|minimum|lowest|zero) [{stream}] (volume|sound) => op=min")
             say("[{stream}] volume [to] (min|minimum|lowest|zero) => op=min", "[set|put|turn] [the] [{stream}] volume (to|at) (min|minimum|lowest|zero) => op=min", "(half|medium) volume => op=set,pct=50")
+            say("(turn|bring|put|take) [the] [{stream}] (volume|sound) down [a bit|a little|a little bit|slightly|some|thoda|a notch] => op=down", "(turn|bring|put|take) [the] [{stream}] (volume|sound) up [a bit|a little|a little bit|slightly|some|thoda|a notch] => op=up")
+            say("[{stream}] (volume|sound) down (a bit|a little|a little bit|slightly|thoda|a notch) => op=down", "[{stream}] (volume|sound) up (a bit|a little|a little bit|slightly|thoda|a notch) => op=up", "[{stream}] volume (to|at) {pct} => op=set")
             ex("volume up", "turn up the volume", "increase volume by 20 percent", "set volume to 50", "volume 70 percent", "lower the volume", "max volume",
                 "ring volume 80 percent", "alarm volume to max", "louder", "awaaz badhao", "volume down", "set the media volume to 30", "quieter")
         }
@@ -506,7 +553,7 @@ object Phrasebook {
         }
         act(Act.SCREEN_RECORD, "Record the screen") {
             say("(start|begin|turn on) [a|the] screen (recording|recorder|record) => onoff=on", "record [the|my|this] screen => onoff=on", "screen (record|recording) [start karo|karo] => onoff=on")
-            say("(stop|end|turn off|finish|save) [the] screen (recording|recorder|record) => onoff=off")
+            say("(stop|end|turn off|finish|save) [the] screen (recording|recorder|record) => onoff=off", "(stop|end|finish) [the] recording => onoff=off")
             ex("start screen recording", "record my screen", "stop screen recording")
         }
         act(Act.SCAN, "Scan a QR code / Google Lens") {
@@ -531,6 +578,8 @@ object Phrasebook {
             say("(enable|activate|start|use|open) [the|my] {setting} => onoff=on", "(disable|deactivate|stop|close|kill) [the|my] {setting} => onoff=off")
             say("{setting} {onoff} [karo|kar do|kardo|please]", "toggle [the] {setting} => onoff=toggle")
             say("(go|switch|get) (to|into|in) {setting} => onoff=on", "(exit|leave|get out of|come out of) {setting} => onoff=off")
+            say("(lock|fix) [the] [screen] (rotation|orientation) => setting=rotate,onoff=off", "unlock [the] [screen] (rotation|orientation) => setting=rotate,onoff=on", "disconnect [the|my] bluetooth => setting=bluetooth,onoff=off")
+            say("light (mode|theme) [on|please|karo|kar do] => setting=dark,onoff=off", "(turn on|switch on|switch to|go to|enable|use|activate|change to) [the] light (mode|theme) => setting=dark,onoff=off")
             ex("turn on Wi-Fi", "turn off Bluetooth", "switch on mobile data", "enable airplane mode", "disable location", "turn on the flashlight",
                 "torch on", "hotspot off", "turn on do not disturb", "enable dark mode", "battery saver on", "turn off auto rotate", "Wi-Fi band karo",
                 "toggle NFC", "turn on Wi-Fi and Bluetooth", "open Bluetooth", "turn on eye comfort", "switch off data", "exit flight mode", "GPS on")
@@ -542,6 +591,7 @@ object Phrasebook {
             say("(put|set|switch|turn|change|keep|make) [the|my] (phone|ringer|mobile|device) {ringer}", "{ringer} mode [on|karo|kar do]", "(switch to|go|go to|enable|turn on|activate|put on) {ringer} [mode]")
             say("(silence|mute) [the|my] (phone|ringer|calls|ringtone|device|mobile) => ringer=silent", "(phone|mobile) {ringer} (karo|kar do|par rakho|pe daalo|pe rakho|mode pe daalo|pe karo)")
             say("(turn off|disable|exit|stop) (silent|vibrate|vibration) [mode] => ringer=normal", "(unmute|unsilence) [the|my] (phone|ringer|calls) => ringer=normal")
+            say("silent [karo|kar do|kardo|please|now] => ringer=silent", "(vibrate|vibration) [karo|kar do|on] => ringer=vibrate", "(phone|mobile) (ko) silent (karo|kar do|pe daalo|par rakho) => ringer=silent")
             ex("silent mode", "put the phone on vibrate", "switch to normal mode", "vibrate mode", "phone silent karo", "turn on silent mode", "mute the phone", "turn off silent mode")
         }
         act(Act.BRIGHTNESS, "Brightness") {
@@ -550,6 +600,8 @@ object Phrasebook {
             say("(decrease|lower|reduce|turn down|dim|drop|cut) [the] [screen] brightness [by {pct}] => op=down", "brightness (down|lower|kam karo|kam kar do|less) [by {pct}] => op=down")
             say("(darker|make it darker|make the screen darker|dim the screen|dim the display|dim it|less brightness|dim screen|dim) => op=down", "brightness {pct} => op=set")
             say("(max|maximum|full|highest) brightness => op=max", "brightness [to] (max|maximum|full|highest) => op=max", "(min|minimum|lowest|low) brightness => op=min", "brightness [to] (min|minimum|lowest|low) => op=min")
+            say("(set|put|turn|make|keep) [the] [screen] brightness (to|at|on) (max|maximum|full|highest) => op=max", "(set|put|turn|make|keep) [the] [screen] brightness (to|at|on) (min|minimum|lowest|low) => op=min")
+            say("brightness (to|at) {pct} => op=set", "(turn|bring|put) [the] brightness up [a bit|a little|slightly|thoda] => op=up", "(turn|bring|put) [the] brightness down [a bit|a little|slightly|thoda] => op=down")
             ex("brightness up", "increase brightness", "set brightness to 40 percent", "brightness 80", "dim the screen", "max brightness", "lower the brightness", "brightness kam karo")
         }
         act(Act.SCREEN_TIMEOUT, "Screen timeout") {
@@ -559,6 +611,8 @@ object Phrasebook {
         act(Act.SETTINGS_PAGE, "Open a settings page") {
             say("(open|show|go to|take me to|launch) [the|my] {page} (settings|setting|options|page|menu|section|preferences)", "(open|show|go to) settings (for|of) [the] {page}")
             say("{page} (settings|setting|options)", "settings {page}", "(open|show|go to) [the|my] {page} => prio=-0.3", "{page} => prio=-0.4")
+            say("(increase|decrease|change|adjust|reduce|set|make|bigger|smaller) [the] (font|text|font size|text size|display size|screen zoom|letters) [size|bigger|smaller|larger] => page=display")
+            say("(change|set|switch|edit|customize|customise) [the|my] {page} => prio=-0.2", "(check for|check|look for|any|install|download) [new] (system|software|os|android|phone) (update|updates) => page=update")
             ex("open Wi-Fi settings", "display settings", "open battery settings", "show storage settings", "open developer options", "about phone",
                 "open accessibility settings", "sound settings", "open notification settings", "open privacy settings", "open storage")
             priority = -0.1
@@ -572,17 +626,25 @@ object Phrasebook {
             say("connect [to] [the] (wifi|network|wifi network) {label}", "connect to {label} (wifi|network)", "join [the] (wifi|network|wifi network) {label}")
             ex("connect to wifi Home Network", "join the network Airtel Xstream")
         }
+        act(Act.ROTATE, "Rotate the screen") {
+            say("rotate [the|my] [screen|display|phone|video] => mode=flip", "(turn|flip) [the] screen (sideways|around) => mode=flip", "screen (ghumao|ghuma do|rotate karo|rotate kar do) => mode=flip")
+            say("[switch|go|change|turn|make it|put it|rotate it] [to|into|in] (landscape|horizontal) [mode|view|orientation] => mode=landscape", "rotate [the] (screen|display) to (landscape|horizontal) => mode=landscape")
+            say("[switch|go|change|turn|make it|put it|rotate it] [to|into|in] (portrait|vertical) [mode|view|orientation] => mode=portrait", "rotate [the] (screen|display) to (portrait|vertical) => mode=portrait")
+            ex("rotate the screen", "landscape mode", "switch to portrait", "rotate the screen to landscape")
+            tip("Locks the screen that way. \"Auto rotate on\" makes it follow the phone again.")
+        }
 
         // ============================================================== ALARMS, TIMERS & REMINDERS
         act(Act.ALARM, "Set an alarm") {
             say("(set|create|make|put|add|schedule|keep|fix|lagao) [an|a|my|the] alarm [for|at|by|to|on] {when} [(called|named|labelled|label|titled|saying|for|to) {text}]")
             say("alarm (for|at|on) {when}", "{when} [ka|ke liye|par|pe] alarm (lagao|laga do|set karo|set kar do|rakho|laga|lga do)", "wake me [up] (at|by|around|for|in|after) {when} => wake=1", "wake me [up] {when} => wake=1")
-            say("(set|create|make|add|new) [an|a] alarm")
-            ex("set an alarm for 7 am", "wake me up at 6:30", "alarm at 5:45", "set an alarm for 6 tomorrow morning", "set an alarm in 30 minutes",
+            say("(set|create|make|add|new) [an|a] alarm", "alarm (lagao|laga do|set karo|set kar do|rakho|laga|lga do) [for|at] {when} [ka|ke liye|wala]")
+            say("(set|create|make|put|keep) [an|a] alarm (for|in|after) {dur}", "alarm (in|after) {dur}", "{dur} (ka|ke baad|baad) alarm (lagao|laga do|set karo|set kar do)")
+            ex("set an alarm for 30 minutes", "alarm in 2 hours", "set an alarm for 7 am", "wake me up at 6:30", "alarm at 5:45", "set an alarm for 6 tomorrow morning", "set an alarm in 30 minutes",
                 "set an alarm for 7 called gym", "7 baje ka alarm lagao", "wake me up in 20 minutes", "set alarm for 10:15 pm", "set an alarm")
         }
         act(Act.TIMER, "Set a timer") {
-            say("(set|start|create|put|make|run|keep) [a|an|the] timer (for|of|on) {dur} [(called|named|for|labelled) {text}]", "(set|start|create|put|make|run) [a|an] {dur} timer [(called|named|for) {text}]")
+            say("(set|start|create|put|make|run|keep) [a|an|the] timer [for|of|on] {dur} [(called|named|for|labelled) {text}]", "(set|start|create|put|make|run) [a|an] {dur} timer [(called|named|for) {text}]")
             say("timer (for|of) {dur}", "timer {dur}", "{dur} timer", "{dur} (ka|ke liye) timer (lagao|laga do|set karo|set kar do|rakho|start karo)")
             say("count down [from] {dur}", "(start|set) [a|the] countdown (for|of) {dur}", "(set|start|create) [a|an] timer")
             ex("set a timer for 10 minutes", "start a 5 minute timer", "timer 30 seconds", "set a timer for 1 hour 30 minutes", "10 minute ka timer lagao",
@@ -602,7 +664,7 @@ object Phrasebook {
         }
         act(Act.DISMISS_ALARM, "Stop or cancel an alarm") {
             say("(stop|dismiss|turn off|switch off|silence|shut off|kill|end) [the|that|this] alarm", "alarm (band karo|band kar do|stop karo|off karo|band)")
-            say("(cancel|delete|remove|turn off|disable|switch off) [my|the] alarm (for|at|of) {time}")
+            say("(cancel|delete|remove|turn off|disable|switch off) [my|the] alarm (for|at|of) {time}", "(cancel|delete|remove|turn off|disable|switch off) [my|the] {time} alarm")
             say("(cancel|delete|remove|turn off|disable|clear) [all] [my|the] alarms => all=1", "(cancel|delete|remove|disable|skip) [my|the] (next|upcoming|tomorrow|morning) alarm")
             ex("stop the alarm", "cancel my alarm for 7 am", "turn off the alarm", "delete all alarms", "alarm band karo")
         }
@@ -628,6 +690,7 @@ object Phrasebook {
             say("(add|create|schedule|put|make|set up|book|plan) [a|an] appointment with {text} {when} => prefix=Appointment with")
             say("(add|put) {text} (to|in|on|into) [my|the] calendar {when}", "(add|put) {text} {when} (to|in|on|into) [my|the] calendar", "schedule {text} {when}")
             say("(add|create|schedule) [a|an] (event|meeting|appointment) {when} [(called|named|for|about|titled|with) {text}]")
+            say("(add|create|schedule|set up|book|plan|put) [a|an] meeting {when} => kind=Meeting,prio=0.1", "(add|create|schedule|set up|book|plan|put) [a|an] appointment {when} => kind=Appointment,prio=0.1")
             ex("add an event team meeting tomorrow at 11 am", "schedule dentist appointment on Monday at 5 pm", "add Neha's birthday party to my calendar on 25th December",
                 "create a meeting with Amit on Friday at 4 pm")
         }
@@ -645,6 +708,8 @@ object Phrasebook {
             say("how (do i|can i|to|should i|do we|can we|would i) (get|go|reach|travel|drive) [to] {place} [(by|on) {travel}]", "(walk|walking directions|walking route|walk me) to {place} => travel=w")
             say("(navigate|directions|route|take me|drive|get me|go) home => place=home", "{place} (ka|ki|ke liye) (rasta|raasta|route|direction|directions|navigation) (dikhao|batao|chalu karo|start karo)")
             say("{place} (kaise jaun|kaise jaaun|kaise jaye|kaise pahunchu|kaise jana hai)")
+            say("how far is {place} [from (here|me|my location)] => preview=1", "(distance|how far) (to|from here to) {place} => preview=1", "how (long|much time) (will it take|does it take|would it take) to (get|go|reach|drive) [to] {place} => preview=1")
+            say("{place} (kitna door hai|kitni door hai|kitna dur hai|kitni dur hai) => preview=1")
             ex("navigate to Connaught Place", "directions to the airport", "take me home", "how do I get to India Gate", "navigate to Phoenix Mall by bike",
                 "walk to the nearest metro station", "take me to the railway station", "how do I reach Noida Sector 18")
         }
@@ -686,13 +751,16 @@ object Phrasebook {
             say("(search|look up|google) {query} (on|in) (google|chrome|the web|the internet|browser|web)", "look up {query}", "(web|internet|google) search [for] {query}")
             say("(what|who|why|when|which|how|whose|whom|is|are|does|did|was|were|kya|kaun|kab|kyun|kaise|kitna|kitne|should|could|will) {query} => whole=1,prio=-0.2")
             say("(tell me|explain|teach me) (about|how|why|what) {query} => whole=1,prio=-0.2")
+            say("{query} (score|live score|score card|scorecard) [today|now|live] => whole=1", "(live|latest|current) score [of] {query} => whole=1")
+            say("convert {query} => whole=1", "(what is|how much is) {query} (in|to) (rupees|dollars|euros|pounds|inr|usd|yen|dirhams|kg|kilograms|pounds|km|miles|celsius|fahrenheit) => whole=1")
             ex("Google how to make pasta", "search the web for Diwali gift ideas", "what is the capital of Australia", "who is the prime minister of Japan",
-                "how to make cold coffee", "when is Diwali this year", "how far is the moon", "look up Virat Kohli", "why is the sky blue", "tell me about black holes")
+                "how to make cold coffee", "when is Diwali this year", "how tall is Mount Everest", "look up Virat Kohli", "why is the sky blue", "tell me about black holes")
             tip("Any question goes to Google, which shows the answer on screen.")
         }
         act(Act.SITE_SEARCH, "Search on a site or app") {
             say("(search|search for|find|look for|look up|show me|show|check) {query} (on|in|at) {site}", "(search|look) (on|in) {site} for {query}", "search {site} for {query}")
             say("{site} (pe|par|mein|me) {query} (search karo|search|dhundo|dikhao|dhoondo|search kar do)", "(buy|shop for|order|shop) {query} (on|from) {site}", "{site} search {query}")
+            say("(search|open search|search something) (on|in) {site}", "{site} (pe|par|mein|me) search (karo|kar do)")
             ex("search for headphones on Amazon", "search YouTube for cooking videos", "find kurtas on Myntra", "search Wikipedia for black holes",
                 "search for shoes on Flipkart", "Amazon pe iPhone cover search karo", "buy a phone stand on Amazon", "search for pizza on Zomato")
         }
@@ -757,16 +825,17 @@ object Phrasebook {
         act(Act.SHARE, "Share what's on screen") {
             say("share (this|it|that|the screen|this page|this link|the link|this post|this video|this photo|this reel) [(with|to) {contact}] [(on|via|to|through|using|over) {msgapp}]")
             say("share", "share (with|to) {contact} [(on|via) {msgapp}]", "share (on|via|to|through) {msgapp}")
+            say("(forward|send) (this|it|that|the message|this message|the photo|this photo|this video|this link|the link|this post) (to|with) {contact} [(on|via|over) {msgapp}]")
             ex("share this", "share this with Rahul", "share this on WhatsApp", "share")
         }
 
         // ============================================================== QUICK INFO
         act(Act.TIME, "What time is it?") {
-            say("what (time is it|is the time|time it is)", "(tell me|show) the time", "[current] time [now|please]", "time (kya hai|kya hua|batao)", "kitne baje (hain|hai)")
+            say("what (time is it|is the time|time it is)", "(tell me|show) the time", "[current] time [now|please]", "time (kya hai|kya hua|kya hua hai|batao|kitna hua|kitna hua hai|kya ho gaya)", "kitne baje (hain|hai)")
             ex("what time is it", "what's the time", "time")
         }
         act(Act.DATE, "What's the date?") {
-            say("what is [the|today's] date [today]", "what day is (it|today)", "(today's|todays) date", "(date|day) (kya hai|batao)", "aaj (kya date hai|kaunsa din hai)", "what is today")
+            say("what is [the|today's] date [today]", "(what|which) day is (it|today) [today]", "(today's|todays) date", "(date|day) (kya hai|batao)", "aaj (kya date hai|kaunsa din hai)", "what is today")
             ex("what's the date", "what day is it", "today's date")
         }
         act(Act.BATTERY, "Battery level") {
@@ -774,6 +843,20 @@ object Phrasebook {
             say("how much (battery|charge) (is left|do i have|left|remaining)", "(is my phone|is the phone) charged")
             ex("how much battery is left", "battery percentage", "battery")
             priority = 0.4
+        }
+        act(Act.STATUS, "Is it on? (Wi-Fi, Bluetooth, silent…)") {
+            say("is [the|my] {setting} (on|off|enabled|disabled|working|connected|active|running) [right now|now]", "(check|what is) [the|my] {setting} (status|state)", "{setting} (on hai|chalu hai|band hai) [kya]")
+            say("is [my|the] (phone|ringer|mobile) (on|in) {ringer} [mode] => what=ringer", "(what|which) (sound|ringer|ring) mode [is it|am i|is the phone] [on|in] => what=ringer")
+            say("(what is|how much is|check|show) [the|my] [current] (volume|volume level|sound level) => what=volume", "(what is|check|show) [the|my] [current] [screen] brightness [level] => what=brightness")
+            ex("is Wi-Fi on", "is Bluetooth on", "is my phone on silent", "is do not disturb on", "is hotspot on", "what's the volume", "is location on")
+            priority = 0.2
+        }
+        act(Act.STORAGE, "Storage left") {
+            say("how much (storage|space|memory|storage space|phone storage|free space|internal storage) [is] [left|free|available|remaining|do i have|is left|is free|have i used|is used|i have]")
+            say("(check|show|what is) [my|the] (storage|free space|phone storage|storage space|internal storage) [left|free|status|usage]", "(storage|space) (kitna|kitni) (hai|bacha hai|bachi hai|khali hai)", "is my (storage|phone memory|memory|phone) full")
+            say("how much (ram|memory ram) [is] [free|left|available|used|do i have] => what=ram", "(check|show|what is) [my|the] (ram|ram usage|memory usage) => what=ram", "ram (kitni|kitna) (hai|free hai|khali hai) => what=ram")
+            ex("how much storage do I have", "check storage", "how much space is left", "is my storage full")
+            priority = 0.2
         }
 
         // ============================================================== JARVIS ITSELF

@@ -299,6 +299,7 @@ object When {
                 // "tomorrow at 7" → 7 am; "tomorrow at 3" → 3 pm.
                 val h = when (c.hour) { 12 -> 12; in 1..6 -> c.hour + 12; else -> c.hour }
                 at = LocalDateTime.of(d, LocalTime.of(h, c.minute))
+                ambiguous = true
             } else {
                 ambiguous = true
                 val a = LocalDateTime.of(d, LocalTime.of(c.hour % 12, c.minute))

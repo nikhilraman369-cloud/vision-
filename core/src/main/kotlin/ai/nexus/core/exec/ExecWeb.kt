@@ -26,6 +26,8 @@ internal fun Executor.navigate(cmd: Command): Outcome {
     val place = cmd.text("place") ?: "home"
     val mode = cmd.key("travel")
     val how = when (mode) { "w" -> " (walking)"; "l" -> " (bike)"; "b" -> " (cycle)"; "r" -> " (transit)"; else -> "" }
+    // "How far is the airport": the route with its distance and time, without starting turn-by-turn.
+    if (cmd.flag("preview")) return started(Intents.view("https://www.google.com/maps/dir/?api=1&destination=${Intents.encPlus(place)}"), "Route to $place")
     if (phone.start(Intents.navigate(place, mode))) return Outcome.done("Navigating to $place$how")
     return started(Intents.view("https://www.google.com/maps/dir/?api=1&destination=${Intents.encPlus(place)}"), "Directions to $place")
 }
@@ -87,8 +89,16 @@ internal fun Executor.google(q: String): Outcome {
 private val siteNames = mapOf("ytmusic" to "YouTube Music", "playstore" to "Play Store", "youtube" to "YouTube", "imdb" to "IMDb", "github" to "GitHub", "linkedin" to "LinkedIn", "jiosaavn" to "JioSaavn", "images" to "Google Images", "news" to "Google News", "bigbasket" to "BigBasket", "prime" to "Prime Video")
 
 internal fun Executor.siteSearch(site: String, q: String): Outcome {
-    if (q.isBlank()) return Outcome.fail("Search for what?")
     val name = siteNames[site] ?: cap(site)
+    if (q.isBlank()) {
+        // "Search on YouTube": open it with the search box ready.
+        val pkg = Intents.sitePackages[site]?.takeIf { phone.installed(it) } ?: return Outcome.fail("Search $name for what?")
+        if (!phone.openApp(pkg)) return Outcome.fail("Couldn't open $name")
+        waitApp(pkg, 6000)
+        settle(600)
+        phone.screen()?.let { s -> (Find.searchBox(s) ?: Find.searchButton(s))?.let { press(s, it) } }
+        return Outcome.done("$name search", "Say \"type …\" to search.")
+    }
     Intents.siteSearch(site, q)?.let { if (phone.start(it)) return Outcome.done("Searching $q", name) }
     val pkg = Intents.sitePackages[site]?.takeIf { phone.installed(it) }
     if (pkg != null && phone.openApp(pkg)) {

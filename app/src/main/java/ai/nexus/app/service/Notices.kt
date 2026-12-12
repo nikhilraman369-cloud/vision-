@@ -1,6 +1,8 @@
 package ai.nexus.app.service
 
+import android.app.ActivityOptions
 import android.app.Notification
+import android.app.PendingIntent
 import android.app.RemoteInput
 import android.content.ComponentName
 import android.content.Context
@@ -8,6 +10,7 @@ import android.content.Intent
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.os.Build
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -33,8 +36,7 @@ class Notices : NotificationListenerService() {
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         synchronized(lock) {
-            store.remove(sbn.key)
-            replies.remove(sbn.key)
+            forget(sbn.key)
             calls.remove(sbn.key)
             alarms.remove(sbn.key)
         }
@@ -64,7 +66,10 @@ class Notices : NotificationListenerService() {
             store.remove(sbn.key)
             store[sbn.key] = Notice(sbn.key, sbn.packageName, title, text, sbn.postTime, isMessage, reply != null)
             if (reply != null) replies[sbn.key] = reply else replies.remove(sbn.key)
-            while (store.size > 60) store.remove(store.keys.first())
+            n.contentIntent?.let { contents[sbn.key] = it } ?: contents.remove(sbn.key)
+            buttons[sbn.key] = n.actions?.toList().orEmpty()
+            if (n.flags and Notification.FLAG_AUTO_CANCEL != 0) autoCancel += sbn.key else autoCancel -= sbn.key
+            while (store.size > 60) forget(store.keys.first())
         }
     }
 
@@ -85,6 +90,11 @@ class Notices : NotificationListenerService() {
         private val lock = Any()
         private val store = LinkedHashMap<String, Notice>()
         private val replies = HashMap<String, Notification.Action>()
+        private val contents = HashMap<String, PendingIntent>()
+        private val buttons = HashMap<String, List<Notification.Action>>()
+        private val autoCancel = HashSet<String>()
+
+        private fun forget(key: String) { store.remove(key); replies.remove(key); contents.remove(key); buttons.remove(key); autoCancel.remove(key) }
         private val calls = LinkedHashMap<String, CallNote>()
         private val alarms = LinkedHashMap<String, String>()
 
@@ -113,6 +123,29 @@ class Notices : NotificationListenerService() {
                 action.actionIntent.send(ctx, 0, fill)
                 true
             }.getOrDefault(false)
+        }
+
+        /** Opens what the notification points at, as a tap in the shade would, and clears it if a tap would. */
+        fun open(ctx: Context, key: String): Boolean {
+            val (pi, cancel) = synchronized(lock) { contents[key] to (key in autoCancel) }
+            if (pi == null) return false
+            val ok = runCatching {
+                if (Build.VERSION.SDK_INT >= 34) {
+                    // Android 14+: lend Jarvis's right to open screens to the app that owns the notification.
+                    val opts = ActivityOptions.makeBasic().setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                    pi.send(ctx, 0, null, null, null, null, opts.toBundle())
+                } else pi.send()
+                true
+            }.getOrDefault(false)
+            if (ok && cancel) runCatching { instance?.cancelNotification(key) }
+            return ok
+        }
+
+        /** Presses one of a notification's own buttons ("Mark as read"), the first of [labels] it has. */
+        fun press(key: String, labels: List<String>): Boolean {
+            val acts = synchronized(lock) { buttons[key] } ?: return false
+            val a = labels.firstNotNullOfOrNull { l -> acts.firstOrNull { it.title?.toString()?.trim().equals(l, ignoreCase = true) } } ?: return false
+            return runCatching { a.actionIntent.send(); true }.getOrDefault(false)
         }
 
         /** A call ringing through an app (WhatsApp…): true/false = pressed or failed, null = no such call. */
