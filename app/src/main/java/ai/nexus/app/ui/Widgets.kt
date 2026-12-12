@@ -251,3 +251,140 @@ class NavIcon(ctx: Context, private val kind: Int) : View(ctx) {
         }
     }
 }
+
+/** Line icons drawn on a 24-unit grid, so they stay crisp at any size and match the tab bar. */
+class Glyph(ctx: Context, var kind: String, color: Int = Theme.TEXT) : View(ctx) {
+    var color = color; set(v) { field = v; invalidate() }
+    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val p = Path()
+
+    override fun onDraw(c: Canvas) {
+        val pad = minOf(paddingLeft, paddingTop).toFloat()
+        val s = (min(width, height) - 2 * pad) / 24f
+        c.save()
+        c.translate((width - 24 * s) / 2f, (height - 24 * s) / 2f)
+        c.scale(s, s)
+        stroke.color = color; fill.color = color
+        stroke.strokeWidth = 1.75f
+        icon(c)
+        c.restore()
+    }
+
+    private fun line(c: Canvas, x1: Float, y1: Float, x2: Float, y2: Float) = c.drawLine(x1, y1, x2, y2, stroke)
+    private fun circle(c: Canvas, x: Float, y: Float, r: Float, filled: Boolean = false) = c.drawCircle(x, y, r, if (filled) fill else stroke)
+    private fun rrect(c: Canvas, l: Float, t: Float, r: Float, b: Float, rad: Float) = c.drawRoundRect(RectF(l, t, r, b), rad, rad, stroke)
+    private fun path(c: Canvas, filled: Boolean = false, build: Path.() -> Unit) { p.reset(); p.build(); c.drawPath(p, if (filled) fill else stroke) }
+
+    private fun icon(c: Canvas) {
+        when (kind) {
+            "mic" -> {
+                rrect(c, 9f, 3f, 15f, 14.5f, 3f)
+                c.drawArc(RectF(5.5f, 5f, 18.5f, 18f), 0f, 180f, false, stroke)
+                line(c, 12f, 18f, 12f, 21f); line(c, 9f, 21f, 15f, 21f)
+            }
+            "cursor" -> path(c) { moveTo(7f, 3.5f); lineTo(7f, 18.5f); lineTo(10.6f, 15f); lineTo(13.2f, 20.5f); lineTo(15.6f, 19.4f); lineTo(13.1f, 14f); lineTo(18f, 14f); close() }
+            "phone" -> path(c) {
+                moveTo(6.5f, 3.5f); lineTo(9.2f, 3.5f); lineTo(10.6f, 8f); lineTo(8.6f, 9.6f)
+                cubicTo(9.7f, 12f, 12f, 14.3f, 14.4f, 15.4f); lineTo(16f, 13.4f); lineTo(20.5f, 14.8f); lineTo(20.5f, 17.5f)
+                cubicTo(20.5f, 18.6f, 19.6f, 19.5f, 18.5f, 19.5f); cubicTo(10.8f, 19.5f, 4.5f, 13.2f, 4.5f, 5.5f); cubicTo(4.5f, 4.4f, 5.4f, 3.5f, 6.5f, 3.5f); close()
+            }
+            "bell" -> {
+                path(c) { moveTo(6f, 16.5f); lineTo(6f, 10.5f); cubicTo(6f, 7.2f, 8.7f, 4.5f, 12f, 4.5f); cubicTo(15.3f, 4.5f, 18f, 7.2f, 18f, 10.5f); lineTo(18f, 16.5f); lineTo(19.5f, 18f); lineTo(4.5f, 18f); close() }
+                path(c) { moveTo(10f, 20.5f); cubicTo(10.6f, 21.6f, 13.4f, 21.6f, 14f, 20.5f) }
+                line(c, 12f, 2.5f, 12f, 4.5f)
+            }
+            "battery" -> { rrect(c, 2.5f, 7f, 19f, 17f, 2.5f); line(c, 21.2f, 10.5f, 21.2f, 13.5f); c.drawRoundRect(RectF(5f, 9.5f, 12.5f, 14.5f), 1f, 1f, fill) }
+            "bolt" -> path(c) { moveTo(13.5f, 2.5f); lineTo(5.5f, 13.5f); lineTo(11.5f, 13.5f); lineTo(10.5f, 21.5f); lineTo(18.5f, 10f); lineTo(12.5f, 10f); close() }
+            "sun" -> {
+                circle(c, 12f, 12f, 4f)
+                for (i in 0 until 8) {
+                    val a = i * Math.PI / 4
+                    line(c, (12 + cos(a) * 7).toFloat(), (12 + sin(a) * 7).toFloat(), (12 + cos(a) * 9.3).toFloat(), (12 + sin(a) * 9.3).toFloat())
+                }
+            }
+            "moon" -> {
+                val outer = Path().apply { addCircle(11.5f, 12.5f, 8.2f, Path.Direction.CW) }
+                val bite = Path().apply { addCircle(16.8f, 7.8f, 6.8f, Path.Direction.CW) }
+                outer.op(bite, Path.Op.DIFFERENCE)
+                c.drawPath(outer, stroke)
+            }
+            "pin" -> {
+                path(c) { moveTo(12f, 21f); cubicTo(12f, 21f, 5f, 14.5f, 5f, 9.5f); arcTo(RectF(5f, 2.5f, 19f, 16.5f), 180f, 180f, false); cubicTo(19f, 14.5f, 12f, 21f, 12f, 21f); close() }
+                circle(c, 12f, 9.5f, 2.6f)
+            }
+            "earbuds" -> {
+                circle(c, 7.5f, 8f, 3.4f); line(c, 5.6f, 10.8f, 5.6f, 19.5f)
+                circle(c, 16.5f, 8f, 3.4f); line(c, 18.4f, 10.8f, 18.4f, 19.5f)
+            }
+            "grid" -> { rrect(c, 4f, 4f, 10.5f, 10.5f, 2f); rrect(c, 13.5f, 4f, 20f, 10.5f, 2f); rrect(c, 4f, 13.5f, 10.5f, 20f, 2f); rrect(c, 13.5f, 13.5f, 20f, 20f, 2f) }
+            "chat" -> path(c) {
+                moveTo(7.5f, 4.5f); lineTo(16.5f, 4.5f); cubicTo(18.7f, 4.5f, 20.5f, 6.3f, 20.5f, 8.5f); lineTo(20.5f, 12.5f)
+                cubicTo(20.5f, 14.7f, 18.7f, 16.5f, 16.5f, 16.5f); lineTo(11.5f, 16.5f); lineTo(7f, 20.5f); lineTo(7f, 16.5f)
+                cubicTo(5f, 16.2f, 3.5f, 14.5f, 3.5f, 12.5f); lineTo(3.5f, 8.5f); cubicTo(3.5f, 6.3f, 5.3f, 4.5f, 7.5f, 4.5f); close()
+            }
+            "music" -> {
+                circle(c, 7.5f, 17.5f, 2.6f); circle(c, 16.5f, 15.5f, 2.6f)
+                path(c) { moveTo(10.1f, 17.5f); lineTo(10.1f, 6f); lineTo(19.1f, 3.8f); lineTo(19.1f, 15.5f) }
+                line(c, 10.1f, 9.5f, 19.1f, 7.3f)
+            }
+            "camera" -> {
+                path(c) {
+                    moveTo(5.5f, 7f); lineTo(8.3f, 7f); lineTo(9.8f, 4.5f); lineTo(14.2f, 4.5f); lineTo(15.7f, 7f); lineTo(18.5f, 7f)
+                    cubicTo(19.9f, 7f, 21f, 8.1f, 21f, 9.5f); lineTo(21f, 17.5f); cubicTo(21f, 18.9f, 19.9f, 20f, 18.5f, 20f); lineTo(5.5f, 20f)
+                    cubicTo(4.1f, 20f, 3f, 18.9f, 3f, 17.5f); lineTo(3f, 9.5f); cubicTo(3f, 8.1f, 4.1f, 7f, 5.5f, 7f); close()
+                }
+                circle(c, 12f, 13.3f, 3.6f)
+            }
+            "toggle" -> { rrect(c, 2.5f, 6.5f, 21.5f, 17.5f, 5.5f); circle(c, 16f, 12f, 3.2f, filled = true) }
+            "alarm" -> {
+                circle(c, 12f, 13f, 7.5f); line(c, 12f, 13f, 12f, 9f); line(c, 12f, 13f, 14.8f, 14.6f)
+                line(c, 3.8f, 6.2f, 6.6f, 3.6f); line(c, 20.2f, 6.2f, 17.4f, 3.6f)
+            }
+            "timer" -> { circle(c, 12f, 13f, 8f); line(c, 12f, 13f, 12f, 8.5f); line(c, 10f, 2.8f, 14f, 2.8f); line(c, 18.2f, 6.6f, 19.6f, 5.2f) }
+            "search" -> { circle(c, 10.5f, 10.5f, 6.3f); line(c, 15.2f, 15.2f, 20.3f, 20.3f) }
+            "note" -> { rrect(c, 5f, 3.5f, 19f, 20.5f, 2.5f); line(c, 8.5f, 8.5f, 15.5f, 8.5f); line(c, 8.5f, 12f, 15.5f, 12f); line(c, 8.5f, 15.5f, 12.5f, 15.5f) }
+            "info" -> { circle(c, 12f, 12f, 8.8f); line(c, 12f, 11f, 12f, 16.5f); circle(c, 12f, 7.7f, 1.15f, filled = true) }
+            "spark" -> path(c, filled = true) {
+                moveTo(12f, 3f); cubicTo(12.7f, 8.4f, 15.6f, 11.3f, 21f, 12f); cubicTo(15.6f, 12.7f, 12.7f, 15.6f, 12f, 21f)
+                cubicTo(11.3f, 15.6f, 8.4f, 12.7f, 3f, 12f); cubicTo(8.4f, 11.3f, 11.3f, 8.4f, 12f, 3f); close()
+            }
+            "bubble" -> { circle(c, 12f, 12f, 8.3f); circle(c, 12f, 12f, 2.6f, filled = true) }
+            "keys" -> {
+                rrect(c, 6.5f, 2.5f, 15.5f, 21.5f, 2.5f)
+                stroke.strokeWidth = 2.6f; line(c, 18.6f, 6f, 18.6f, 9.5f); line(c, 18.6f, 12f, 18.6f, 15.5f); stroke.strokeWidth = 1.75f
+            }
+            "pocket" -> {
+                path(c) { moveTo(5f, 4f); lineTo(19f, 4f); lineTo(19f, 12f); cubicTo(19f, 16.4f, 15.9f, 20f, 12f, 20f); cubicTo(8.1f, 20f, 5f, 16.4f, 5f, 12f); close() }
+                path(c) { moveTo(5f, 8f); cubicTo(8f, 9.6f, 16f, 9.6f, 19f, 8f) }
+            }
+            "send" -> { path(c) { moveTo(3.5f, 11.2f); lineTo(20.5f, 3.5f); lineTo(14.5f, 20.5f); lineTo(11.3f, 12.7f); close() }; line(c, 11.3f, 12.7f, 20.5f, 3.5f) }
+            "wave" -> { for ((i, h) in floatArrayOf(3f, 6.5f, 9f, 6.5f, 3f).withIndex()) line(c, 5f + i * 3.5f, 12f - h, 5f + i * 3.5f, 12f + h) }
+            "shield" -> {
+                path(c) { moveTo(12f, 3f); lineTo(19.5f, 5.8f); lineTo(19.5f, 11.5f); cubicTo(19.5f, 16f, 16.4f, 19.3f, 12f, 21f); cubicTo(7.6f, 19.3f, 4.5f, 16f, 4.5f, 11.5f); lineTo(4.5f, 5.8f); close() }
+                path(c) { moveTo(8.8f, 12f); lineTo(11.1f, 14.3f); lineTo(15.4f, 9.8f) }
+            }
+            "globe" -> {
+                circle(c, 12f, 12f, 8.8f); c.drawOval(RectF(8.2f, 3.2f, 15.8f, 20.8f), stroke)
+                line(c, 3.4f, 12f, 20.6f, 12f)
+            }
+            "trash" -> {
+                line(c, 4.5f, 6.8f, 19.5f, 6.8f); path(c) { moveTo(9f, 6.8f); lineTo(9f, 4f); lineTo(15f, 4f); lineTo(15f, 6.8f) }
+                path(c) { moveTo(6.5f, 6.8f); lineTo(7.6f, 20.5f); lineTo(16.4f, 20.5f); lineTo(17.5f, 6.8f) }
+            }
+            "return" -> { path(c) { moveTo(9f, 6.5f); lineTo(4.5f, 11f); lineTo(9f, 15.5f) }; path(c) { moveTo(4.5f, 11f); lineTo(14.5f, 11f); cubicTo(17.5f, 11f, 19.5f, 13.2f, 19.5f, 16f); lineTo(19.5f, 19f) } }
+            "calendar" -> { rrect(c, 4f, 5.5f, 20f, 20.5f, 2.5f); line(c, 4f, 10f, 20f, 10f); line(c, 8.5f, 3.5f, 8.5f, 7f); line(c, 15.5f, 3.5f, 15.5f, 7f) }
+            "shortcut" -> { rrect(c, 4f, 4f, 20f, 20f, 4.5f); path(c) { moveTo(9.5f, 14.5f); lineTo(14.5f, 9.5f) }; path(c) { moveTo(10.5f, 9.5f); lineTo(14.5f, 9.5f); lineTo(14.5f, 13.5f) } }
+            "tile" -> { rrect(c, 3f, 3f, 11f, 11f, 2.5f); rrect(c, 13f, 3f, 21f, 11f, 2.5f); rrect(c, 3f, 13f, 11f, 21f, 2.5f); c.drawRoundRect(RectF(13f, 13f, 21f, 21f), 2.5f, 2.5f, fill) }
+            "book" -> {
+                path(c) { moveTo(12f, 6.5f); cubicTo(10f, 5f, 7f, 4.5f, 3.5f, 5f); lineTo(3.5f, 18.5f); cubicTo(7f, 18f, 10f, 18.5f, 12f, 20f); cubicTo(14f, 18.5f, 17f, 18f, 20.5f, 18.5f); lineTo(20.5f, 5f); cubicTo(17f, 4.5f, 14f, 5f, 12f, 6.5f); close() }
+                line(c, 12f, 6.5f, 12f, 20f)
+            }
+            "chevron" -> path(c) { moveTo(9f, 5.5f); lineTo(15.5f, 12f); lineTo(9f, 18.5f) }
+            "check" -> path(c) { moveTo(5f, 12.5f); lineTo(9.8f, 17.2f); lineTo(19f, 7.2f) }
+            "size" -> { circle(c, 8f, 15f, 3.5f); circle(c, 15.5f, 9.5f, 5.5f) }
+            "side" -> { rrect(c, 6.5f, 2.5f, 17.5f, 21.5f, 2.5f); stroke.strokeWidth = 3f; line(c, 17.5f, 9f, 17.5f, 15f); stroke.strokeWidth = 1.75f }
+            else -> circle(c, 12f, 12f, 8f)
+        }
+    }
+}

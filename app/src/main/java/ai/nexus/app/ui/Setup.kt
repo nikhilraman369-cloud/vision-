@@ -22,6 +22,8 @@ class SetupItem(
     val done: (Activity) -> Boolean,
     val fix: (Activity) -> Unit,
     val button: String = "Allow",
+    /** Icon name for [Glyph]. */
+    val glyph: String = "info",
 )
 
 object Setup {
@@ -51,14 +53,14 @@ object Setup {
     val items: List<SetupItem> = buildList {
         add(SetupItem("Microphone", "So Jarvis can hear you between your two taps. It never listens on its own.", true,
             { granted(it, Manifest.permission.RECORD_AUDIO) },
-            { it.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST) }))
+            { it.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST) }, glyph = "mic"))
         add(SetupItem("Phone control", "Lets Jarvis see the screen and tap, type and swipe for you. Turn on \"Jarvis phone control\". " +
             "If it's greyed out: App info → ⋮ → Allow restricted settings, then try again.", true,
             { JarvisAccessibility.enabled(it) },
-            { open(it, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }, "Turn on"))
+            { open(it, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }, "Turn on", glyph = "cursor"))
         add(SetupItem("Calls, contacts and SMS", "Call and text people by name, answer and end calls.", true,
             { granted(it, *people) },
-            { it.requestPermissions(people, REQUEST) }))
+            { it.requestPermissions(people, REQUEST) }, glyph = "phone"))
         add(SetupItem("Notification access", "Reply to messages without opening them, control music, answer WhatsApp calls.", true,
             { Notices.connected || enabledListener(it) },
             {
@@ -66,27 +68,27 @@ object Setup {
                 open(it,
                     Intent("android.settings.NOTIFICATION_LISTENER_DETAIL_SETTINGS").putExtra("android.provider.extra.NOTIFICATION_LISTENER_COMPONENT_NAME", c),
                     Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-            }, "Turn on"))
+            }, "Turn on", glyph = "bell"))
         if (Build.VERSION.SDK_INT >= 33) add(SetupItem("Notifications", "For reminders you set and the Talk button.", false,
             { granted(it, Manifest.permission.POST_NOTIFICATIONS) },
-            { it.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST) }))
+            { it.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST) }, glyph = "chat"))
         add(SetupItem("Stay ready", "Keeps the bubble and shortcuts alive in the background. On vivo/iQOO also allow " +
             "\"High background power consumption\" for Jarvis in Battery settings.", false,
             { it.sys<PowerManager>().isIgnoringBatteryOptimizations(it.packageName) },
-            { a -> open(a, Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkgUri(a)), Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }))
+            { a -> open(a, Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkgUri(a)), Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }, glyph = "bolt"))
         add(SetupItem("System settings", "Brightness, auto-rotate and screen timeout in one step.", false,
             { Settings.System.canWrite(it) },
-            { a -> open(a, Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, pkgUri(a))) }))
+            { a -> open(a, Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, pkgUri(a))) }, glyph = "sun"))
         add(SetupItem("Do Not Disturb", "True silent mode and DND on request.", false,
             { it.sys<NotificationManager>().isNotificationPolicyAccessGranted },
-            { a -> open(a, Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) }, "Turn on"))
+            { a -> open(a, Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) }, "Turn on", glyph = "moon"))
         add(SetupItem("Calendar, location, photos, Bluetooth", "Events, \"where am I\", sending your last photo, your paired earbuds.", false,
             { granted(it, *extras) },
-            { it.requestPermissions(extras, REQUEST) }))
+            { it.requestPermissions(extras, REQUEST) }, glyph = "pin"))
         add(SetupItem("Earbuds button", "Talk from your pocket: hold your earbud button (its assistant gesture) and speak. " +
             "Tap Set up; if Android asks which app, pick Jarvis → Always.", false,
             { a -> earbudsHandler(a) == a.packageName },
-            { a -> fixEarbuds(a) }, "Set up"))
+            { a -> fixEarbuds(a) }, "Set up", glyph = "earbuds"))
     }
 
     /** Which app answers the earbuds' "assistant" request: a package, "android" when Android would ask, or null. */

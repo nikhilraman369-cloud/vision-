@@ -3,6 +3,7 @@ package ai.nexus.app.ui
 import ai.nexus.app.sys
 import android.app.Activity
 import android.content.Intent
+import android.net.Uri
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
@@ -38,6 +39,7 @@ import ai.nexus.app.ui.Theme.surface
 import ai.nexus.app.ui.Theme.text
 import ai.nexus.core.command.Act
 import ai.nexus.core.command.Cat
+import ai.nexus.core.command.Entry
 import ai.nexus.core.command.Phrasebook
 import ai.nexus.core.exec.Intents
 
@@ -60,6 +62,7 @@ class MainActivity : Activity() {
     private lateinit var input: EditText
     private lateinit var setupBox: LinearLayout
     private lateinit var historyBox: LinearLayout
+    private lateinit var extrasBox: LinearLayout
     private lateinit var homeScroll: ScrollView
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -225,13 +228,21 @@ class MainActivity : Activity() {
         tryThese().forEach { ex -> chipRow.addView(chip("“$ex”", color = Theme.TEXT) { fill(ex) }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) }) }
         col.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER; addView(chipRow) })
 
-        // Setup.
+        // What Jarvis still needs (only the essentials).
         setupBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(setupBox)
 
-        // History.
+        // What you said lately.
         historyBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(historyBox)
+
+        // Optional switches, each unlocking more.
+        extrasBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(extrasBox)
+
+        // Every way to start Jarvis.
+        col.addView(sectionTitle("Start Jarvis from anywhere"))
+        col.addView(waysCard())
 
         homeScroll = scroll(col)
         renderSetup(); renderHistory()
@@ -282,37 +293,45 @@ class MainActivity : Activity() {
     }
 
     private fun renderSetup() {
-        if (!::setupBox.isInitialized) return
-        setupBox.removeAllViews()
-        val items = Setup.items
-        val missing = items.filter { !it.done(this) }
+        if (!::extrasBox.isInitialized) return
+        setupBox.removeAllViews(); extrasBox.removeAllViews()
         val ready = Setup.ready(this)
         status.text = if (ready) "● Ready" else "● Setup"
         status.setTextColor(if (ready) Theme.GOOD else Theme.WARN)
         status.background = Theme.rounded(Theme.withAlpha(if (ready) Theme.GOOD else Theme.WARN, 26), dp(14).toFloat())
-        if (missing.isEmpty()) return
 
-        setupBox.addView(sectionTitle(if (ready) "Unlock more" else "Set up Jarvis"))
-        val card = surface()
-        card.setPadding(dp(16), dp(16), dp(16), dp(8))
-        val doneCount = items.size - missing.size
-        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        head.addView(text(15f, Theme.TEXT, Theme.bold, if (ready) "Jarvis works. These make it do more." else "A few switches, once."), lp(0, -2, weight = 1f))
-        head.addView(text(13f, Theme.TEXT_DIM, Theme.bold, "$doneCount / ${items.size}"))
-        card.addView(head)
-        card.addView(Progress(doneCount.toFloat() / items.size), lp(-1, dp(4), t = dp(12), b = dp(6)))
-        // Essentials first; once those are done, the rest.
-        missing.sortedByDescending { it.essential }.forEach { item -> card.addView(setupRow(item)) }
-        setupBox.addView(card)
+        val essentials = Setup.items.filter { it.essential }
+        val missing = essentials.filter { !it.done(this) }
+        if (missing.isNotEmpty()) {
+            setupBox.addView(sectionTitle("Set up Jarvis"))
+            val card = surface()
+            card.setPadding(dp(16), dp(16), dp(16), dp(6))
+            val done = essentials.size - missing.size
+            val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            head.addView(text(15.5f, Theme.TEXT, Theme.bold, "${missing.size} switch${if (missing.size == 1) "" else "es"} and Jarvis is ready"), lp(0, -2, weight = 1f))
+            head.addView(text(13f, Theme.TEXT_DIM, Theme.bold, "$done / ${essentials.size}"))
+            card.addView(head)
+            card.addView(Progress(done.toFloat() / essentials.size), lp(-1, dp(4), t = dp(12), b = dp(4)))
+            missing.forEach { card.addView(setupRow(it)) }
+            setupBox.addView(card)
+        }
+
+        val extras = Setup.items.filter { !it.essential && !it.done(this) }
+        if (extras.isNotEmpty()) {
+            extrasBox.addView(sectionTitle("Do more"))
+            val card = surface()
+            card.setPadding(dp(16), dp(10), dp(16), dp(4))
+            card.addView(text(12.5f, Theme.TEXT_DIM, Theme.regular, "Optional. Each one lets Jarvis do a little more."), lp(t = dp(4), b = dp(2)))
+            extras.forEach { card.addView(setupRow(it)) }
+            extrasBox.addView(card)
+        }
     }
 
     private fun setupRow(item: SetupItem): View {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(12), 0, dp(12)) }
+        row.addView(iconTile(item.glyph, if (item.essential) Theme.WARN else Theme.ACCENT), LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(14) })
         val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val titleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        titleRow.addView(text(15f, Theme.TEXT, Theme.bold, item.title))
-        if (item.essential) titleRow.addView(label("Needed", Theme.WARN).apply { textSize = 9.5f; setPadding(dp(8), 0, 0, 0) })
-        texts.addView(titleRow)
+        texts.addView(text(15f, Theme.TEXT, Theme.bold, item.title))
         texts.addView(text(12.5f, Theme.TEXT_DIM, Theme.regular, item.detail), lp(t = dp(4)))
         if (item.title == "Phone control") texts.addView(text(12.5f, Theme.ACCENT, Theme.bold, "Open App info").apply {
             setPadding(0, dp(8), 0, 0); setOnClickListener { Setup.appInfo(this@MainActivity) }
@@ -320,6 +339,37 @@ class MainActivity : Activity() {
         row.addView(texts, lp(0, -2, weight = 1f, r = dp(12)))
         row.addView(chip(item.button, filled = item.essential) { item.fix(this) })
         return row
+    }
+
+    /** The seven ways to start listening, so none of them stays a secret. */
+    private fun waysCard(): View {
+        val ways = listOf(
+            Triple("bubble", "The bubble", "Tap it, talk, tap again. Drag it anywhere along the edge."),
+            Triple("keys", "Volume up + down", "Press both together while the screen is on."),
+            Triple("earbuds", "Earbuds button", "Hold it and talk. The phone stays in your pocket."),
+            Triple("pocket", "Pocket shortcut", "Screen off, music on: volume up, down, up."),
+            Triple("tile", "Quick Settings tile", "Swipe down twice, tap the pencil, add Jarvis."),
+            Triple("shortcut", "Home-screen shortcut", "Long-press the Jarvis icon, then Talk to Jarvis."),
+            Triple("bell", "Notification", "Tap Talk on Jarvis's notification."),
+        )
+        val card = surface()
+        card.setPadding(dp(16), dp(6), dp(16), dp(6))
+        ways.forEach { (g, title, detail) ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(10), 0, dp(10)) }
+            row.addView(iconTile(g, Theme.ACCENT, small = true), LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(14) })
+            val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            texts.addView(text(14.5f, Theme.TEXT, Theme.bold, title))
+            texts.addView(text(12.5f, Theme.TEXT_DIM, Theme.regular, detail), lp(t = dp(3)))
+            row.addView(texts, lp(0, -2, weight = 1f))
+            card.addView(row)
+        }
+        return card
+    }
+
+    /** An icon on a soft tinted tile. */
+    private fun iconTile(kind: String, color: Int, small: Boolean = false): View = Glyph(this, kind, color).apply {
+        background = Theme.rounded(Theme.withAlpha(color, 30), dp(if (small) 10 else 12).toFloat())
+        val pd = dp(if (small) 6.5f else 8f); setPadding(pd, pd, pd, pd)
     }
 
     private fun renderHistory() {
@@ -364,11 +414,13 @@ class MainActivity : Activity() {
 
     // ================================================================ commands guide
 
+    private val openGroups = HashSet<Cat>()
+
     private fun commands(): View {
         val col = column()
         col.addView(text(26f, Theme.TEXT, Theme.bold, "Say it like this"), lp(t = dp(10)))
-        col.addView(text(13.5f, Theme.TEXT_DIM, Theme.regular, "Every command Jarvis knows, with real examples. Tap an example to try it. " +
-            "Chain two with \"and\": “open YouTube and search lofi”."), lp(t = dp(6)))
+        col.addView(text(13.5f, Theme.TEXT_DIM, Theme.regular, "$commandCount commands in ${Cat.entries.size} groups, each with tested examples. " +
+            "Tap an example to try it."), lp(t = dp(6)))
 
         val search = EditText(this).apply {
             hint = "Search: call, wifi, alarm…"
@@ -380,27 +432,33 @@ class MainActivity : Activity() {
         }
         col.addView(search, lp(t = dp(16)))
 
-        var cat: Cat? = null
+        // Two habits that make everything work better.
+        val tips = surface(18f, Theme.withAlpha(Theme.ACCENT, 18))
+        tips.setPadding(dp(16), dp(12), dp(16), dp(12))
+        tips.addView(text(13f, Theme.TEXT, Theme.regular, "Chain two with “and”: “turn on wifi and open YouTube”."))
+        tips.addView(text(13f, Theme.TEXT, Theme.regular, "Anything else, Jarvis taps, opens or searches for you."), lp(t = dp(6)))
+        col.addView(tips, lp(t = dp(14)))
+
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val catRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(12), 0, dp(4)) }
-        val catChips = ArrayList<Pair<Cat?, TextView>>()
-        fun paintCats() = catChips.forEach { (c, v) ->
-            val on = c == cat
-            v.setTextColor(if (on) Theme.ON_ACCENT else Theme.TEXT_DIM)
-            v.background = Theme.ripple(if (on) Theme.rounded(Theme.ACCENT, dp(18).toFloat()) else Theme.rounded(0x10FFFFFF, dp(18).toFloat()))
+        col.addView(list, lp(t = dp(6)))
+
+        // The printable phrasebook.
+        val book = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            background = Theme.ripple(Theme.rounded(Theme.SURFACE, dp(22).toFloat(), dp(1), Theme.LINE))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            isClickable = true
+            setOnClickListener { runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PHRASEBOOK_URL))) } }
         }
-        fun refresh() = renderGuide(list, search.text.toString(), cat)
-        (listOf<Cat?>(null) + Cat.values().toList()).forEach { c ->
-            val v = text(13f, Theme.TEXT_DIM, Theme.bold, c?.title?.substringBefore(" &")?.substringBefore(",") ?: "All").apply {
-                setPadding(dp(14), dp(8), dp(14), dp(8)); isClickable = true
-                setOnClickListener { cat = c; paintCats(); refresh() }
-            }
-            catChips += c to v
-            catRow.addView(v, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) })
-        }
-        paintCats()
-        col.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER; addView(catRow) })
-        col.addView(list)
+        book.addView(iconTile("book", Theme.ACCENT), LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(14) })
+        val bt = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        bt.addView(text(15f, Theme.TEXT, Theme.bold, "Printable phrasebook"))
+        bt.addView(text(12.5f, Theme.TEXT_DIM, Theme.regular, "Every command and over a thousand tested ways to say them, as a PDF."), lp(t = dp(3)))
+        book.addView(bt, lp(0, -2, weight = 1f, r = dp(8)))
+        book.addView(Glyph(this, "chevron", Theme.TEXT_FAINT), LinearLayout.LayoutParams(dp(18), dp(18)))
+        col.addView(book, lp(t = dp(18)))
+
+        fun refresh() = renderGuide(list, search.text.toString())
         search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -410,33 +468,107 @@ class MainActivity : Activity() {
         return scroll(col)
     }
 
-    private fun renderGuide(list: LinearLayout, query: String, cat: Cat?) {
+    private fun renderGuide(list: LinearLayout, query: String) {
         list.removeAllViews()
-        val q = query.trim().lowercase()
-        val entries = Phrasebook.entries.filter { e ->
-            (cat == null || e.cat == cat) && e.act != Act.ANYTHING &&
-                (q.isEmpty() || e.title.lowercase().contains(q) || e.examples.any { it.lowercase().contains(q) } || e.cat.title.lowercase().contains(q))
-        }
-        if (entries.isEmpty()) {
-            list.addView(text(14f, Theme.TEXT_DIM, Theme.regular, "Nothing matches. Jarvis still tries anything you say: it taps what you name, opens apps, or searches the web."), lp(t = dp(24)))
+        val q = squash(query)
+        val all = Phrasebook.entries.filter { it.act != Act.ANYTHING }
+        if (q.isEmpty()) {
+            for (cat in Cat.entries) {
+                val entries = all.filter { it.cat == cat }
+                if (entries.isNotEmpty()) list.addView(catGroup(cat, entries), lp(t = dp(10)))
+            }
             return
         }
-        var lastCat: Cat? = null
-        for (e in entries) {
-            if (e.cat != lastCat && cat == null) { list.addView(sectionTitle(e.cat.title)); lastCat = e.cat }
+        val hits = all.filter { e ->
+            squash(e.title).contains(q) || e.examples.any { squash(it).contains(q) } || squash(e.cat.title).contains(q) || (e.tip?.let { squash(it).contains(q) } == true)
+        }
+        if (hits.isEmpty()) {
+            list.addView(text(14f, Theme.TEXT_DIM, Theme.regular, "Nothing here matches. Jarvis still tries anything you say: it taps what you name, opens apps, or searches the web."), lp(t = dp(20)))
+            return
+        }
+        list.addView(sectionTitle("${hits.size} found"))
+        for (e in hits) {
             val card = surface(18f)
             card.setPadding(dp(16), dp(14), dp(16), dp(12))
-            card.addView(text(15.5f, Theme.TEXT, Theme.bold, e.title))
-            e.examples.take(if (q.isEmpty()) 3 else 6).forEach { ex ->
-                card.addView(text(14f, Theme.ACCENT, Theme.regular, "“$ex”").apply {
-                    setPadding(0, dp(8), 0, dp(2)); isClickable = true
-                    setOnClickListener { fill(ex) }
-                })
-            }
-            e.tip?.let { card.addView(text(12.5f, Theme.TEXT_DIM, Theme.regular, it), lp(t = dp(8))) }
+            val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            head.addView(Glyph(this, catGlyph(e.cat), catColor(e.cat)), LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(8) })
+            head.addView(label(e.cat.title, Theme.TEXT_FAINT).apply { textSize = 10.5f })
+            card.addView(head)
+            entryBody(card, e, 6)
             list.addView(card, lp(b = dp(10)))
         }
     }
+
+    /** Letters and digits only, so "wifi" finds "Wi-Fi" and "whats app" finds "WhatsApp". */
+    private fun squash(t: String) = t.lowercase().filter { it.isLetterOrDigit() }
+
+    /** Commands you can use (not counting the list of things Jarvis refuses). */
+    private val commandCount by lazy { Phrasebook.entries.count { it.act != Act.ANYTHING && it.act != Act.REFUSE } }
+
+    /** One group of commands: a header you tap to open, then each command with its examples. */
+    private fun catGroup(cat: Cat, entries: List<Entry>): View {
+        val card = surface()
+        val color = catColor(cat)
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), dp(14), dp(16), dp(14))
+            background = Theme.ripple(Theme.rounded(0, dp(22).toFloat()))
+            isClickable = true
+        }
+        head.addView(iconTile(catGlyph(cat), color), LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(14) })
+        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        texts.addView(text(16f, Theme.TEXT, Theme.bold, cat.title))
+        texts.addView(text(12.5f, Theme.TEXT_DIM, Theme.regular, cat.blurb).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }, lp(t = dp(3)))
+        head.addView(texts, lp(0, -2, weight = 1f, r = dp(10)))
+        head.addView(text(12.5f, Theme.TEXT_FAINT, Theme.bold, entries.size.toString()).apply { setPadding(0, 0, dp(8), 0) })
+        val chevron = Glyph(this, "chevron", Theme.TEXT_FAINT)
+        head.addView(chevron, LinearLayout.LayoutParams(dp(18), dp(18)))
+        card.addView(head)
+
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), 0, dp(16), dp(8)) }
+        entries.forEachIndexed { i, e ->
+            body.addView(View(this).apply { setBackgroundColor(Theme.LINE) }, lp(-1, 1, b = dp(12)))
+            val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(10)) }
+            entryBody(box, e, 3, first = true)
+            body.addView(box)
+        }
+        card.addView(body)
+        fun show(open: Boolean) {
+            body.gone(!open)
+            chevron.rotation = if (open) 90f else 0f
+        }
+        show(cat in openGroups)
+        head.setOnClickListener {
+            val open = cat !in openGroups
+            if (open) openGroups += cat else openGroups -= cat
+            show(open)
+            chevron.animate().rotation(if (open) 90f else 0f).setDuration(160).start()
+        }
+        return card
+    }
+
+    private fun entryBody(box: LinearLayout, e: Entry, examples: Int, first: Boolean = false) {
+        box.addView(text(15f, Theme.TEXT, Theme.bold, e.title), lp(t = if (first) 0 else dp(8)))
+        e.examples.take(examples).forEach { ex ->
+            box.addView(text(14f, Theme.ACCENT, Theme.regular, "“$ex”").apply {
+                setPadding(0, dp(7), 0, dp(1)); isClickable = true
+                setOnClickListener { fill(ex) }
+            })
+        }
+        e.tip?.let { box.addView(text(12.5f, Theme.TEXT_DIM, Theme.regular, it), lp(t = dp(7))) }
+    }
+
+    private fun catGlyph(c: Cat) = when (c) {
+        Cat.APPS -> "grid"; Cat.SCREEN -> "cursor"; Cat.CALLS -> "phone"; Cat.MESSAGES -> "chat"; Cat.MEDIA -> "music"
+        Cat.CAMERA -> "camera"; Cat.SETTINGS -> "toggle"; Cat.CLOCK -> "alarm"; Cat.MAPS -> "pin"; Cat.WEB -> "search"
+        Cat.TOOLS -> "note"; Cat.INFO -> "info"; Cat.META -> "spark"
+    }
+
+    private fun catColor(c: Cat): Int = when (c) {
+        Cat.APPS -> 0xFF3DDCFF; Cat.SCREEN -> 0xFFA594FF; Cat.CALLS -> 0xFF3DEBA0; Cat.MESSAGES -> 0xFF5EB6FF
+        Cat.MEDIA -> 0xFFFF7EB3; Cat.CAMERA -> 0xFFFFB067; Cat.SETTINGS -> 0xFF62E3C8; Cat.CLOCK -> 0xFFFFCC5C
+        Cat.MAPS -> 0xFFFF7A6E; Cat.WEB -> 0xFFB7E36A; Cat.TOOLS -> 0xFFE3C493; Cat.INFO -> 0xFFA8B3C2; Cat.META -> 0xFF3DDCFF
+    }.toInt()
 
     // ================================================================ settings
 
@@ -447,27 +579,28 @@ class MainActivity : Activity() {
 
         col.addView(sectionTitle("Bubble"))
         col.addView(group(
-            toggleRow("Show the bubble", "A slim handle on the edge of the screen. Tap it to talk.", p.bubble) { p.bubble = it },
-            pickRow("At rest", listOf("Handle", "Dot", "Orb"), p.bubbleRest) { p.bubbleRest = it },
-            pickRow("Size", listOf("Small", "Medium", "Large"), p.bubbleSize) { p.bubbleSize = it },
-            pickRow("Side", listOf("Left", "Right"), p.bubbleSide) { p.bubbleSide = it },
+            toggleRow("bubble", "Show the bubble", "A slim handle on the edge of the screen. Tap it to talk.", p.bubble) { p.bubble = it },
+            pickRow("moon", "At rest", listOf("Handle", "Dot", "Orb"), p.bubbleRest) { p.bubbleRest = it },
+            pickRow("size", "Size", listOf("Small", "Medium", "Large"), p.bubbleSize) { p.bubbleSize = it },
+            pickRow("side", "Side", listOf("Left", "Right"), p.bubbleSide) { p.bubbleSide = it },
         ))
 
         col.addView(sectionTitle("Shortcuts"))
         col.addView(group(
-            toggleRow("Volume up + down", "Press both volume buttons together to talk (screen on).", p.volumeCombo) { p.volumeCombo = it },
-            toggleRow("Pocket shortcut", "Screen off, music playing: volume up, down, up. Uses your earbuds' mic.", p.pocketCombo) { p.pocketCombo = it },
-            toggleRow("Keep Jarvis ready", "A quiet notification with a Talk button keeps shortcuts working.", p.keepReady) { p.keepReady = it; JarvisService.ensure(this) },
-            linkRow("Earbuds button", "Hold your earbud button to talk, even with the phone in your pocket.") { Setup.items.firstOrNull { it.title == "Earbuds button" }?.fix?.invoke(this) },
+            toggleRow("keys", "Volume up + down", "Press both volume buttons together to talk (screen on).", p.volumeCombo) { p.volumeCombo = it },
+            toggleRow("pocket", "Pocket shortcut", "Screen off, music playing: volume up, down, up. Uses your earbuds' mic.", p.pocketCombo) { p.pocketCombo = it },
+            toggleRow("bolt", "Keep Jarvis ready", "A quiet notification with a Talk button keeps shortcuts working.", p.keepReady) { p.keepReady = it; JarvisService.ensure(this) },
+            linkRow("earbuds", "Earbuds button", "Hold your earbud button to talk, even with the phone in your pocket.") { Setup.items.firstOrNull { it.title == "Earbuds button" }?.fix?.invoke(this) },
         ))
 
         col.addView(sectionTitle("Doing things"))
         val countdowns = listOf(0, 2, 3, 5)
         col.addView(group(
-            pickRow("Countdown before sending", listOf("Off", "2 s", "3 s", "5 s"), countdowns.indexOf(p.confirmSeconds).coerceAtLeast(0)) { p.confirmSeconds = countdowns[it] },
-            pickRow("Messages go by", listOf("WhatsApp", "SMS"), if (p.messagingApp == "sms") 1 else 0) { p.messagingApp = if (it == 1) "sms" else "whatsapp" },
+            pickRow("timer", "Countdown before sending", listOf("Off", "2 s", "3 s", "5 s"), countdowns.indexOf(p.confirmSeconds).coerceAtLeast(0),
+                "Calls, messages and other sends wait this long. Tap the bubble to cancel.") { p.confirmSeconds = countdowns[it] },
+            pickRow("chat", "Messages go by", listOf("WhatsApp", "SMS"), if (p.messagingApp == "sms") 1 else 0) { p.messagingApp = if (it == 1) "sms" else "whatsapp" },
             musicRow(),
-            toggleRow("Come back after sending", "Return to the app you were in after a message goes out.", p.returnAfterSend) { p.returnAfterSend = it },
+            toggleRow("send", "Come back after sending", "Return to the app you were in after a message goes out.", p.returnAfterSend) { p.returnAfterSend = it },
         ))
 
         col.addView(sectionTitle("Listening"))
@@ -475,21 +608,24 @@ class MainActivity : Activity() {
         val langs = listOf("en-IN", "en-US", "en-GB")
         val silences = listOf(5, 8, 12, 20)
         col.addView(group(
-            pickRow("Earbuds microphone", listOf("Auto", "Always", "Never"), mics.indexOf(p.earbudsMic).coerceAtLeast(0), "Auto: when the phone is locked or in your pocket.") { p.earbudsMic = mics[it] },
-            pickRow("Accent", listOf("India", "US", "UK"), langs.indexOf(p.language).coerceAtLeast(0)) { p.language = langs[it] },
-            pickRow("Stop after silence", listOf("5 s", "8 s", "12 s", "20 s"), silences.indexOf(p.silenceStop).coerceAtLeast(1), "You normally tap to stop; this is the safety net.") { p.silenceStop = silences[it] },
+            pickRow("earbuds", "Earbuds microphone", listOf("Auto", "Always", "Never"), mics.indexOf(p.earbudsMic).coerceAtLeast(0), "Auto: when the phone is locked or in your pocket.") { p.earbudsMic = mics[it] },
+            pickRow("globe", "Accent", listOf("India", "US", "UK"), langs.indexOf(p.language).coerceAtLeast(0)) { p.language = langs[it] },
+            pickRow("wave", "Stop after silence", listOf("5 s", "8 s", "12 s", "20 s"), silences.indexOf(p.silenceStop).coerceAtLeast(1), "You normally tap to stop; this is the safety net.") { p.silenceStop = silences[it] },
         ))
 
         col.addView(sectionTitle("Privacy"))
         col.addView(group(
-            infoRow("Everything stays on your phone", "Jarvis reads the screen only while doing what you asked, never stores it, and never touches banking, payment or password screens. " +
+            infoRow("shield", "Everything stays on your phone", "Jarvis reads the screen only while doing what you asked, never stores it, and never touches banking, payment or password screens. " +
                 "Speech goes through Android's own speech recognition. Your last 40 commands are kept here so you can repeat them."),
-            linkRow("Clear history", null) { app.prefs.clearHistory() },
+            linkRow("trash", "Clear history", null) { app.prefs.clearHistory() },
         ))
 
         col.addView(sectionTitle("About"))
         val version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: ""
-        col.addView(group(infoRow("Jarvis $version", "${Phrasebook.entries.size} commands, thousands of ways to say them. No voice, no ads, no account.")))
+        col.addView(group(
+            infoRow("spark", "Jarvis $version", "$commandCount commands, thousands of ways to say them. No voice, no ads, no account."),
+            linkRow("book", "Printable phrasebook", "Every command with tested ways to say it (PDF).") { runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PHRASEBOOK_URL))) } },
+        ))
         return scroll(col)
     }
 
@@ -497,22 +633,23 @@ class MainActivity : Activity() {
         val card = surface()
         rows.forEachIndexed { i, r ->
             card.addView(r)
-            if (i < rows.lastIndex) card.addView(View(this).apply { setBackgroundColor(Theme.LINE) }, lp(-1, 1, l = dp(16), r = dp(16)))
+            if (i < rows.lastIndex) card.addView(View(this).apply { setBackgroundColor(Theme.LINE) }, lp(-1, 1, l = dp(64), r = dp(16)))
         }
         return card
     }
 
-    private fun rowBase(title: String, detail: String?): Pair<LinearLayout, LinearLayout> {
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(14)) }
+    private fun rowBase(glyph: String, title: String, detail: String?): LinearLayout {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), dp(14), dp(16), dp(14)) }
+        row.addView(iconTile(glyph, Theme.ACCENT, small = true), LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(14) })
         val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         texts.addView(text(15f, Theme.TEXT, Theme.bold, title))
         detail?.let { texts.addView(text(12.5f, Theme.TEXT_DIM, Theme.regular, it), lp(t = dp(4))) }
         row.addView(texts, lp(0, -2, weight = 1f, r = dp(12)))
-        return row to texts
+        return row
     }
 
-    private fun toggleRow(title: String, detail: String?, on: Boolean, set: (Boolean) -> Unit): View {
-        val (row, _) = rowBase(title, detail)
+    private fun toggleRow(glyph: String, title: String, detail: String?, on: Boolean, set: (Boolean) -> Unit): View {
+        val row = rowBase(glyph, title, detail)
         val t = Toggle(this, on, set)
         row.addView(t)
         row.isClickable = true
@@ -520,33 +657,36 @@ class MainActivity : Activity() {
         return row
     }
 
-    private fun pickRow(title: String, options: List<String>, selected: Int, detail: String? = null, set: (Int) -> Unit): View {
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(14)) }
-        box.addView(text(15f, Theme.TEXT, Theme.bold, title))
-        detail?.let { box.addView(text(12.5f, Theme.TEXT_DIM, Theme.regular, it), lp(t = dp(4))) }
-        box.addView(Segmented(this, options, selected, set), lp(t = dp(10)))
+    private fun pickRow(glyph: String, title: String, options: List<String>, selected: Int, detail: String? = null, set: (Int) -> Unit): View {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val head = rowBase(glyph, title, detail)
+        head.setPadding(dp(14), dp(14), dp(16), dp(10))
+        box.addView(head)
+        box.addView(Segmented(this, options, selected, set), lp(l = dp(62), r = dp(16), b = dp(14)))
         return box
     }
 
-    private fun linkRow(title: String, detail: String?, go: () -> Unit): View {
-        val (row, _) = rowBase(title, detail)
-        row.addView(text(18f, Theme.TEXT_FAINT, Theme.regular, "›"))
+    private fun linkRow(glyph: String, title: String, detail: String?, go: () -> Unit): View {
+        val row = rowBase(glyph, title, detail)
+        row.addView(Glyph(this, "chevron", Theme.TEXT_FAINT), LinearLayout.LayoutParams(dp(18), dp(18)))
         row.background = Theme.ripple(Theme.rounded(0, 0f))
         row.isClickable = true
         row.setOnClickListener { go() }
         return row
     }
 
-    private fun infoRow(title: String, detail: String): View = rowBase(title, detail).first
+    private fun infoRow(glyph: String, title: String, detail: String): View = rowBase(glyph, title, detail)
 
     private fun musicRow(): View {
         val installed = Intents.musicPreference.filter { pkg -> runCatching { packageManager.getPackageInfo(pkg, 0); true }.getOrDefault(false) }.take(3)
         val names = listOf("Auto") + installed.map { pkg -> runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg) }
         val values = listOf<String?>(null) + installed
-        return pickRow("Music app", names, values.indexOf(app.prefs.musicApp).coerceAtLeast(0), "Where \"play …\" goes when you don't name an app.") { app.prefs.musicApp = values[it] }
+        return pickRow("music", "Music app", names, values.indexOf(app.prefs.musicApp).coerceAtLeast(0), "Where \"play …\" goes when you don't name an app.") { app.prefs.musicApp = values[it] }
     }
 
     companion object {
         const val EXTRA_SETUP = "setup"
+        /** The printable phrasebook, published next to the app on every build. */
+        const val PHRASEBOOK_URL = "https://github.com/nikhilraman369-cloud/vision-/releases/download/latest-build/Jarvis-Phrasebook.pdf"
     }
 }
