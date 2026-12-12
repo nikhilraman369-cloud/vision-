@@ -2,5 +2,8 @@
 <resources>
     <string name="app_name">Jarvis</string>
     <string name="accessibility_label">Jarvis phone control</string>
-    <string name="accessibility_description">Lets Jarvis read what is on your screen and tap, type and scroll for you when you ask him to. Jarvis only acts on your requests. Screen contents are processed on the phone, and only sent to a cloud AI if you turn that on in Jarvis\'s settings.</string>
+    <string name="accessibility_description">Lets Jarvis see your screen and tap, type, scroll and swipe for you when you ask. It also shows the Jarvis bubble and listens for the volume-key shortcut. Jarvis only acts when you give it a command, never touches payment or banking apps, and never reads password boxes. Nothing on your screen is stored or sent anywhere.</string>
+    <string name="notices_label">Jarvis replies and music</string>
+    <string name="tile_label">Jarvis</string>
+    <string name="shortcut_talk">Talk to Jarvis</string>
 </resources>

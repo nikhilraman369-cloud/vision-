@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="talk"
+        android:shortcutShortLabel="@string/shortcut_talk">
+        <intent
+            android:action="ai.nexus.app.TALK"
+            android:targetClass="ai.nexus.app.listen.ListenActivity"
+            android:targetPackage="ai.nexus.app" />
+    </shortcut>
+</shortcuts>
