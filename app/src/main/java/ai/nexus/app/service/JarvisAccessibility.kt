@@ -71,6 +71,11 @@ class JarvisAccessibility : AccessibilityService() {
 
     override fun onInterrupt() {}
 
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::overlay.isInitialized) overlay.onConfig()
+    }
+
     // ---------------------------------------------------------------- what's in front
 
     @Volatile private var lastPkg: String? = null

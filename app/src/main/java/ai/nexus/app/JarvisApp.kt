@@ -2,6 +2,7 @@ package ai.nexus.app
 
 import android.app.Application
 import android.content.Context
+import ai.nexus.app.listen.HeadsetVr
 import ai.nexus.app.listen.Session
 import ai.nexus.app.phone.AndroidPhone
 import ai.nexus.app.phone.AndroidWorld
@@ -17,6 +18,7 @@ class JarvisApp : Application() {
     lateinit var phone: AndroidPhone; private set
     lateinit var executor: Executor; private set
     lateinit var session: Session; private set
+    lateinit var pocket: PocketGuard; private set
 
     override fun onCreate() {
         super.onCreate()
@@ -27,10 +29,12 @@ class JarvisApp : Application() {
         phone = AndroidPhone(this)
         executor = Executor(phone, brain, prefs.execSettings())
         session = Session(this)
+        pocket = PocketGuard(this).also { it.start() }
+        HeadsetVr.init(this)
         prefs.onChange { executor.settings = prefs.execSettings() }
         world.watch()
         // Read apps and contacts now, so the first command is instant.
-        Thread({ runCatching { world.apps(); world.contacts(); brain.understand("open settings") } }, "jarvis-warm").start()
+        Thread({ runCatching { world.apps(); world.contacts(); brain.understand("open settings"); session.refreshBias(force = true) } }, "jarvis-warm").start()
     }
 
     companion object {

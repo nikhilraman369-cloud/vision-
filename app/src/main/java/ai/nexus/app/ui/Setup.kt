@@ -83,10 +83,29 @@ object Setup {
         add(SetupItem("Calendar, location, photos, Bluetooth", "Events, \"where am I\", sending your last photo, your paired earbuds.", false,
             { granted(it, *extras) },
             { it.requestPermissions(extras, REQUEST) }))
-        if (Build.VERSION.SDK_INT >= 29) add(SetupItem("Earbuds button", "Make Jarvis your digital assistant app: then holding the earbud button " +
-            "(or the assistant gesture) talks to Jarvis, even in your pocket.", false,
-            { a -> runCatching { a.sys<RoleManager>().isRoleHeld(RoleManager.ROLE_ASSISTANT) }.getOrDefault(false) },
-            { a -> open(a, Intent(Settings.ACTION_VOICE_INPUT_SETTINGS), Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) }, "Choose"))
+        add(SetupItem("Earbuds button", "Talk from your pocket: hold your earbud button (its assistant gesture) and speak. " +
+            "Tap Set up; if Android asks which app, pick Jarvis → Always.", false,
+            { a -> earbudsHandler(a) == a.packageName },
+            { a -> fixEarbuds(a) }, "Set up"))
+    }
+
+    /** Which app answers the earbuds' "assistant" request: a package, "android" when Android would ask, or null. */
+    fun earbudsHandler(a: Activity): String? = runCatching {
+        a.packageManager.resolveActivity(Intent(Intent.ACTION_VOICE_COMMAND), PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+    }.getOrNull()
+
+    private fun fixEarbuds(a: Activity) {
+        val handler = earbudsHandler(a)
+        val assistant = Build.VERSION.SDK_INT >= 29 && runCatching { a.sys<RoleManager>().isRoleHeld(RoleManager.ROLE_ASSISTANT) }.getOrDefault(false)
+        when {
+            handler == a.packageName -> {}
+            // First make Jarvis the digital assistant (the power-button / gesture assistant too).
+            Build.VERSION.SDK_INT >= 29 && !assistant -> open(a, Intent(Settings.ACTION_VOICE_INPUT_SETTINGS), Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+            // Android will ask which app: ask now, so "Jarvis → Always" can be picked once.
+            handler == null || handler == "android" -> open(a, Intent(Intent.ACTION_VOICE_COMMAND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            // Another app has it: its "Open by default" page has Clear defaults.
+            else -> open(a, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$handler")))
+        }
     }
 
     private fun enabledListener(a: Activity): Boolean {

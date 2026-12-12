@@ -98,6 +98,8 @@ class MainActivity : Activity() {
         renderSetup()
         JarvisService.ensure(this)
         app.world.invalidateContacts()
+        app.session.refreshBias(force = true)
+        ai.nexus.app.listen.HeadsetVr.init(this)
     }
 
     // ================================================================ frame: top bar, pages, tab bar
@@ -456,7 +458,7 @@ class MainActivity : Activity() {
             toggleRow("Volume up + down", "Press both volume buttons together to talk (screen on).", p.volumeCombo) { p.volumeCombo = it },
             toggleRow("Pocket shortcut", "Screen off, music playing: volume up, down, up. Uses your earbuds' mic.", p.pocketCombo) { p.pocketCombo = it },
             toggleRow("Keep Jarvis ready", "A quiet notification with a Talk button keeps shortcuts working.", p.keepReady) { p.keepReady = it; JarvisService.ensure(this) },
-            linkRow("Earbuds button", "Make Jarvis your digital assistant app, then hold the earbud button to talk.") { Setup.items.firstOrNull { it.title == "Earbuds button" }?.fix?.invoke(this) },
+            linkRow("Earbuds button", "Hold your earbud button to talk, even with the phone in your pocket.") { Setup.items.firstOrNull { it.title == "Earbuds button" }?.fix?.invoke(this) },
         ))
 
         col.addView(sectionTitle("Doing things"))

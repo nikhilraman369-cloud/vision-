@@ -91,7 +91,7 @@ class CardView(ctx: Context, private val session: Session) : FrameLayout(ctx) {
                 val words = s.heard.isNotBlank()
                 title.text = if (words) s.heard else "Speak now"
                 title.setTextColor(if (words) Theme.TEXT else Theme.TEXT_DIM)
-                detail.text = if (words) null else "Tap the bubble again when you're done."
+                detail.text = if (words) null else if (s.handsFree) "Say it, then pause." else "Tap the bubble again when you're done."
                 heard.text = null
             }
             Stage.WORKING -> {

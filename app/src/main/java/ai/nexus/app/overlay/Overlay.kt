@@ -72,6 +72,7 @@ class Overlay(private val service: JarvisAccessibility) {
         unsubscribe += app.session.observe { render(it) }
         unsubscribe += app.session.observeLevel { v -> main.post { bubble.level(v); card.level(v) } }
         unsubscribe += app.prefs.onChange { main.post { refreshBubble() } }
+        unsubscribe += app.pocket.observe { main.post { refreshTouch() } }
         bubble.setOnTouchListener(Drag())
         bubble.onMorphEnd = { grown -> if (!grown) { sizeBubble(); refreshBubble() } }
         refreshBubble()
@@ -162,6 +163,14 @@ class Overlay(private val service: JarvisAccessibility) {
         }
     }
 
+    /** The screen turned or changed size: put the bubble and the card back in place. */
+    fun onConfig() {
+        main.post {
+            if (bubbleAdded && !dragging) sizeBubble()
+            if (cardAdded) showCard()
+        }
+    }
+
     /** The keyboard's top edge (or null), so the bubble moves above it. */
     fun keyboard(top: Int?) {
         if (top == keyboardTop) return
@@ -172,19 +181,19 @@ class Overlay(private val service: JarvisAccessibility) {
     private var dragging = false
 
     private inner class Drag : View.OnTouchListener {
-        private var downX = 0f; private var downY = 0f; private var startY = 0; private var moved = false
+        private var downX = 0f; private var downY = 0f; private var startY = 0; private var moved = false; private var held = false
         private val slop = ViewConfiguration.get(service).scaledTouchSlop
-        private val longPress = Runnable { if (!moved) { dragging = false; openApp() } }
+        private val longPress = Runnable { if (!moved) { held = true; dragging = false; openApp() } }
 
         override fun onTouch(v: View, e: MotionEvent): Boolean {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    downX = e.rawX; downY = e.rawY; startY = bubbleLp.y; moved = false
+                    downX = e.rawX; downY = e.rawY; startY = bubbleLp.y; moved = false; held = false
                     main.postDelayed(longPress, 600)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - downX; val dy = e.rawY - downY
-                    if (!moved && (abs(dx) > slop * 1.5f || abs(dy) > slop * 1.5f)) { moved = true; dragging = true; main.removeCallbacks(longPress) }
+                    if (!moved && !held && (abs(dx) > slop * 1.5f || abs(dy) > slop * 1.5f)) { moved = true; dragging = true; main.removeCallbacks(longPress) }
                     if (moved) {
                         bubbleLp.y = (startY + dy).toInt()
                         bubbleLp.x = (if (app.prefs.bubbleSide == 1) -dx else dx).toInt().coerceAtLeast(0)
@@ -201,7 +210,7 @@ class Overlay(private val service: JarvisAccessibility) {
                         app.prefs.bubbleY = (bubbleLp.y + bubbleLp.height / 2f) / h
                         bubbleLp.x = 0
                         sizeBubble()
-                    } else if (e.actionMasked == MotionEvent.ACTION_UP) {
+                    } else if (e.actionMasked == MotionEvent.ACTION_UP && !held) {
                         v.performClick()
                         app.session.toggle(Source.BUBBLE)
                     }
@@ -219,7 +228,8 @@ class Overlay(private val service: JarvisAccessibility) {
     // ---------------------------------------------------------------- touches go through during Jarvis's gestures
 
     private fun applyTouch(lp: WindowManager.LayoutParams) {
-        lp.flags = if (through > 0) lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        // In a pocket (lit lock screen, sensor covered) touches fall through too, so fabric can't press anything.
+        lp.flags = if (through > 0 || app.pocket.covered) lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
     }
 
     private fun refreshTouch() {

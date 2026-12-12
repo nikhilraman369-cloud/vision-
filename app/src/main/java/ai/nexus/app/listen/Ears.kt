@@ -53,22 +53,30 @@ class Ears(private val ctx: Context, private val out: Listener) {
     private var preferOffline = false
     private var busyRetries = 0
     private var askedForeground = false
+    /** Hands-free (pocket, earbuds): the command ends when you pause, nothing to tap. */
+    private var handsFree = false
+    private var headsetVr = false
+    private var lastPartialAt = 0L
 
     private var earbuds = false
+    private var vrDevice: android.bluetooth.BluetoothDevice? = null
     private var scoReceiver: BroadcastReceiver? = null
     private var focus: AudioFocusRequest? = null
     private var oldMode: Int? = null
 
     // ---------------------------------------------------------------- control
 
-    fun start(useEarbuds: Boolean, language: String, bias: List<String>, silenceStopSeconds: Int) {
+    fun start(useEarbuds: Boolean, language: String, bias: List<String>, silenceStopSeconds: Int, handsFree: Boolean = false, headsetVr: Boolean = false) {
         cancelRecognizer()
         active = true
         stopping = false
         inSegment = false
         segments.clear(); lastAlts = emptyList(); partial = ""
-        startedAt = SystemClock.uptimeMillis(); lastVoiceAt = startedAt
-        silenceMs = silenceStopSeconds.coerceIn(3, 30) * 1000L
+        startedAt = SystemClock.uptimeMillis(); lastVoiceAt = startedAt; lastPartialAt = 0L
+        this.handsFree = handsFree
+        this.headsetVr = headsetVr
+        // Hands-free gives up sooner when nothing is said at all.
+        silenceMs = if (handsFree) 6000L else silenceStopSeconds.coerceIn(3, 30) * 1000L
         this.language = language
         this.bias = ArrayList(bias)
         preferOffline = false
@@ -133,10 +141,16 @@ class Ears(private val ctx: Context, private val out: Listener) {
         putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
         putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, ctx.packageName)
         putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, preferOffline)
-        // Keep going through short pauses: you tap when you're done.
-        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L)
-        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
-        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 15000L)
+        if (handsFree) {
+            // Nothing to tap: a natural pause ends the command.
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1400L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1100L)
+        } else {
+            // Keep going through short pauses: you tap when you're done.
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 15000L)
+        }
         if (Build.VERSION.SDK_INT >= 33 && bias.isNotEmpty()) putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, bias)
     }
 
@@ -157,6 +171,7 @@ class Ears(private val ctx: Context, private val out: Listener) {
             partial = p
             busyRetries = 0
             lastVoiceAt = SystemClock.uptimeMillis()
+            lastPartialAt = lastVoiceAt
             out.onPartial(joined(p))
         }
 
@@ -169,6 +184,8 @@ class Ears(private val ctx: Context, private val out: Listener) {
                 lastAlts = alts
                 partial = ""
                 out.onPartial(joined(""))
+                // Hands-free: the recogniser heard you pause, so that was the command.
+                if (handsFree) { stopping = true; finish(); return }
             }
             next()
         }
@@ -178,7 +195,7 @@ class Ears(private val ctx: Context, private val out: Listener) {
             when (error) {
                 SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> next()
                 SpeechRecognizer.ERROR_CLIENT -> if (stopping) finish() else recreate()
-                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> if (stopping) finish() else recreate()
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY, 10 /* too many requests */ -> if (stopping) finish() else recreate()
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS, SpeechRecognizer.ERROR_AUDIO -> {
                     if (hasText()) { finish(); return }
                     if (!askedForeground) { askedForeground = true; out.onNeedForeground() } else fail("The microphone is busy", "Another app may be using it.")
@@ -225,6 +242,8 @@ class Ears(private val ctx: Context, private val out: Listener) {
             if (!active) return
             val now = SystemClock.uptimeMillis()
             if (!stopping && (now - lastVoiceAt > silenceMs || now - startedAt > 60_000)) { stop(); return }
+            // Hands-free: words came, then nothing new for a while (some recognisers never end the piece by themselves).
+            if (!stopping && handsFree && partial.isNotBlank() && lastPartialAt > 0 && now - lastPartialAt > 2200) { stop(); return }
             main.postDelayed(this, 400)
         }
     }
@@ -258,6 +277,8 @@ class Ears(private val ctx: Context, private val out: Listener) {
     // ---------------------------------------------------------------- music and the earbuds
 
     private fun takeFocus(pause: Boolean) {
+        focus?.let { old -> runCatching { audio.abandonAudioFocusRequest(old) } }
+        focus = null
         val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
         val req = AudioFocusRequest.Builder(if (pause) AudioManager.AUDIOFOCUS_GAIN_TRANSIENT else AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
             .setAudioAttributes(attrs).setOnAudioFocusChangeListener { }.build()
@@ -268,7 +289,11 @@ class Ears(private val ctx: Context, private val out: Listener) {
     private fun routeToEarbuds(then: () -> Unit) {
         if (audio.mode != AudioManager.MODE_NORMAL) { then(); return }
         var started = false
-        if (Build.VERSION.SDK_INT >= 31) {
+        // The earbuds asked for an assistant: answer with hands-free voice recognition, which also opens their mic.
+        if (headsetVr) HeadsetVr.start()?.let { d -> vrDevice = d; started = true }
+        if (started) {
+            earbuds = true
+        } else if (Build.VERSION.SDK_INT >= 31) {
             val dev = audio.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
                 ?: audio.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLE_HEADSET }
             if (dev != null && runCatching { audio.setCommunicationDevice(dev) }.getOrDefault(false)) {
@@ -280,7 +305,7 @@ class Ears(private val ctx: Context, private val out: Listener) {
         }
         if (!started) { then(); return }
         earbuds = true
-        setMode()
+        if (vrDevice == null) setMode()
         var done = false
         val go = { if (!done) { done = true; then() } }
         val r = object : BroadcastReceiver() {
@@ -305,7 +330,10 @@ class Ears(private val ctx: Context, private val out: Listener) {
         scoReceiver = null
         if (!earbuds) return
         earbuds = false
-        if (Build.VERSION.SDK_INT >= 31) runCatching { audio.clearCommunicationDevice() }
+        val vr = vrDevice
+        vrDevice = null
+        if (vr != null) HeadsetVr.stop(vr)
+        else if (Build.VERSION.SDK_INT >= 31) runCatching { audio.clearCommunicationDevice() }
         else @Suppress("DEPRECATION") runCatching { audio.isBluetoothScoOn = false; audio.stopBluetoothSco() }
         oldMode?.let { m -> runCatching { audio.mode = m } }
         oldMode = null

@@ -66,7 +66,9 @@ class ListenActivity : Activity() {
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.action == MotionEvent.ACTION_UP) JarvisApp.get(this).session.toggle(Source.SHORTCUT)
+        // A tap anywhere ends listening, unless the phone is in a pocket.
+        val app = JarvisApp.get(this)
+        if (event.action == MotionEvent.ACTION_UP && app.session.state.stage == Stage.LISTENING && !app.pocket.covered) app.session.toggle(Source.SHORTCUT)
         return true
     }
 

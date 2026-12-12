@@ -48,6 +48,8 @@ data class SessionState(
     val answer: Boolean = false,
     /** Listening through the earbuds' microphone. */
     val earbuds: Boolean = false,
+    /** Pocket or earbuds: the command ends when you pause. */
+    val handsFree: Boolean = false,
 )
 
 /**
@@ -116,14 +118,16 @@ class Session(private val app: JarvisApp) : Ears.Listener {
         cancelFlag = false
         source = src
         val buds = useEarbuds(src)
-        set(SessionState(Stage.LISTENING, earbuds = buds))
+        val handsFree = src == Source.POCKET || src == Source.HEADSET
+        set(SessionState(Stage.LISTENING, earbuds = buds, handsFree = handsFree))
         app.haptics.listen()
-        ears.start(buds, app.prefs.language, bias(), app.prefs.silenceStop)
+        ears.start(buds, app.prefs.language, biasCache, app.prefs.silenceStop, handsFree, headsetVr = src == Source.HEADSET && buds)
+        refreshBias()
     }
 
     /** ListenActivity is in front now, so the microphone is allowed: try again from there. */
     fun resumeFromForeground() {
-        if (state.stage == Stage.LISTENING) ears.retryInForeground() else listen(source)
+        if (state.stage == Stage.LISTENING) ears.retryInForeground()
     }
 
     fun cancel() {
@@ -280,7 +284,7 @@ class Session(private val app: JarvisApp) : Ears.Listener {
         ticker?.let { main.removeCallbacks(it) }
         confirmYes = yes
         confirmLatch = null
-        set(state.copy(stage = Stage.WORKING, title = if (yes) "Sending…" else "Cancelled", countdown = 0))
+        set(state.copy(stage = Stage.WORKING, title = if (yes) state.title else "Cancelled", detail = null, countdown = 0))
         latch.countDown()
     }
 
@@ -335,7 +339,17 @@ class Session(private val app: JarvisApp) : Ears.Listener {
         }
     }.getOrDefault(false)
 
-    /** Names the recogniser should expect: your contacts and apps. */
+    /** Names the recogniser should expect: your contacts and apps (read off the main thread, kept a minute). */
+    @Volatile private var biasCache: List<String> = emptyList()
+    @Volatile private var biasAt = 0L
+
+    fun refreshBias(force: Boolean = false) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (!force && biasCache.isNotEmpty() && now - biasAt < 60_000) return
+        biasAt = now
+        Thread({ bias().takeIf { it.isNotEmpty() }?.let { biasCache = it } }, "jarvis-bias").start()
+    }
+
     private fun bias(): List<String> = runCatching {
         val contacts = app.world.contacts().sortedByDescending { it.starred }.map { it.name }.take(80)
         val apps = app.world.apps().map { it.label }.take(80)
