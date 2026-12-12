@@ -10,7 +10,7 @@ import android.os.VibratorManager
 class Haptics(context: Context) {
     private val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= 31)
         context.getSystemService(VibratorManager::class.java)?.defaultVibrator
-    else @Suppress("DEPRECATION") context.getSystemService(Vibrator::class.java)
+    else @Suppress("DEPRECATION") context.sys<Vibrator>()
 
     private fun play(timings: LongArray, amps: IntArray) {
         runCatching { vibrator?.vibrate(VibrationEffect.createWaveform(timings, amps, -1)) }

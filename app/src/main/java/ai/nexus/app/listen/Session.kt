@@ -1,5 +1,6 @@
 package ai.nexus.app.listen
 
+import ai.nexus.app.sys
 import android.Manifest
 import android.app.KeyguardManager
 import android.content.Context
@@ -323,13 +324,13 @@ class Session(private val app: JarvisApp) : Ears.Listener {
         if (mode == "never" || !headsetConnected()) return false
         if (mode == "always") return true
         if (src == Source.POCKET || src == Source.HEADSET) return true
-        val pm = app.getSystemService(PowerManager::class.java)
-        val km = app.getSystemService(KeyguardManager::class.java)
+        val pm = app.sys<PowerManager>()
+        val km = app.sys<KeyguardManager>()
         return !pm.isInteractive || km.isKeyguardLocked
     }
 
     private fun headsetConnected(): Boolean = runCatching {
-        app.getSystemService(AudioManager::class.java).getDevices(AudioManager.GET_DEVICES_INPUTS).any {
+        app.sys<AudioManager>().getDevices(AudioManager.GET_DEVICES_INPUTS).any {
             it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
         }
     }.getOrDefault(false)

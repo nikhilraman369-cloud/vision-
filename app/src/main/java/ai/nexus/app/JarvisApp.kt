@@ -37,3 +37,7 @@ class JarvisApp : Application() {
         fun get(c: Context): JarvisApp = c.applicationContext as JarvisApp
     }
 }
+
+/** A system service. They always exist on a phone; this keeps every call site non-null whatever the SDK's annotations say. */
+inline fun <reified T : Any> Context.sys(): T =
+    requireNotNull(getSystemService(T::class.java)) { "missing system service ${T::class.java.simpleName}" }

@@ -1,5 +1,6 @@
 package ai.nexus.app.phone
 
+import ai.nexus.app.sys
 import android.Manifest
 import android.app.KeyguardManager
 import android.app.NotificationManager
@@ -83,10 +84,10 @@ class AndroidPhone(private val app: JarvisApp) : Phone {
     private val ctx: Context = app
     private val main = Handler(Looper.getMainLooper())
     private val pm: PackageManager = ctx.packageManager
-    private val audio by lazy { ctx.getSystemService(AudioManager::class.java) }
-    private val keyguard by lazy { ctx.getSystemService(KeyguardManager::class.java) }
-    private val telecom by lazy { ctx.getSystemService(TelecomManager::class.java) }
-    private val telephony by lazy { ctx.getSystemService(TelephonyManager::class.java) }
+    private val audio by lazy { ctx.sys<AudioManager>() }
+    private val keyguard by lazy { ctx.sys<KeyguardManager>() }
+    private val telecom by lazy { ctx.sys<TelecomManager>() }
+    private val telephony by lazy { ctx.sys<TelephonyManager>() }
     private val a11y get() = JarvisAccessibility.instance
 
     private fun granted(p: String) = ctx.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
@@ -107,7 +108,7 @@ class AndroidPhone(private val app: JarvisApp) : Phone {
 
     override fun unlock(): Boolean {
         if (!keyguard.isKeyguardLocked) return true
-        val wasOff = !ctx.getSystemService(PowerManager::class.java).isInteractive
+        val wasOff = !ctx.sys<PowerManager>().isInteractive
         val ok = UnlockActivity.unlock(ctx, if (wasOff) 2500 else 6000)
         // Still locked in a pocket: switch the screen off again rather than leave it lit.
         if (!ok && wasOff) a11y?.global(Global.LOCK)
@@ -147,7 +148,7 @@ class AndroidPhone(private val app: JarvisApp) : Phone {
     }
 
     override fun battery(): Battery {
-        val bm = ctx.getSystemService(BatteryManager::class.java)
+        val bm = ctx.sys<BatteryManager>()
         val pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
         val charging = bm.isCharging
         val toFull = if (charging) bm.computeChargeTimeRemaining().takeIf { it > 0 }?.let { (it / 60000).toInt() } else null
@@ -168,7 +169,7 @@ class AndroidPhone(private val app: JarvisApp) : Phone {
         Perm.CONTACTS -> granted(Manifest.permission.READ_CONTACTS)
         Perm.MEDIA_FILES -> if (Build.VERSION.SDK_INT >= 33) granted(Manifest.permission.READ_MEDIA_IMAGES) else granted(Manifest.permission.READ_EXTERNAL_STORAGE)
         Perm.WRITE_SETTINGS -> Settings.System.canWrite(ctx)
-        Perm.DND -> ctx.getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted
+        Perm.DND -> ctx.sys<NotificationManager>().isNotificationPolicyAccessGranted
         Perm.NOTIFICATIONS -> Notices.connected
         Perm.CALL_LOG -> granted(Manifest.permission.READ_CALL_LOG)
     }
@@ -240,7 +241,7 @@ class AndroidPhone(private val app: JarvisApp) : Phone {
     override fun showNumbers(nodes: List<UiNode>) { a11y?.overlay?.showNumbers(nodes.map { it.bounds }) }
     override fun hideNumbers() { a11y?.overlay?.hideNumbers() }
 
-    private val clipboard by lazy { ctx.getSystemService(ClipboardManager::class.java) }
+    private val clipboard by lazy { ctx.sys<ClipboardManager>() }
 
     override fun textOp(node: UiNode, op: TextOp): Boolean {
         val s = a11y ?: return false
@@ -319,7 +320,7 @@ class AndroidPhone(private val app: JarvisApp) : Phone {
         val id = runCatching {
             ctx.contentResolver.query(
                 ContactsContract.Data.CONTENT_URI,
-                arrayOf(ContactsContract.Data._ID, ContactsContract.Data.DISPLAY_NAME, "data1", ContactsContract.Data.PACKAGE_NAME),
+                arrayOf(ContactsContract.Data._ID, ContactsContract.Data.DISPLAY_NAME, "data1"),
                 "${ContactsContract.Data.MIMETYPE} = ?", arrayOf(mime), null,
             )?.use { c ->
                 var byName: Long? = null
@@ -386,10 +387,10 @@ class AndroidPhone(private val app: JarvisApp) : Phone {
     private fun smsManager(): SmsManager {
         val sub = SmsManager.getDefaultSmsSubscriptionId().takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID }
             ?: runCatching {
-                if (granted(Manifest.permission.READ_PHONE_STATE)) ctx.getSystemService(SubscriptionManager::class.java).activeSubscriptionInfoList?.firstOrNull()?.subscriptionId else null
+                if (granted(Manifest.permission.READ_PHONE_STATE)) ctx.sys<SubscriptionManager>().activeSubscriptionInfoList?.firstOrNull()?.subscriptionId else null
             }.getOrNull()
         return if (Build.VERSION.SDK_INT >= 31) {
-            val base = ctx.getSystemService(SmsManager::class.java)
+            val base = ctx.sys<SmsManager>()
             if (sub != null) base.createForSubscriptionId(sub) else base
         } else {
             @Suppress("DEPRECATION") if (sub != null) SmsManager.getSmsManagerForSubscriptionId(sub) else SmsManager.getDefault()
@@ -519,7 +520,7 @@ class AndroidPhone(private val app: JarvisApp) : Phone {
     private var torchOn = false
     private var torchCamera: String? = null
     private val camera by lazy {
-        ctx.getSystemService(CameraManager::class.java).also { cm ->
+        ctx.sys<CameraManager>().also { cm ->
             runCatching {
                 cm.registerTorchCallback(object : CameraManager.TorchCallback() {
                     override fun onTorchModeChanged(cameraId: String, enabled: Boolean) { if (cameraId == torchId(cm)) torchOn = enabled }
@@ -541,29 +542,29 @@ class AndroidPhone(private val app: JarvisApp) : Phone {
 
     override fun settingState(key: String): Boolean? = runCatching {
         when (key) {
-            "wifi" -> ctx.getSystemService(android.net.wifi.WifiManager::class.java).isWifiEnabled
-            "bluetooth" -> ctx.getSystemService(BluetoothManager::class.java).adapter?.isEnabled
+            "wifi" -> ctx.sys<android.net.wifi.WifiManager>().isWifiEnabled
+            "bluetooth" -> ctx.sys<BluetoothManager>().adapter?.isEnabled
             "data" -> runCatching { telephony.isDataEnabled }.getOrNull() ?: globalInt("mobile_data")?.let { it == 1 }
             "airplane" -> globalInt(Settings.Global.AIRPLANE_MODE_ON) == 1
             "hotspot" -> runCatching {
-                val wm = ctx.getSystemService(android.net.wifi.WifiManager::class.java)
+                val wm = ctx.sys<android.net.wifi.WifiManager>()
                 wm.javaClass.getMethod("isWifiApEnabled").invoke(wm) as Boolean
             }.getOrNull()
-            "location" -> ctx.getSystemService(LocationManager::class.java).isLocationEnabled
+            "location" -> ctx.sys<LocationManager>().isLocationEnabled
             "nfc" -> NfcAdapter.getDefaultAdapter(ctx)?.isEnabled
             "torch" -> { camera; torchOn }
-            "dnd" -> ctx.getSystemService(NotificationManager::class.java).currentInterruptionFilter.let { it != NotificationManager.INTERRUPTION_FILTER_ALL && it != NotificationManager.INTERRUPTION_FILTER_UNKNOWN }
+            "dnd" -> ctx.sys<NotificationManager>().currentInterruptionFilter.let { it != NotificationManager.INTERRUPTION_FILTER_ALL && it != NotificationManager.INTERRUPTION_FILTER_UNKNOWN }
             "rotate" -> sysInt(Settings.System.ACCELEROMETER_ROTATION)?.let { it == 1 }
-            "dark" -> ctx.getSystemService(UiModeManager::class.java).nightMode.let { m ->
+            "dark" -> ctx.sys<UiModeManager>().nightMode.let { m ->
                 if (m == UiModeManager.MODE_NIGHT_AUTO || m == UiModeManager.MODE_NIGHT_CUSTOM) (ctx.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
                 else m == UiModeManager.MODE_NIGHT_YES
             }
-            "saver" -> ctx.getSystemService(PowerManager::class.java).isPowerSaveMode
+            "saver" -> ctx.sys<PowerManager>().isPowerSaveMode
             "eye" -> secInt("night_display_activated")?.let { it == 1 }
             "autobright" -> sysInt(Settings.System.SCREEN_BRIGHTNESS_MODE)?.let { it == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC }
             "aod" -> secInt("doze_always_on")?.let { it == 1 }
             "sync" -> ContentResolver.getMasterSyncAutomatically()
-            "datasaver" -> ctx.getSystemService(ConnectivityManager::class.java).restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
+            "datasaver" -> ctx.sys<ConnectivityManager>().restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
             "haptics" -> sysInt(Settings.System.HAPTIC_FEEDBACK_ENABLED)?.let { it == 1 }
             else -> null
         }
@@ -573,7 +574,7 @@ class AndroidPhone(private val app: JarvisApp) : Phone {
         when (key) {
             "torch" -> { val cm = camera; val id = torchId(cm) ?: return false; cm.setTorchMode(id, on); torchOn = on; true }
             "dnd" -> {
-                val nm = ctx.getSystemService(NotificationManager::class.java)
+                val nm = ctx.sys<NotificationManager>()
                 if (!nm.isNotificationPolicyAccessGranted) return false
                 nm.setInterruptionFilter(if (on) NotificationManager.INTERRUPTION_FILTER_PRIORITY else NotificationManager.INTERRUPTION_FILTER_ALL); true
             }
@@ -582,9 +583,9 @@ class AndroidPhone(private val app: JarvisApp) : Phone {
                 if (on) Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC else Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
             "haptics" -> Settings.System.canWrite(ctx) && Settings.System.putInt(ctx.contentResolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, if (on) 1 else 0)
             "sync" -> { ContentResolver.setMasterSyncAutomatically(on); true }
-            "wifi" -> if (Build.VERSION.SDK_INT < 29) { @Suppress("DEPRECATION") ctx.getSystemService(android.net.wifi.WifiManager::class.java).setWifiEnabled(on) } else false
+            "wifi" -> if (Build.VERSION.SDK_INT < 29) { @Suppress("DEPRECATION") ctx.sys<android.net.wifi.WifiManager>().setWifiEnabled(on) } else false
             "bluetooth" -> if (Build.VERSION.SDK_INT < 33) {
-                val ad = ctx.getSystemService(BluetoothManager::class.java).adapter ?: return false
+                val ad = ctx.sys<BluetoothManager>().adapter ?: return false
                 @Suppress("DEPRECATION", "MissingPermission") if (on) ad.enable() else ad.disable()
             } else false
             else -> false
@@ -629,7 +630,7 @@ class AndroidPhone(private val app: JarvisApp) : Phone {
     @Suppress("MissingPermission")
     override fun pairedDevices(): List<String> = runCatching {
         if (Build.VERSION.SDK_INT >= 31 && !granted(Manifest.permission.BLUETOOTH_CONNECT)) return emptyList()
-        ctx.getSystemService(BluetoothManager::class.java).adapter?.bondedDevices?.mapNotNull { it.name }.orEmpty()
+        ctx.sys<BluetoothManager>().adapter?.bondedDevices?.mapNotNull { it.name }.orEmpty()
     }.getOrDefault(emptyList())
 
     // ================================================================ time, places, files, web
@@ -704,7 +705,7 @@ class AndroidPhone(private val app: JarvisApp) : Phone {
     @Suppress("MissingPermission")
     override fun location(): Pair<Double, Double>? {
         if (!has(Perm.LOCATION)) return null
-        val lm = ctx.getSystemService(LocationManager::class.java)
+        val lm = ctx.sys<LocationManager>()
         if (!lm.isLocationEnabled) return null
         val providers = listOfNotNull(if (Build.VERSION.SDK_INT >= 31) LocationManager.FUSED_PROVIDER else null, LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
             .filter { runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) || it == "fused" }

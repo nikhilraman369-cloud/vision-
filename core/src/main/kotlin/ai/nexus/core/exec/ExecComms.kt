@@ -267,7 +267,7 @@ internal fun Executor.reply(raw: String, cmd: Command?): Outcome {
         }
     }
     // 2. The latest message notification that has a reply box: works with the phone in your pocket.
-    val notes = phone.notices().filter { it.isMessage && it.canReply }
+    val notes = phone.notices().filter { it.isMessage && it.canReply && !Privacy.sensitive(it.title, it.text) }
     val n = if (who != null) notes.firstOrNull { Find.textScore(Find.norm(who.name).split(' '), it.title) >= 0.7 || Find.textScore(Find.norm(who.name).split(' ').take(1), it.title) >= 0.9 } else notes.firstOrNull()
     if (n != null) {
         if (!confirm("Reply to ${sender(n)}", text)) return Outcome.done("Cancelled")

@@ -1,5 +1,6 @@
 package ai.nexus.app.phone
 
+import ai.nexus.app.sys
 import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -37,7 +38,7 @@ class Reminders : BroadcastReceiver() {
         }
 
         private fun arm(ctx: Context, id: Long, text: String, at: Long): Boolean {
-            val am = ctx.getSystemService(AlarmManager::class.java)
+            val am = ctx.sys<AlarmManager>()
             val pi = PendingIntent.getBroadcast(
                 ctx, id.toInt(),
                 Intent(ctx, Reminders::class.java).setAction(FIRE).putExtra("id", id).putExtra("text", text),
@@ -70,7 +71,7 @@ class Reminders : BroadcastReceiver() {
         }
 
         private fun show(ctx: Context, id: Long, text: String) {
-            val nm = ctx.getSystemService(NotificationManager::class.java)
+            val nm = ctx.sys<NotificationManager>()
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "Reminders", NotificationManager.IMPORTANCE_HIGH).apply {
                 enableVibration(true); description = "Reminders you asked Jarvis to set"
             })

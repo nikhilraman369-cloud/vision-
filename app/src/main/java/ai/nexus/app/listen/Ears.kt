@@ -1,5 +1,6 @@
 package ai.nexus.app.listen
 
+import ai.nexus.app.sys
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -35,7 +36,7 @@ class Ears(private val ctx: Context, private val out: Listener) {
     }
 
     private val main = Handler(Looper.getMainLooper())
-    private val audio = ctx.getSystemService(AudioManager::class.java)
+    private val audio = ctx.sys<AudioManager>()
     private var sr: SpeechRecognizer? = null
 
     private var active = false

@@ -1,5 +1,6 @@
 package ai.nexus.app.service
 
+import ai.nexus.app.sys
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.ComponentName
@@ -49,7 +50,7 @@ class JarvisAccessibility : AccessibilityService() {
         launchers = runCatching {
             packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0).map { it.activityInfo.packageName }.toSet()
         }.getOrDefault(emptySet())
-        imes = runCatching { getSystemService(InputMethodManager::class.java).inputMethodList.map { it.packageName }.toSet() }.getOrDefault(emptySet())
+        imes = runCatching { sys<InputMethodManager>().inputMethodList.map { it.packageName }.toSet() }.getOrDefault(emptySet())
         overlay = Overlay(this)
         instance = this
         overlay.start()
@@ -126,7 +127,7 @@ class JarvisAccessibility : AccessibilityService() {
     }
 
     fun screenSize(): Point {
-        val wm = getSystemService(WindowManager::class.java)
+        val wm = sys<WindowManager>()
         return if (Build.VERSION.SDK_INT >= 30) wm.maximumWindowMetrics.bounds.let { Point(it.width(), it.height()) }
         else Point().also { @Suppress("DEPRECATION") wm.defaultDisplay.getRealSize(it) }
     }
@@ -354,7 +355,7 @@ class JarvisAccessibility : AccessibilityService() {
     private var downDown = 0L
     private var swallowUntil = 0L
     private var volumesAtFirst: IntArray? = null
-    private val audio by lazy { getSystemService(AudioManager::class.java) }
+    private val audio by lazy { sys<AudioManager>() }
     private val streams = intArrayOf(AudioManager.STREAM_MUSIC, AudioManager.STREAM_RING, AudioManager.STREAM_VOICE_CALL, AudioManager.STREAM_NOTIFICATION)
 
     override fun onKeyEvent(event: KeyEvent): Boolean {

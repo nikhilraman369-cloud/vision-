@@ -1,5 +1,6 @@
 package ai.nexus.app.overlay
 
+import ai.nexus.app.sys
 import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -32,7 +33,7 @@ import kotlin.math.abs
 class Overlay(private val service: JarvisAccessibility) {
     private val main = Handler(Looper.getMainLooper())
     private val app = JarvisApp.get(service)
-    private val wm = service.getSystemService(WindowManager::class.java)
+    private val wm = service.sys<WindowManager>()
     private val d = service.resources.displayMetrics.density
 
     private val bubble = BubbleView(service)
@@ -253,18 +254,18 @@ class Overlay(private val service: JarvisAccessibility) {
 
     private val hideNumbersLater = Runnable { hideNumbers() }
 
-    fun showNumbers(bounds: List<Bounds>) = main.post {
+    fun showNumbers(bounds: List<Bounds>) { main.post {
         numbers.items = bounds
         if (!numbersAdded) runCatching { wm.addView(numbers, numbersLp); numbersAdded = true } else numbers.invalidate()
         main.removeCallbacks(hideNumbersLater)
         main.postDelayed(hideNumbersLater, 30_000)
-    }
+    } }
 
-    fun hideNumbers() = main.post {
+    fun hideNumbers() { main.post {
         main.removeCallbacks(hideNumbersLater)
         if (numbersAdded) runCatching { wm.removeView(numbers) }
         numbersAdded = false
-    }
+    } }
 
     /** Numbered badges over everything that can be tapped. */
     private class NumbersView(ctx: android.content.Context) : View(ctx) {
@@ -273,7 +274,7 @@ class Overlay(private val service: JarvisAccessibility) {
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Theme.ACCENT }
         private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xCC00131A.toInt(); style = Paint.Style.STROKE; strokeWidth = 1.5f * ctx.resources.displayMetrics.density }
         private val box = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x553DDCFF; style = Paint.Style.STROKE; strokeWidth = 1.2f * ctx.resources.displayMetrics.density }
-        private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Theme.ON_ACCENT; textSize = 12.5f * ctx.resources.scaledDensity; typeface = Theme.bold; textAlign = Paint.Align.CENTER }
+        private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Theme.ON_ACCENT; textSize = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 12.5f, ctx.resources.displayMetrics); typeface = Theme.bold; textAlign = Paint.Align.CENTER }
         private val loc = IntArray(2)
 
         override fun onDraw(c: Canvas) {

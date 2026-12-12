@@ -25,79 +25,14 @@ jobs:
         with:
           cache-read-only: false
 
-      - name: Unit tests (core brain)
+      - name: Unit tests (command engine)
         run: bash ci/gradle-retry.sh :core:test
 
-      # The neural butler voice runtime (sherpa-onnx, Apache-2.0) is not on Maven,
-      # so fetch its Kotlin API + arm64 native libraries from its GitHub releases.
-      - name: Fetch neural voice runtime
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set +e
-          mkdir -p app/src/main/java/com/k2fsa/sherpa/onnx app/src/main/jniLibs/arm64-v8a /tmp/sherpa
-          ok=0
-          tags=$(gh release list -R k2-fsa/sherpa-onnx --limit 30 --json tagName -q '.[].tagName' | grep -E '^v1\.[0-9]+\.[0-9]+$')
-          # v1.13.8 first: its Kotlin API (Tts, KeywordSpotter, Vad, Speaker…) is the one NEXUS is written against.
-          for tag in v1.13.8 $tags v1.12.14 v1.12.10 v1.12.0 v1.11.5; do
-            rm -rf /tmp/sherpa/*
-            gh release download "$tag" -R k2-fsa/sherpa-onnx -p "sherpa-onnx-$tag-android.tar.bz2" -D /tmp/sherpa || continue
-            api_ok=1
-            mkdir -p /tmp/sherpa/api
-            for f in Tts.kt KeywordSpotter.kt OnlineRecognizer.kt OnlineStream.kt FeatureConfig.kt Vad.kt Speaker.kt SpeakerEmbeddingExtractorConfig.kt HomophoneReplacerConfig.kt QnnConfig.kt; do
-              curl -fsSL "https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/$tag/sherpa-onnx/kotlin-api/$f" -o /tmp/sherpa/api/$f || api_ok=0
-            done
-            [ "$api_ok" = 1 ] || continue
-            tar -xjf /tmp/sherpa/*.tar.bz2 -C /tmp/sherpa || continue
-            libs=$(find /tmp/sherpa -path '*arm64-v8a*' -name '*.so')
-            [ -n "$libs" ] || continue
-            cp $libs app/src/main/jniLibs/arm64-v8a/
-            cp /tmp/sherpa/api/*.kt app/src/main/java/com/k2fsa/sherpa/onnx/
-            echo "Using sherpa-onnx $tag"; echo "VOICE_RUNTIME=sherpa-onnx $tag" >> "$GITHUB_ENV"; ok=1; break
-          done
-          if [ "$ok" != 1 ]; then
-            echo "sherpa-onnx unavailable; using fallback stub"
-            cp ci/sherpa-stub/*.kt app/src/main/java/com/k2fsa/sherpa/onnx/
-            rm -f app/src/main/jniLibs/arm64-v8a/*.so
-            echo "VOICE_RUNTIME=system voice only (neural runtime not bundled)" >> "$GITHUB_ENV"
-          fi
-          ls -la app/src/main/jniLibs/arm64-v8a/
-          exit 0
-
-      # Jarvis's built-in voice (Piper "Alan", British male, ~64 MB) goes inside the app, so he speaks in his own
-      # voice offline from the very first launch. Only the English pronunciation data is kept (0.9 MB instead of
-      # 19 MB; checked to give bit-identical audio). If this download fails, the app fetches the same voice once.
-      - name: Bundle Jarvis's voice
-        run: |
-          set +e
-          d=app/src/main/assets/jarvis-voice
-          rm -rf "$d" /tmp/alan && mkdir -p /tmp/alan
-          ok=0
-          for i in 1 2 3; do
-            if curl -fsSL --retry 3 -o /tmp/alan/alan.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_GB-alan-medium.tar.bz2 \
-               && tar -xjf /tmp/alan/alan.tar.bz2 -C /tmp/alan; then ok=1; break; fi
-            sleep 10
-          done
-          src=/tmp/alan/vits-piper-en_GB-alan-medium
-          if [ "$ok" = 1 ] && [ -s "$src/en_GB-alan-medium.onnx" ] && [ -s "$src/tokens.txt" ] && [ -s "$src/espeak-ng-data/phontab" ]; then
-            mkdir -p "$d/espeak-ng-data/lang/gmw"
-            cp "$src/en_GB-alan-medium.onnx" "$d/model.onnx"
-            cp "$src/tokens.txt" "$d/tokens.txt"
-            for f in phondata phondata-manifest phonindex phontab intonations en_dict; do cp "$src/espeak-ng-data/$f" "$d/espeak-ng-data/"; done
-            cp -r "$src"/espeak-ng-data/lang/gmw/en* "$d/espeak-ng-data/lang/gmw/"
-            du -sh "$d"; find "$d" -type f | head -30
-            echo "JARVIS_VOICE=built in (Piper Alan)" >> "$GITHUB_ENV"
-          else
-            rm -rf "$d"
-            echo "JARVIS_VOICE=downloads on first run (bundling failed)" >> "$GITHUB_ENV"
-          fi
-          exit 0
-
-      - name: Build debug APK
+      - name: Build APK
         env:
           NEXUS_SIGNING_KEY: ${{ secrets.NEXUS_SIGNING_KEY }}
         run: |
-          # The permanent key (a repository secret) keeps every build updatable over the last one.
+          # The permanent key (a repository secret) keeps every build installable over the last one.
           if [ -n "$NEXUS_SIGNING_KEY" ]; then
             echo "$NEXUS_SIGNING_KEY" | base64 -d > "$RUNNER_TEMP/nexus.p12"
             export NEXUS_KEYSTORE="$RUNNER_TEMP/nexus.p12"
@@ -105,20 +40,11 @@ jobs:
           else
             echo "SIGNING=temporary key (add the NEXUS_SIGNING_KEY secret)" >> "$GITHUB_ENV"
           fi
-          # Download problems are retried by ci/gradle-retry.sh. Only a real compile failure switches to the stub:
-          # a network hiccup must never ship an APK without Jarvis's voice runtime.
           rc=0; bash ci/gradle-retry.sh :app:assembleDebug || rc=$?
           if [ "$rc" = 75 ]; then
             echo "::error::The build tools couldn't be downloaded; the last published build stays up"
-            exit 1
-          elif [ "$rc" != 0 ]; then
-            echo "Build with the neural runtime failed; retrying with the fallback stub"
-            rm -f app/src/main/java/com/k2fsa/sherpa/onnx/*.kt
-            cp ci/sherpa-stub/*.kt app/src/main/java/com/k2fsa/sherpa/onnx/
-            rm -f app/src/main/jniLibs/arm64-v8a/*.so
-            echo "VOICE_RUNTIME=system voice only (neural runtime failed to compile)" >> "$GITHUB_ENV"
-            bash ci/gradle-retry.sh :app:assembleDebug
           fi
+          [ "$rc" = 0 ] || exit 1
           cp app/build/outputs/apk/debug/app-debug.apk nexus.apk
 
       - uses: actions/upload-artifact@v4
@@ -126,15 +52,11 @@ jobs:
           name: nexus-debug-apk
           path: nexus.apk
 
-      # The free phone brains the app's speed test offers, checked today (not gated, really downloadable).
-      - name: Find phone brain models
-        run: |
-          python3 ci/brain_models.py || echo '{"models": []}' > brain_models.json
-          cat brain_models.json
-
       # Publishes the APK at a fixed, easy link:
-      # https://github.com/<owner>/<repo>/releases/latest/download/nexus.apk
+      # https://github.com/<owner>/<repo>/releases/download/latest-build/nexus.apk
+      # Work-in-progress commits ("[wip]" in the message) are built and tested but not published.
       - name: Publish download
+        if: ${{ !contains(github.event.head_commit.message, '[wip]') }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-build
@@ -142,12 +64,8 @@ jobs:
           body: |
             Download **nexus.apk** below and open it on your Android phone to install.
             Built from commit ${{ github.sha }}.
-            Voice runtime: ${{ env.VOICE_RUNTIME }}
-            Jarvis's voice: ${{ env.JARVIS_VOICE }}
             Signing: ${{ env.SIGNING }}
-          files: |
-            nexus.apk
-            brain_models.json
+          files: nexus.apk
           make_latest: true
           prerelease: false
 

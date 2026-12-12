@@ -1,5 +1,6 @@
 package ai.nexus.app.phone
 
+import ai.nexus.app.sys
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Context
@@ -16,7 +17,7 @@ class UnlockActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val km = getSystemService(KeyguardManager::class.java)
+        val km = sys<KeyguardManager>()
         if (!km.isKeyguardLocked) { done(true); return }
         km.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
             override fun onDismissSucceeded() = done(true)
@@ -38,7 +39,7 @@ class UnlockActivity : Activity() {
 
         /** Blocks (worker thread) until the lock screen is gone or [waitMs] pass. */
         fun unlock(ctx: Context, waitMs: Long): Boolean {
-            val km = ctx.getSystemService(KeyguardManager::class.java)
+            val km = ctx.sys<KeyguardManager>()
             if (!km.isKeyguardLocked) return true
             val l = CountDownLatch(1)
             latch = l
