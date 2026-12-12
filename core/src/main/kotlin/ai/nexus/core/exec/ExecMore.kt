@@ -140,6 +140,35 @@ private const val STORE = "com.android.vending"
 
 // ================================================================== screen
 
+/** Opens [app] (if named and not already in front) so what follows happens inside it. */
+private fun Executor.into(app: ai.nexus.core.command.AppInfo?): Outcome? {
+    if (app == null || phone.foreground() == app.pkg) return null
+    needScreen()?.let { return it }
+    if (!phone.openApp(app.pkg)) return Outcome.fail("Couldn't open ${app.label}")
+    waitApp(app.pkg, 6000)
+    settle(900)
+    return null
+}
+
+/** "Tap Login", and with an app named, "open Reels on Instagram" / "check WhatsApp status": opens the app, then taps. */
+internal fun Executor.tapIn(cmd: Command): Outcome {
+    val app = cmd.value("app")?.app
+    into(app)?.let { return it }
+    val label = cmd.text("label").orEmpty().replace(Regex("^(a|an|the|my)\\s+", RegexOption.IGNORE_CASE), "")
+    return tap(label, soft = cmd.flag("soft") && app == null)
+}
+
+/** "Search for shoes", and "search in Settings for battery": opens the app first when one is named. */
+internal fun Executor.searchIn(cmd: Command): Outcome {
+    val app = cmd.value("app")?.app
+    val q = cmd.text("query") ?: ""
+    if (app == null) return search(q)
+    if (q.isBlank()) return Outcome.fail("Search ${app.label} for what?")
+    Intents.searchIn(app.pkg, q)?.let { if (phone.start(it)) return Outcome.done("Searching $q", app.label) }
+    into(app)?.let { return it }
+    return if (inAppSearch(q)) Outcome.done("Searching $q", app.label) else Outcome.done("Opened ${app.label}", "Couldn't find its search box.")
+}
+
 /** "Refresh", "reload the page": the browser's reload, else a pull-down from the top like a thumb. */
 internal fun Executor.refresh(): Outcome {
     needScreen()?.let { return it }

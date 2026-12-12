@@ -361,7 +361,11 @@ private fun Executor.youtubeNext(forward: Boolean): Outcome {
 
 // ---------------------------------------------------------------- app buttons
 
-private class Btn(val done: String, val labels: List<String>, val ids: List<String>, val already: List<String> = emptyList(), val alreadyText: String = "")
+private class Btn(
+    val done: String, val labels: List<String>, val ids: List<String>, val already: List<String> = emptyList(), val alreadyText: String = "",
+    /** Pressed after the button when the app asks to confirm. */
+    val then: List<String> = emptyList(), val what: String? = null,
+)
 
 private val buttons = mapOf(
     "like" to Btn("Liked", listOf("Like", "Like this video", "Like this post", "Like this reel", "Like this comment", "Like button", "I like this", "Love"),
@@ -379,6 +383,13 @@ private val buttons = mapOf(
     "fullscreen" to Btn("Full screen", listOf("Full screen", "Enter full screen", "Fullscreen", "Exit full screen", "Full Screen"), listOf("fullscreen_button", "full_screen_button", "fullscreen")),
     "captions" to Btn("Captions switched", listOf("Captions", "Turn on captions", "Turn off captions", "Subtitles", "CC", "Closed captions", "Subtitles/closed captions"), listOf("captions_button", "subtitle_button", "cc_button")),
     "repost" to Btn("Reposted", listOf("Repost", "Retweet", "Reshare"), listOf("retweet", "repost_button")),
+    "flipcam" to Btn("Switched camera", listOf("Switch camera", "Flip camera", "Switch to front camera", "Switch to rear camera", "Switch to back camera", "Switch front and back cameras", "Switch lens", "Camera switch"),
+        listOf("camera_switch", "switch_camera", "toggle_camera", "front_back_switcher", "camera_toggle", "switch_camera_button"), what = "switch camera"),
+    "delete" to Btn("Deleted", listOf("Delete", "Move to trash", "Move to bin", "Trash", "Bin", "Delete photo", "Delete video"), listOf("delete", "trash", "delete_button", "trash_button"),
+        then = listOf("Move to trash", "Move to bin", "Delete", "OK", "Allow", "Delete permanently")),
+    "edit" to Btn("Editing", listOf("Edit", "Edit photo", "Edit video", "Crop", "Crop & rotate", "Editor"), listOf("edit", "edit_button", "editor_button")),
+    "wallpaper" to Btn("Wallpaper set", listOf("Set as wallpaper", "Use as wallpaper", "Set as", "Use as", "Wallpaper"), listOf("set_as", "use_as", "wallpaper"),
+        then = listOf("Home screen and lock screen", "Home and lock screens", "Both", "Set wallpaper", "Wallpaper", "Apply", "Done"), what = "set-as-wallpaper"),
     "addlist" to Btn("Added to your playlist", listOf("Add to playlist", "Save to playlist", "Add to library", "Add to Liked Songs", "Add to liked songs", "Save to library", "Save"),
         listOf("add_to_playlist", "save_to_playlist", "add_to_library", "like_button")),
 )
@@ -406,9 +417,11 @@ internal fun Executor.button(key: String, onoff: String?): Outcome {
         phone.doubleTap(s.screenWidth / 2, s.screenHeight * 45 / 100)
         return Outcome.done("Liked")
     }
-    if (n == null) return Outcome.fail("No ${key.replace("skipad", "skip ad")} button here")
+    if (n == null) return Outcome.fail("No ${b.what ?: key.replace("skipad", "skip ad")} button here")
     press(s, n)
     if (key == "unsubscribe" || key == "unfollow") pressLabel(listOf("Unsubscribe", "Unfollow"), 1500)
+    // Some buttons ask once more: "Move to trash?", "Set wallpaper on…".
+    if (b.then.isNotEmpty() && !pressLabel(b.then, 2500) { !it.editable } && key == "wallpaper") return Outcome.done("Pick where to set it")
     return Outcome.done(b.done)
 }
 

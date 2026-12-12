@@ -200,9 +200,11 @@ internal fun Executor.volume(cmd: Command): Outcome {
     val op = cmd.text("op") ?: "up"
     val cur = phone.volume(stream)
     val pct = cmd.num("pct")?.toInt()
+    // "Volume up 3 times": three steps of 10%.
+    val step = pct ?: (10 * (cmd.num("n")?.toInt() ?: 1))
     val target = when (op) {
-        "up" -> cur + (pct ?: 10)
-        "down" -> cur - (pct ?: 10)
+        "up" -> cur + step
+        "down" -> cur - step
         "max" -> 100
         "min" -> 0
         else -> pct ?: 50

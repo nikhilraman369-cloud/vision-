@@ -77,6 +77,20 @@ class CoverageTest {
         reads("search on youtube", Act.SITE_SEARCH)
         reads("turn on wifi and bluetooth", Act.TOGGLE)
         reads("open youtube and search lofi", Act.OPEN_APP, Act.SEARCH)
+        reads("open reels on instagram", Act.TAP)
+        reads("check whatsapp status", Act.TAP)
+        reads("search in settings for battery", Act.SEARCH)
+        reads("switch camera", Act.BUTTON)
+        reads("switch to front camera", Act.SELFIE)
+        reads("delete this photo", Act.BUTTON)
+        reads("set this as wallpaper", Act.BUTTON)
+        reads("volume up 3 times", Act.VOLUME)
+        reads("press the home button", Act.HOME)
+        reads("hold the power button", Act.POWER_MENU)
+        reads("open rahul on whatsapp", Act.OPEN_CHAT)
+        reads("open google maps", Act.OPEN_APP)
+        reads("open youtube music", Act.OPEN_APP)
+        reads("delete instagram", Act.UNINSTALL)
     }
 
     @Test
@@ -172,6 +186,18 @@ class CoverageTest {
         val (p2, x2) = rig { perms -= Perm.WRITE_SETTINGS }
         val r = x2.run("rotate the screen")
         assertEquals("Jarvis can't rotate the screen yet", r.last!!.text, why(p2, r))
+    }
+
+    @Test
+    fun lockedPhoneMessagesThroughTheirNotification() {
+        val (p, x) = rig {
+            locked = true; unlockable = false
+            noticesNow += Notice("a", "com.whatsapp", "Priya", "Where are you?", 3L, isMessage = true, canReply = true)
+        }
+        val r = x.run("whatsapp priya on my way")
+        assertTrue(r.ok, why(p, r))
+        assertTrue(p.did("reply Priya: on my way"), why(p, r))
+        assertTrue(p.starts.isEmpty(), why(p, r))
     }
 
     @Test

@@ -160,6 +160,9 @@ object Vocab {
         "skipad" to listOf("skip ad", "skip ads", "skip the ad", "skip advert", "skip advertisement", "skip this ad"),
         "fullscreen" to listOf("full screen", "fullscreen"), "captions" to listOf("captions", "subtitles", "cc", "closed captions"),
         "repost" to listOf("repost", "retweet"),
+        "flipcam" to listOf("switch camera", "flip camera", "flip the camera", "switch the camera", "change camera", "rotate camera"),
+        "delete" to listOf("delete", "trash"), "edit" to listOf("edit", "crop"),
+        "wallpaper" to listOf("set as wallpaper", "set wallpaper", "make wallpaper", "make it wallpaper", "make it my wallpaper", "use as wallpaper"),
     )
 
     val ai: Map<String, List<String>> = linkedMapOf(

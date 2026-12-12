@@ -201,6 +201,12 @@ internal fun Executor.whatsappSend(c: ContactInfo, text: String, app: String): O
     val wa = installedFirst(if (app == "w4b") listOf(Intents.WHATSAPP_BUSINESS) else listOf(Intents.WHATSAPP, Intents.WHATSAPP_BUSINESS))
         ?: return if (numberOf(c) != null) sms(c, text, confirmFirst = true) else Outcome.fail("WhatsApp isn't installed")
     if (!confirm("WhatsApp to ${c.name}", text)) return Outcome.done("Cancelled")
+    if (phone.locked()) {
+        // Phone in your pocket: answer through their latest notification - no unlocking, nothing on screen.
+        phone.notices().firstOrNull { it.canReply && it.pkg == wa && it.title.contains(c.name, ignoreCase = true) }?.let { n ->
+            if (phone.reply(n, text)) return Outcome.done("Sent to ${c.name}", text)
+        }
+    }
     needScreen()?.let { return it }
     val s = openWhatsAppChat(c, wa, text) ?: return Outcome.fail("Couldn't find ${c.name} on WhatsApp")
     if (notOnWhatsApp(s)) {

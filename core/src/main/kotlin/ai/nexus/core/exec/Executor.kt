@@ -105,7 +105,7 @@ class Executor(val phone: Phone, val brain: Brain, @Volatile var settings: ExecS
         Act.SCROLL -> scroll(cmd)
         Act.SCROLL_EDGE -> scrollEdge(cmd.text("edge") == "top")
         Act.SWIPE -> swipe(cmd.key("dir") ?: "left", (cmd.num("n") ?: 1.0).toInt())
-        Act.TAP -> tap(cmd.text("label") ?: "", soft = cmd.flag("soft"))
+        Act.TAP -> tapIn(cmd)
         Act.TAP_NTH -> tapNth((cmd.num("ord") ?: 1.0).toInt())
         Act.TAP_NUMBER -> tapNumber((cmd.num("n") ?: 1.0).toInt())
         Act.LONG_PRESS -> longPress(cmd.text("label"))
@@ -215,7 +215,7 @@ class Executor(val phone: Phone, val brain: Brain, @Volatile var settings: ExecS
         Act.TRAFFIC -> traffic(cmd)
 
         // Search & answers
-        Act.SEARCH -> search(cmd.text("query") ?: "")
+        Act.SEARCH -> searchIn(cmd)
         Act.GOOGLE -> google(if (cmd.flag("whole")) cmd.heard else cmd.text("query") ?: cmd.heard)
         Act.SITE_SEARCH -> siteSearch(cmd.key("site") ?: "google", cmd.text("query") ?: "")
         Act.OPEN_URL -> openUrl(cmd.key("url") ?: cmd.text("url") ?: "")

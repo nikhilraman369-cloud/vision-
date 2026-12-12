@@ -69,7 +69,7 @@ object Phrasebook {
         }
         act(Act.HOME, "Go to the home screen") {
             say("(go|jump|switch|back|return|take me|get me) [back] to [the] (home|homescreen) [screen|page]")
-            say("go home", "(home|homescreen) [screen|page|button]", "(minimize|minimise) [this|the app|everything|all|it|the screen|app]")
+            say("go home", "(home|homescreen) [screen|page|button]", "(minimize|minimise) [this|the app|everything|all|it|the screen|app]", "(press|tap|hit|click) [the] home (button|key)")
             say("(show|open) [the] (home|homescreen) [screen]", "(home|ghar) (pe|par) (jao|chalo)", "press home")
             ex("go home", "home screen", "go to the home screen", "minimize this", "press home")
         }
@@ -121,7 +121,7 @@ object Phrasebook {
             ex("take a screenshot", "screenshot", "capture the screen", "screenshot lo")
         }
         act(Act.POWER_MENU, "Power menu (restart / switch off)") {
-            say("[show|open] [the] (power menu|power options|power button menu|shutdown menu|power off menu)")
+            say("[show|open] [the] (power menu|power options|power button menu|shutdown menu|power off menu)", "(hold|long press|press and hold) [the] power (button|key)")
             say("(restart|reboot) [the|my] (phone|device|mobile) => power=restart", "reboot => power=restart")
             say("(power off|shut down|switch off|turn off|shutdown) [the|my] (phone|device|mobile) => power=off", "(power off|shut down|shutdown) => power=off", "phone (band karo|band kar do|switch off karo) => power=off")
             ex("power menu", "restart the phone", "switch off the phone")
@@ -176,6 +176,8 @@ object Phrasebook {
             say("(tap|click|press|select|hit|choose|touch|pick) [on] [the] {label} [button|icon|option|tab|link|menu|item|key|switch|checkbox|text]")
             say("{label} (pe|par) (click|tap|touch|press) (karo|kar do)", "{label} (dabao|daba do)")
             say("(open|go to|show) [the|my] {label} => soft=1")
+            say("(open|go to|check|see|view|tap|click) [the|my] {label} (on|in|inside) [the|my] {app} [app] => prio=0.2", "(open|go to|show|check|see|view) [the|my] {app} {label}")
+            ex("open Reels on Instagram", "check WhatsApp status", "open a new tab in Chrome")
             ex("tap Settings", "click on the send button", "press OK", "select Downloads", "tap on Allow", "Subscribe pe click karo",
                 "tap Next", "click Login", "open my profile")
             tip("Say the words you see on the button. Jarvis finds it, even if it has to scroll.")
@@ -247,6 +249,7 @@ object Phrasebook {
         }
         act(Act.ZOOM, "Zoom in or out") {
             say("zoom in [more|a bit] => dir=in", "zoom out [more|a bit] => dir=out", "(make it|make the photo|enlarge) bigger => dir=in")
+            say("zoom (in|into) (on|into) [the|this] (photo|picture|image|map|page|screen|pic) => dir=in", "zoom out (of|on|from) [the|this] (photo|picture|image|map|page|screen|pic) => dir=out")
             ex("zoom in", "zoom out")
         }
         act(Act.REFRESH, "Refresh the page") {
@@ -271,6 +274,7 @@ object Phrasebook {
             say("{btn} [to] [this|it|that|the] [post|video|reel|photo|picture|song|track|channel|account|page|profile|tweet|link|file|comment|story|creator|guy|person|one|ad]")
             say("(tap|press|hit|click) [the] {btn} [button|icon]", "{btn} (karo|kar do)", "(turn|switch) {onoff} [the] {btn}", "(go|enter|make it|switch to|exit|leave) {btn}")
             say("(add|save) (this|it|the|that) [song|track|video|one|reel|post] to [my|the|a] (playlist|library|liked songs|favourites|favorites|watch later|saved) => btn=addlist")
+            say("(switch|change|flip) to [the] (back|rear|main) camera => btn=flipcam", "(set|use) (this|it|the photo|this photo|this picture|the picture) as [my|the] wallpaper => btn=wallpaper")
             ex("like this video", "subscribe", "follow this account", "save this post", "skip ad", "full screen", "download this video",
                 "turn on captions", "like", "subscribe to this channel")
         }
@@ -524,6 +528,7 @@ object Phrasebook {
             say("(max|maximum|full|highest|loudest) [{stream}] (volume|sound) => op=max", "(min|minimum|lowest|zero) [{stream}] (volume|sound) => op=min")
             say("[{stream}] volume [to] (min|minimum|lowest|zero) => op=min", "[set|put|turn] [the] [{stream}] volume (to|at) (min|minimum|lowest|zero) => op=min", "(half|medium) volume => op=set,pct=50")
             say("(turn|bring|put|take) [the] [{stream}] (volume|sound) down [a bit|a little|a little bit|slightly|some|thoda|a notch] => op=down", "(turn|bring|put|take) [the] [{stream}] (volume|sound) up [a bit|a little|a little bit|slightly|some|thoda|a notch] => op=up")
+            say("[{stream}] (volume|sound) (up|louder) {n} (times|steps|notches) => op=up", "[{stream}] (volume|sound) (down|lower) {n} (times|steps|notches) => op=down")
             say("[{stream}] (volume|sound) down (a bit|a little|a little bit|slightly|thoda|a notch) => op=down", "[{stream}] (volume|sound) up (a bit|a little|a little bit|slightly|thoda|a notch) => op=up", "[{stream}] volume (to|at) {pct} => op=set")
             ex("volume up", "turn up the volume", "increase volume by 20 percent", "set volume to 50", "volume 70 percent", "lower the volume", "max volume",
                 "ring volume 80 percent", "alarm volume to max", "louder", "awaaz badhao", "volume down", "set the media volume to 30", "quieter")
@@ -545,6 +550,7 @@ object Phrasebook {
         }
         act(Act.SELFIE, "Take a selfie") {
             say("(take|click|capture|snap|shoot) [a|an|one] selfie", "selfie [lo|le lo|khicho|click karo|lelo]", "(open|start|use) [the] (front|selfie) camera => shoot=0")
+            say("(switch|change|flip|go) to [the] (front|selfie) camera => shoot=0")
             ex("take a selfie", "selfie lo", "open the front camera", "selfie")
         }
         act(Act.VIDEO, "Record a video") {
@@ -743,7 +749,8 @@ object Phrasebook {
         // ============================================================== SEARCH & ANSWERS
         act(Act.SEARCH, "Search (in the app you're in)") {
             say("(search|search for|look for|find|hunt for) {query}", "{query} (search karo|search kar do|dhundo|dhoondo|khojo|dhundho|find karo)", "search (karo|kar do) {query}")
-            ex("search for best phones under 20000", "search lofi music", "find Rahul", "look for pizza", "laptop bags search karo")
+            say("(search|look) (in|on|inside) [the] {app} [app] for {query} => prio=-0.2", "(search for|search|find|look for) {query} (in|on|inside) [the] {app} [app] => prio=-0.2")
+            ex("search for best phones under 20000", "search lofi music", "find Rahul", "look for pizza", "laptop bags search karo", "search in Settings for battery")
             tip("Inside an app (YouTube, Amazon, WhatsApp…) it uses that app's search. On the home screen it searches Google.")
         }
         act(Act.GOOGLE, "Google it / ask a question") {
