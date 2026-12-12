@@ -329,6 +329,9 @@ class PhrasebookExport {
             put("categories", cats)
             put("words", words)
             put("hinglish", JsonArray(hinglish.sorted().map { JsonPrimitive(it) }))
+            // For tidying the patterns in the book: misheard spellings to leave out, and how words are written.
+            put("avoid", JsonArray(avoid.sorted().map { JsonPrimitive(it) }))
+            put("display", buildJsonObject { display.toSortedMap().forEach { (k, v) -> put(k, v) } })
         }
         val out = File("build/phrasebook.json")
         out.writeText(Json { prettyPrint = true }.encodeToString(kotlinx.serialization.json.JsonObject.serializer(), root))
