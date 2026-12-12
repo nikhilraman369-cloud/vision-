@@ -1,0 +1,408 @@
+package ai.nexus.core.exec
+
+import ai.nexus.core.command.Act
+import ai.nexus.core.command.Brain
+import ai.nexus.core.command.Command
+import ai.nexus.core.command.ContactInfo
+import ai.nexus.core.command.Plan
+import ai.nexus.core.screen.ScreenSnapshot
+import ai.nexus.core.screen.UiNode
+import ai.nexus.core.text.Calc
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+/** What happened, in a few words for the screen. Jarvis never speaks; this is all the user sees. */
+data class Outcome(
+    val ok: Boolean,
+    val text: String,
+    val detail: String? = null,
+    /** An answer to read (time, maths, battery…), so the card stays up a little longer. */
+    val answer: Boolean = false,
+    val openGuide: Boolean = false,
+    val undo: (() -> Outcome)? = null,
+) {
+    companion object {
+        fun done(text: String, detail: String? = null, undo: (() -> Outcome)? = null) = Outcome(true, text, detail, undo = undo)
+        fun answer(text: String, detail: String? = null) = Outcome(true, text, detail, answer = true)
+        fun fail(text: String, detail: String? = null) = Outcome(false, text, detail)
+    }
+}
+
+data class Step(val command: Command, val outcome: Outcome)
+
+/** Everything one utterance led to. */
+data class Report(val heard: String, val steps: List<Step>) {
+    val ok: Boolean get() = steps.isNotEmpty() && steps.all { it.outcome.ok }
+    val last: Outcome? get() = steps.lastOrNull()?.outcome
+}
+
+data class ExecSettings(
+    /** Seconds to show "Sending… tap to cancel" before messages and calls go out (0 = straight away). */
+    val confirmSeconds: Int = 3,
+    /** "whatsapp" or "sms": where "message Rahul …" goes when no app is named. */
+    val messagingApp: String = "whatsapp",
+    /** Package for "play …" when no app is named; null picks the first music app installed. */
+    val musicApp: String? = null,
+    /** After sending a message from somewhere else, go back to the app you were in. */
+    val returnAfterSend: Boolean = true,
+)
+
+/**
+ * Runs understood commands on the phone. One place per [Act]; flows that need the screen look at it, act, and check
+ * that it worked. Nothing here talks: results come back as [Outcome]s for the screen and haptics.
+ */
+class Executor(val phone: Phone, val brain: Brain, @Volatile var settings: ExecSettings = ExecSettings()) {
+    private var lastPlan: Plan? = null
+    private var lastUndo: (() -> Outcome)? = null
+
+    /** The app in front when the current command started: "close this", "search for…", "back to where I was". */
+    internal var startApp: String? = null
+
+    /** What "show numbers" put on screen, so "tap 5" hits the same thing the user saw. */
+    internal var numbered: List<UiNode> = emptyList()
+
+    fun run(heard: String): Report = run(brain.understand(heard))
+
+    fun run(plan: Plan): Report {
+        if (plan.isEmpty) return Report(plan.heard, listOf(Step(Command(Act.ANYTHING, heard = plan.heard), Outcome.fail("Didn't hear anything", "Tap and speak, then tap again."))))
+        val steps = ArrayList<Step>()
+        startApp = phone.foreground()
+        for ((i, cmd) in plan.commands.withIndex()) {
+            if (phone.cancelled()) { steps += Step(cmd, Outcome.fail("Stopped")); break }
+            if (i > 0) settle(450)
+            val out = try { execute(cmd) } catch (e: Exception) { Outcome.fail("Couldn't finish that", e.message?.take(120)) }
+            steps += Step(cmd, out)
+            if (out.undo != null) lastUndo = out.undo
+            if (!out.ok) break
+        }
+        if (plan.commands.none { it.act in setOf(Act.AGAIN, Act.UNDO, Act.CANCEL, Act.HELP) }) lastPlan = plan
+        return Report(plan.heard, steps)
+    }
+
+    fun execute(cmd: Command): Outcome = when (cmd.act) {
+        // Apps & navigation
+        Act.OPEN_APP -> openApp(cmd)
+        Act.CLOSE_APP -> closeApp(cmd.value("app")?.app?.pkg ?: cmd.key("app"), cmd.value("app")?.app?.label)
+        Act.CLOSE_CURRENT -> closeCurrent()
+        Act.CLOSE_ALL -> closeAll()
+        Act.HOME -> globalDone(Global.HOME, "Home")
+        Act.BACK -> back((cmd.num("n") ?: 1.0).toInt())
+        Act.RECENTS -> globalDone(Global.RECENTS, "Recent apps")
+        Act.LAST_APP -> lastApp()
+        Act.NOTIFICATIONS -> globalDone(Global.NOTIFICATIONS, "Notifications")
+        Act.QUICK_SETTINGS -> globalDone(Global.QUICK_SETTINGS, "Quick settings")
+        Act.CLOSE_PANEL -> closePanel()
+        Act.CLEAR_NOTIFICATIONS -> clearNotifications()
+        Act.LOCK -> globalDone(Global.LOCK, "Locked")
+        Act.SCREENSHOT -> screenshot()
+        Act.POWER_MENU -> powerMenu(cmd.text("power"))
+        Act.SPLIT_SCREEN -> globalDone(Global.SPLIT_SCREEN, "Split screen")
+        Act.APP_INFO -> appInfo(cmd)
+        Act.UNINSTALL -> uninstall(cmd)
+
+        // Touch & typing
+        Act.SCROLL -> scroll(cmd)
+        Act.SCROLL_EDGE -> scrollEdge(cmd.text("edge") == "top")
+        Act.SWIPE -> swipe(cmd.key("dir") ?: "left", (cmd.num("n") ?: 1.0).toInt())
+        Act.TAP -> tap(cmd.text("label") ?: "", soft = cmd.flag("soft"))
+        Act.TAP_NTH -> tapNth((cmd.num("ord") ?: 1.0).toInt())
+        Act.TAP_NUMBER -> tapNumber((cmd.num("n") ?: 1.0).toInt())
+        Act.LONG_PRESS -> longPress(cmd.text("label"))
+        Act.DOUBLE_TAP -> doubleTap(cmd.text("label"))
+        Act.SHOW_NUMBERS -> showNumbers()
+        Act.HIDE_NUMBERS -> { phone.hideNumbers(); Outcome.done("Numbers hidden") }
+        Act.TYPE -> type(cmd.text("text") ?: "")
+        Act.CLEAR_TEXT -> clearText()
+        Act.DELETE_WORD -> deleteLast(cmd.text("unit") == "char", (cmd.num("n") ?: 1.0).toInt())
+        Act.SELECT_ALL -> textOp(TextOp.SELECT_ALL, "Selected all")
+        Act.COPY -> copy(cmd)
+        Act.PASTE -> textOp(TextOp.PASTE, "Pasted")
+        Act.CUT -> cut()
+        Act.ENTER -> enter()
+        Act.SEND_NOW -> sendNow()
+        Act.ZOOM -> zoom(cmd.text("dir") != "out")
+        Act.TOGGLE_LABEL -> toggleLabel(cmd.text("label") ?: "", cmd.key("onoff"))
+        Act.NEXT_ITEM -> nextItem(cmd.heard, forward = true)
+        Act.PREV_ITEM -> nextItem(cmd.heard, forward = false)
+        Act.BUTTON -> button(cmd.key("btn") ?: "like", cmd.key("onoff"))
+        Act.COMMENT -> comment(cmd.text("text") ?: "")
+
+        // Calls
+        Act.CALL -> call(cmd, speaker = false)
+        Act.CALL_SPEAKER -> call(cmd, speaker = true)
+        Act.WA_CALL -> whatsappCall(cmd, video = false)
+        Act.VIDEO_CALL -> whatsappCall(cmd, video = true)
+        Act.REDIAL -> callLast(incoming = false)
+        Act.CALL_BACK -> callLast(incoming = true)
+        Act.ANSWER -> answer()
+        Act.REJECT -> reject()
+        Act.HANG_UP -> hangUp()
+        Act.SPEAKER -> speaker(cmd.key("onoff") != "off")
+        Act.MIC -> mic(cmd.key("onoff") != "off")
+        Act.DIALER -> started(Intents.dial(), "Dial pad")
+        Act.CALL_LOG -> started(Intents.callLog(), "Call history")
+
+        // Messages
+        Act.MESSAGE -> message(cmd)
+        Act.OPEN_CHAT -> openChat(cmd)
+        Act.REPLY -> reply(cmd.text("text") ?: "", null)
+        Act.REPLY_TO -> reply(cmd.text("text") ?: "", cmd)
+        Act.SEND_PHOTO -> sendPhoto(cmd)
+        Act.SEND_LOCATION -> sendLocation(cmd)
+        Act.EMAIL -> email(cmd)
+        Act.SHOW_MESSAGES -> showMessages(cmd)
+
+        // Music & video
+        Act.PLAY -> play(cmd)
+        Act.RESUME -> resume()
+        Act.PAUSE -> pause()
+        Act.STOP -> stop()
+        Act.NEXT -> nextContext(true)
+        Act.PREVIOUS -> nextContext(false)
+        Act.NEXT_TRACK -> track(next = true)
+        Act.PREV_TRACK -> track(next = false)
+        Act.RESTART_TRACK -> restartTrack()
+        Act.SEEK_FWD -> seek(cmd, forward = true)
+        Act.SEEK_BACK -> seek(cmd, forward = false)
+        Act.SHUFFLE -> shuffle(cmd.key("onoff") != "off")
+        Act.REPEAT -> repeat(if (cmd.key("onoff") == "off") "off" else cmd.text("mode") ?: "one")
+        Act.NOW_PLAYING -> nowPlaying(cmd)
+        Act.VOLUME -> volume(cmd)
+        Act.MUTE -> mute(true)
+        Act.UNMUTE -> mute(false)
+
+        // Camera & photos
+        Act.PHOTO -> photo(front = false, shoot = true)
+        Act.SELFIE -> photo(front = true, shoot = cmd.text("shoot") != "0")
+        Act.VIDEO -> video()
+        Act.SCREEN_RECORD -> screenRecord(cmd.key("onoff") != "off")
+        Act.SCAN -> scan()
+        Act.PHOTOS -> openRole("gallery", "Photos", listOf("com.google.android.apps.photos"))
+        Act.LAST_PHOTO -> lastPhoto(cmd.text("media") ?: "photo")
+
+        // Settings & toggles
+        Act.TOGGLE -> toggle(cmd)
+        Act.RINGER -> ringer(cmd.key("ringer") ?: "normal")
+        Act.BRIGHTNESS -> brightness(cmd)
+        Act.SCREEN_TIMEOUT -> screenTimeout(cmd.value("dur")?.seconds ?: 30)
+        Act.SETTINGS_PAGE -> settingsPage(cmd.key("page") ?: "system")
+        Act.CONNECT_BT -> connectBluetooth(cmd.text("label") ?: "", cmd.key("onoff") == "off")
+        Act.CONNECT_WIFI -> connectWifi(cmd.text("label") ?: "")
+
+        // Alarms, timers & reminders
+        Act.ALARM -> alarm(cmd)
+        Act.TIMER -> timer(cmd)
+        Act.STOPWATCH -> stopwatch(cmd.text("op") == "stop")
+        Act.SHOW_ALARMS -> started(IntentSpec(Intents.SHOW_ALARMS), "Your alarms")
+        Act.SHOW_TIMERS -> started(IntentSpec(Intents.SHOW_TIMERS), "Your timers")
+        Act.DISMISS_ALARM -> dismissAlarm(cmd)
+        Act.SNOOZE -> snooze(cmd)
+        Act.CANCEL_TIMER -> cancelTimer()
+        Act.REMINDER -> reminder(cmd)
+        Act.EVENT -> event(cmd)
+        Act.CALENDAR -> calendar(cmd)
+
+        // Maps & travel
+        Act.NAVIGATE -> navigate(cmd)
+        Act.MAP_SEARCH -> started(Intents.mapSearch(cmd.text("place") ?: ""), "Showing ${cmd.text("place")}")
+        Act.NEARBY -> started(Intents.mapSearch((cmd.text("place") ?: "") + " near me"), "${cap(cmd.text("place") ?: "Places")} near you")
+        Act.WHERE_AM_I -> whereAmI()
+        Act.CAB -> cab(cmd)
+        Act.TRAFFIC -> traffic(cmd)
+
+        // Search & answers
+        Act.SEARCH -> search(cmd.text("query") ?: "")
+        Act.GOOGLE -> google(if (cmd.flag("whole")) cmd.heard else cmd.text("query") ?: cmd.heard)
+        Act.SITE_SEARCH -> siteSearch(cmd.key("site") ?: "google", cmd.text("query") ?: "")
+        Act.OPEN_URL -> openUrl(cmd.key("url") ?: cmd.text("url") ?: "")
+        Act.TRANSLATE -> translate(cmd.text("text") ?: "", cmd.key("lang") ?: "hi")
+        Act.CALC -> calc(cmd)
+        Act.WEATHER -> weather(cmd)
+        Act.NEWS -> news(cmd.text("query"))
+        Act.DEFINE -> define(cmd.text("query") ?: "")
+        Act.ASK_AI -> askAi(cmd.key("ai") ?: "chatgpt", cmd.text("query") ?: "")
+
+        // Notes & sharing
+        Act.NOTE -> note(cmd)
+        Act.SHOW_NOTES -> openRole("notes", "Notes", listOf(Intents.KEEP))
+        Act.DOWNLOADS -> started(IntentSpec(Intents.VIEW_DOWNLOADS), "Downloads")
+        Act.SHARE -> share(cmd)
+
+        // Quick info
+        Act.TIME -> Outcome.answer(phone.now().format(DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)), phone.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.ENGLISH)))
+        Act.DATE -> Outcome.answer(phone.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", Locale.ENGLISH)))
+        Act.BATTERY -> battery()
+
+        // Jarvis itself
+        Act.CANCEL -> Outcome.done("Cancelled")
+        Act.HELP -> Outcome(true, "Here's what you can say", openGuide = true)
+        Act.AGAIN -> again()
+        Act.UNDO -> undo()
+        Act.REFUSE -> Outcome.fail("Money stays with you", "Jarvis never touches payments, banking, passwords or OTPs.")
+        Act.ANYTHING -> anything(cmd.text("query") ?: cmd.heard)
+    }
+
+    // ================================================================== shared helpers
+
+    internal fun cap(s: String) = s.replaceFirstChar { it.uppercase() }
+
+    internal fun settle(ms: Long = 350) = phone.sleep(ms)
+
+    /** Polls the screen until [cond] holds or [ms] pass. */
+    internal fun waitFor(ms: Long, cond: (ScreenSnapshot) -> Boolean): ScreenSnapshot? {
+        val step = 150L
+        var waited = 0L
+        while (true) {
+            if (phone.cancelled()) return null
+            val s = phone.screen()
+            if (s != null && cond(s)) return s
+            if (waited >= ms) return null
+            phone.sleep(step)
+            waited += step
+        }
+    }
+
+    internal fun waitApp(pkg: String, ms: Long = 6000, also: (ScreenSnapshot) -> Boolean = { true }): ScreenSnapshot? =
+        waitFor(ms) { it.packageName == pkg && also(it) }
+
+    /** Null when the screen can be used; otherwise why not. Unlocks first when the phone allows it. */
+    internal fun needScreen(): Outcome? {
+        if (phone.locked() && !phone.unlock()) return Outcome.fail("Unlock your phone first", "Tip: Smart Lock with your earbuds keeps it unlocked in your pocket.")
+        if (phone.screen() == null) return Outcome.fail("Jarvis can't see the screen", "Turn on Jarvis in Settings → Accessibility.")
+        return null
+    }
+
+    /** Null when Jarvis may touch the app in front; refuses inside banking and payment apps. */
+    internal fun safeHere(): Outcome? =
+        if (Find.isMoneyApp(phone.foreground())) Outcome.fail("Not in this app", "Jarvis never taps or types in banking and payment apps.") else null
+
+    internal fun screen(): ScreenSnapshot? = phone.screen()
+
+    internal fun confirm(title: String, detail: String?): Boolean =
+        settings.confirmSeconds <= 0 || phone.confirm(title, detail, settings.confirmSeconds)
+
+    internal fun press(s: ScreenSnapshot, n: UiNode): Boolean {
+        val t = Find.target(s, n)
+        return if (t.clickable) phone.click(t) || phone.tap(t.bounds.centerX, t.bounds.centerY) else phone.tap(n.bounds.centerX, n.bounds.centerY)
+    }
+
+    /** Taps the first of [labels] that appears within [ms]. */
+    internal fun pressLabel(labels: List<String>, ms: Long = 2500, accept: (UiNode) -> Boolean = { true }): Boolean {
+        var hit: UiNode? = null
+        val s = waitFor(ms) { sc -> Find.byLabels(sc, labels, accept).also { hit = it } != null } ?: return false
+        return press(s, hit!!)
+    }
+
+    internal fun started(spec: IntentSpec, text: String, detail: String? = null): Outcome =
+        if (phone.start(spec)) Outcome.done(text, detail) else Outcome.fail("Couldn't open that", spec.toString())
+
+    internal fun startFirst(specs: List<IntentSpec>): Boolean = specs.any { phone.canStart(it) && phone.start(it) } || specs.any { phone.start(it) }
+
+    internal fun globalDone(g: Global, text: String): Outcome = if (phone.global(g)) Outcome.done(text) else Outcome.fail("Couldn't do that", "Turn on Jarvis in Settings → Accessibility.")
+
+    /** Goes back to the app the user was in before a flow took over the screen. */
+    internal fun backToStart() {
+        if (!settings.returnAfterSend) return
+        val start = startApp ?: return
+        if (start == Intents.JARVIS || start == phone.foreground()) return
+        if (phone.isLauncher(start)) phone.global(Global.HOME) else phone.openApp(start)
+    }
+
+    internal fun installedFirst(pkgs: List<String>): String? = pkgs.firstOrNull { phone.installed(it) }
+
+    internal fun appLabel(pkg: String): String = brain.directory.app(pkg)?.label ?: pkg.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+
+    // ---------------------------------------------------------------- people
+
+    enum class Need { CALL, SMS, WHATSAPP, EMAIL, ANY }
+
+    /** The person a command names, settling ties between namesakes by how often you talk to them, then by asking. */
+    internal fun person(cmd: Command, need: Need): ContactInfo? {
+        val v = cmd.value("contact") ?: return null
+        val best = v.contact ?: return ContactInfo(v.raw)
+        if (v.words.isEmpty()) return best
+        val all = brain.directory.findContacts(v.words)
+        val top = all.firstOrNull()?.second ?: return best
+        var ties = all.filter { it.second >= top - 0.02 }.map { it.first }
+        if (ties.size <= 1) return best
+        val able = ties.filter { c ->
+            when (need) {
+                Need.CALL, Need.SMS -> c.numbers.isNotEmpty()
+                Need.WHATSAPP -> c.whatsapp != null || c.numbers.isNotEmpty()
+                Need.EMAIL -> c.email != null
+                Need.ANY -> true
+            }
+        }
+        if (able.size == 1) return able[0]
+        if (able.isNotEmpty()) ties = able
+        if (need == Need.WHATSAPP) ties.filter { it.whatsapp != null }.takeIf { it.size == 1 }?.let { return it[0] }
+        ties.firstOrNull { it.starred }?.takeIf { s -> ties.count { it.starred } == 1 }?.let { return it }
+        val scored = ties.map { it to phone.affinity(it.numbers) }.sortedByDescending { it.second }
+        if (scored[0].second > 0 && scored[0].second >= 2 * scored.getOrNull(1)?.second.let { it ?: 0 }) return scored[0].first
+        val pick = phone.choose("Which ${v.raw}?", ties.map { it.name }.take(4))
+        return ties.getOrNull(pick ?: 0) ?: best
+    }
+
+    internal fun firstName(c: ContactInfo) = c.name
+
+    // ================================================================== meta
+
+    private fun again(): Outcome {
+        val p = lastPlan ?: return Outcome.fail("Nothing to repeat yet")
+        val r = run(p)
+        lastPlan = p
+        return r.last ?: Outcome.fail("Nothing to repeat yet")
+    }
+
+    private fun undo(): Outcome {
+        val u = lastUndo ?: return Outcome.fail("Nothing to undo", "Undo works for toggles, volume, brightness, alarms and the ringer.")
+        lastUndo = null
+        return u()
+    }
+
+    private fun calc(cmd: Command): Outcome {
+        val r: Calc.Result = cmd.value("math")?.calc ?: return google(cmd.heard)
+        return Outcome.answer("${r.shown} = ${r.answer}")
+    }
+
+    private fun battery(): Outcome {
+        val b = phone.battery()
+        val detail = when {
+            b.charging && b.minutesToFull != null && b.minutesToFull > 0 -> "Charging · full in about ${duration(b.minutesToFull * 60L)}"
+            b.charging -> "Charging"
+            b.percent <= 15 -> "Low: plug in soon"
+            else -> null
+        }
+        return Outcome.answer("Battery ${b.percent}%", detail)
+    }
+
+    internal fun duration(seconds: Long): String {
+        val h = seconds / 3600; val m = (seconds % 3600) / 60; val s = seconds % 60
+        return listOfNotNull(
+            if (h > 0) "$h hour" + (if (h > 1) "s" else "") else null,
+            if (m > 0) "$m minute" + (if (m > 1) "s" else "") else null,
+            if (s > 0 && h == 0L) "$s second" + (if (s > 1) "s" else "") else null,
+        ).joinToString(" ").ifEmpty { "0 seconds" }
+    }
+
+    /**
+     * Nothing in the phrasebook fit. Never shrug: tap it if it's on screen, open it if it's an app or a settings page,
+     * otherwise search it.
+     */
+    private fun anything(q: String): Outcome {
+        val query = q.trim()
+        if (query.isEmpty()) return Outcome.fail("Didn't hear anything")
+        val s = phone.screen()
+        if (s != null && !phone.locked() && safeHere() == null) {
+            Find.best(s, query, min = 0.9) { !it.password && !Find.isMoneyButton(it) }?.let { n ->
+                if (press(s, n)) return Outcome.done("Tapped ${Find.names(n).firstOrNull() ?: query}")
+            }
+        }
+        val words = ai.nexus.core.text.Words.normalize(query).map { it.w }
+        brain.directory.findApp(words)?.let { (app, conf) ->
+            if (conf >= 0.75 && phone.openApp(app.pkg)) return Outcome.done("Opened ${app.label}")
+        }
+        ai.nexus.core.command.Vocab.lookup(ai.nexus.core.command.Kind.PAGE, words)?.let { page -> return settingsPage(page) }
+        return google(query)
+    }
+}

@@ -20,7 +20,7 @@ data class Bounds(val left: Int, val top: Int, val right: Int, val bottom: Int) 
 /**
  * Platform-independent view of one accessibility node. The Android layer
  * converts AccessibilityNodeInfo trees into this shape; everything above it
- * (finders, classifiers, the agent and the LLM prompt) works on UiNode only.
+ * (finding buttons, the executor's flows, the tests) works on UiNode only.
  *
  * [id] is unique inside one [ScreenSnapshot] and lets the device layer map
  * a node back to the live platform object to act on it.
@@ -44,6 +44,10 @@ data class UiNode(
     val focused: Boolean = false,
     val enabled: Boolean = true,
     val visible: Boolean = true,
+    /** Password boxes are never typed into or read. */
+    val password: Boolean = false,
+    /** The state the app announces, e.g. "On", "Off", "Connected" (Android's stateDescription). */
+    val state: String? = null,
     val children: List<UiNode> = emptyList(),
 ) {
     /** Short resource name, e.g. "like_button" for "com.app:id/like_button". */

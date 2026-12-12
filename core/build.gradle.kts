@@ -17,9 +17,7 @@ kotlin {
 dependencies {
     api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
     api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
-    // Official Anthropic SDK (Java SDK, used from Kotlin).
-    api("com.anthropic:anthropic-java:3.3.0")
-    // Double Metaphone phonetic encoder for the fuzzy "Hey Nexus" matcher (free, offline).
+    // Double Metaphone: matches app and contact names that were heard slightly wrong (free, offline).
     api("commons-codec:commons-codec:1.17.0")
 
     testImplementation(kotlin("test"))
@@ -28,6 +26,6 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
-    // Optional: render voice samples through Jarvis's voice chain (see JarvisFxTest).
-    listOf("jarvisfx.in", "jarvisfx.out").forEach { k -> System.getProperty(k)?.let { systemProperty(k, it) } }
+    // Optional: write the phrasebook as JSON for the PDF generator (see PhrasebookExportTest).
+    System.getProperty("phrasebook.out")?.let { systemProperty("phrasebook.out", it) }
 }
