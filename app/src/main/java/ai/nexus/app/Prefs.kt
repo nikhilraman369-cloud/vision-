@@ -46,6 +46,8 @@ class Prefs(context: Context) {
     var messagingApp: String get() = str("msg_app", "whatsapp") ?: "whatsapp"; set(v) = setStr("msg_app", v)
     var musicApp: String? get() = str("music_app", null); set(v) = setStr("music_app", v)
     var returnAfterSend: Boolean get() = bool("return_after", true); set(v) = setBool("return_after", v)
+    /** Sends, songs and switches happen behind a still picture of your screen, then you're back where you were. */
+    var background: Boolean get() = bool("background", true); set(v) = setBool("background", v)
 
     // ---------------------------------------------------------------- listening
     /** "auto" (earbuds mic when the phone is locked, dark or in your pocket), "always" or "never". */

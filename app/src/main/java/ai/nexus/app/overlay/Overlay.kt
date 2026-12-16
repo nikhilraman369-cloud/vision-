@@ -253,6 +253,76 @@ class Overlay(private val service: JarvisAccessibility) {
         if (Looper.myLooper() != Looper.getMainLooper()) Thread.sleep(90)
     }
 
+    // ---------------------------------------------------------------- working in the background
+
+    private var cover: android.widget.ImageView? = null
+    private var coverBuffer: android.hardware.HardwareBuffer? = null
+
+    /**
+     * Freezes what you see: takes a picture of the screen and lays it over everything, so Jarvis can open WhatsApp,
+     * flip a Quick Settings tile or start a song underneath without anything moving in front of you. The card and the
+     * bubble stay on top. Touches pass through the picture. Call off the main thread; returns once the cover is up.
+     */
+    fun coverScreen(): Boolean {
+        if (Build.VERSION.SDK_INT < 30 || Looper.myLooper() == Looper.getMainLooper()) return false
+        val shot = CountDownLatch(1)
+        var bitmap: android.graphics.Bitmap? = null
+        runCatching {
+            service.takeScreenshot(android.view.Display.DEFAULT_DISPLAY, { r -> r.run() }, object : android.accessibilityservice.AccessibilityService.TakeScreenshotCallback {
+                override fun onSuccess(result: android.accessibilityservice.AccessibilityService.ScreenshotResult) {
+                    coverBuffer = result.hardwareBuffer
+                    bitmap = android.graphics.Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)
+                    shot.countDown()
+                }
+                override fun onFailure(errorCode: Int) { shot.countDown() }
+            })
+        }.onFailure { shot.countDown() }
+        shot.await(700, TimeUnit.MILLISECONDS)
+        val pic = bitmap
+        var ok = false
+        onMain {
+            runCatching {
+                val v = android.widget.ImageView(service).apply {
+                    scaleType = android.widget.ImageView.ScaleType.FIT_XY
+                    // A private screen (banking, DRM) can't be pictured: a calm black veil stands in for it.
+                    if (pic != null) setImageBitmap(pic) else setBackgroundColor(0xF2000000.toInt())
+                }
+                val size = if (Build.VERSION.SDK_INT >= 30) wm.maximumWindowMetrics.bounds else android.graphics.Rect(0, 0, service.resources.displayMetrics.widthPixels, service.resources.displayMetrics.heightPixels)
+                val lp = params(size.width(), size.height()).apply {
+                    gravity = Gravity.TOP or Gravity.START
+                    flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                    if (Build.VERSION.SDK_INT >= 30) fitInsetsTypes = 0
+                }
+                wm.addView(v, lp)
+                cover = v
+                // Keep the card and the bubble above the picture.
+                if (cardAdded) { wm.removeViewImmediate(card); wm.addView(card, cardLp) }
+                if (bubbleAdded) { wm.removeViewImmediate(bubble); wm.addView(bubble, bubbleLp) }
+                ok = true
+            }
+        }
+        if (!ok) releaseCover()
+        Thread.sleep(60)
+        return ok
+    }
+
+    /** Lifts the cover with a short fade, showing the app you were in again. */
+    fun uncoverScreen() {
+        onMain {
+            val v = cover ?: return@onMain
+            cover = null
+            v.animate().alpha(0f).setDuration(220).withEndAction {
+                runCatching { wm.removeViewImmediate(v) }
+                releaseCover()
+            }.start()
+        }
+    }
+
+    private fun releaseCover() {
+        runCatching { coverBuffer?.close() }
+        coverBuffer = null
+    }
+
     private fun onMain(f: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) { f(); return }
         val latch = CountDownLatch(1)
@@ -283,7 +353,7 @@ class Overlay(private val service: JarvisAccessibility) {
         private val d = ctx.resources.displayMetrics.density
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Theme.ACCENT }
         private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xCC00131A.toInt(); style = Paint.Style.STROKE; strokeWidth = 1.5f * ctx.resources.displayMetrics.density }
-        private val box = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x553DDCFF; style = Paint.Style.STROKE; strokeWidth = 1.2f * ctx.resources.displayMetrics.density }
+        private val box = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x669A8CFF; style = Paint.Style.STROKE; strokeWidth = 1.2f * ctx.resources.displayMetrics.density }
         private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Theme.ON_ACCENT; textSize = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 12.5f, ctx.resources.displayMetrics); typeface = Theme.bold; textAlign = Paint.Align.CENTER }
         private val loc = IntArray(2)
 

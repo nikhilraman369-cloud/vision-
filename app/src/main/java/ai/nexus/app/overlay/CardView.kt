@@ -52,7 +52,7 @@ class CardView(ctx: Context, private val session: Session) : FrameLayout(ctx) {
         box.addView(chips, Theme.lp(t = ctx.dp(12)))
         addView(box)
         addView(timer, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(3), Gravity.BOTTOM).apply { setMargins(ctx.dp(20), 0, ctx.dp(20), ctx.dp(1)) })
-        background = Theme.rounded(Theme.CARD_GLASS, ctx.dp(24).toFloat(), ctx.dp(1), 0x2E3DDCFF)
+        background = Theme.island(ctx.dp(28).toFloat(), ctx.dp(1).toFloat())
         elevation = ctx.dp(14).toFloat()
         clipToOutline = true
         setOnClickListener {

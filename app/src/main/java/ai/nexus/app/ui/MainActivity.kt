@@ -567,7 +567,7 @@ class MainActivity : Activity() {
     private fun catColor(c: Cat): Int = when (c) {
         Cat.APPS -> 0xFF3DDCFF; Cat.SCREEN -> 0xFFA594FF; Cat.CALLS -> 0xFF3DEBA0; Cat.MESSAGES -> 0xFF5EB6FF
         Cat.MEDIA -> 0xFFFF7EB3; Cat.CAMERA -> 0xFFFFB067; Cat.SETTINGS -> 0xFF62E3C8; Cat.CLOCK -> 0xFFFFCC5C
-        Cat.MAPS -> 0xFFFF7A6E; Cat.WEB -> 0xFFB7E36A; Cat.TOOLS -> 0xFFE3C493; Cat.INFO -> 0xFFA8B3C2; Cat.META -> 0xFF3DDCFF
+        Cat.MAPS -> 0xFFFF7A6E; Cat.WEB -> 0xFFB7E36A; Cat.TOOLS -> 0xFFE3C493; Cat.INFO -> 0xFFA8B3C2; Cat.META -> 0xFF9A8CFF
     }.toInt()
 
     // ================================================================ settings
@@ -600,6 +600,7 @@ class MainActivity : Activity() {
                 "Calls, messages and other sends wait this long. Tap the bubble to cancel.") { p.confirmSeconds = countdowns[it] },
             pickRow("chat", "Messages go by", listOf("WhatsApp", "SMS"), if (p.messagingApp == "sms") 1 else 0) { p.messagingApp = if (it == 1) "sms" else "whatsapp" },
             musicRow(),
+            toggleRow("shield", "Work in the background", "Messages, songs and switches happen behind a still picture of your screen. You never see WhatsApp or Quick Settings open.", p.background) { p.background = it },
             toggleRow("send", "Come back after sending", "Return to the app you were in after a message goes out.", p.returnAfterSend) { p.returnAfterSend = it },
         ))
 

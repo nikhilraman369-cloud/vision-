@@ -13,22 +13,34 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
 
-/** Jarvis's look in one place: a deep night background, glass surfaces and one electric cyan. */
+/** Jarvis's look in one place: true OLED black, hairline glass, and an iridescent violet-to-cyan light. */
 object Theme {
-    const val BG = 0xFF0B0D12.toInt()
-    const val SURFACE = 0xFF141821.toInt()
-    const val SURFACE_HI = 0xFF1B2130.toInt()
-    const val CARD_GLASS = 0xF2121620.toInt()
-    const val LINE = 0x1FFFFFFF
-    const val TEXT = 0xFFF2F5FA.toInt()
-    const val TEXT_DIM = 0xFF9AA4B2.toInt()
-    const val TEXT_FAINT = 0xFF5F6A7A.toInt()
-    const val ACCENT = 0xFF3DDCFF.toInt()
-    const val ACCENT_DEEP = 0xFF1A8FB3.toInt()
-    const val ON_ACCENT = 0xFF00131A.toInt()
-    const val GOOD = 0xFF3DFFA8.toInt()
-    const val BAD = 0xFFFF5C7A.toInt()
-    const val WARN = 0xFFFFC857.toInt()
+    const val BG = 0xFF000000.toInt()
+    const val SURFACE = 0xFF0C0C10.toInt()
+    const val SURFACE_HI = 0xFF16161C.toInt()
+    const val CARD_GLASS = 0xF5050507.toInt()
+    const val LINE = 0x1AFFFFFF
+    const val TEXT = 0xFFF6F6F8.toInt()
+    const val TEXT_DIM = 0xFF9C9CA8.toInt()
+    const val TEXT_FAINT = 0xFF5E5E6A.toInt()
+    const val ACCENT = 0xFF9A8CFF.toInt()
+    const val ACCENT_DEEP = 0xFF5B48E8.toInt()
+    const val ON_ACCENT = 0xFF0A0614.toInt()
+    const val GOOD = 0xFF5CF2B4.toInt()
+    const val BAD = 0xFFFF5C78.toInt()
+    const val WARN = 0xFFFFC452.toInt()
+
+    /** The three lights of the aurora: violet, azure, mint. */
+    const val AURORA_A = 0xFF8F7BFF.toInt()
+    const val AURORA_B = 0xFF46C8FF.toInt()
+    const val AURORA_C = 0xFF62F5CF.toInt()
+
+    /** Black glass with a one-pixel iridescent rim (violet → azure → mint), for the island and hero cards. */
+    fun island(radius: Float, rim: Float, fill: Int = CARD_GLASS): android.graphics.drawable.Drawable {
+        val edge = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0x8C8F7BFF.toInt(), 0x5546C8FF, 0x8062F5CF.toInt())).apply { cornerRadius = radius }
+        val body = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(fill, Color.argb(Color.alpha(fill), 0, 0, 0))).apply { cornerRadius = (radius - rim).coerceAtLeast(0f) }
+        return android.graphics.drawable.LayerDrawable(arrayOf(edge, body)).apply { val i = rim.toInt().coerceAtLeast(1); setLayerInset(1, i, i, i, i) }
+    }
 
     val bold: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     val regular: Typeface = Typeface.create("sans-serif", Typeface.NORMAL)

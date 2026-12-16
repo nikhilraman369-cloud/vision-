@@ -205,13 +205,37 @@ class Session(private val app: JarvisApp) : Ears.Listener {
             if (source == Source.APP && plan.commands.any { needsOtherScreen(it) }) {
                 stepAside?.let { main.post(it); sleep(450) }
             }
+            // Work that happens in another app (a WhatsApp message, a song, a Quick Settings switch) runs behind a
+            // still picture of your screen, and you're put back where you were.
+            val a11y = ai.nexus.app.service.JarvisAccessibility.instance
+            val start = runCatching { app.phone.foreground() }.getOrNull()
+            val covered = app.prefs.background && a11y != null && plan.commands.isNotEmpty() && plan.commands.all { it.act in behindCover } &&
+                start != null && start != app.packageName && runCatching { sleep(140); a11y.overlay.coverScreen() }.getOrDefault(false)
             val report = try { app.executor.run(plan) } catch (e: Throwable) {
                 Report(plan.heard, listOf(Step(Command(Act.ANYTHING, heard = plan.heard), Outcome.fail("Something went wrong", e.message?.take(140)))))
+            } finally {
+                if (covered) runCatching {
+                    // Make sure the app you were in is the one under the picture before it lifts.
+                    if (start != null && app.phone.foreground() != start) {
+                        if (app.phone.isLauncher(start)) app.phone.global(ai.nexus.core.exec.Global.HOME) else app.phone.openApp(start)
+                        sleep(450)
+                    } else sleep(200)
+                    a11y!!.overlay.uncoverScreen()
+                }
             }
             main.post { ears.release() }
             finish(report)
         }
     }
+
+    /** Commands that do their work in another app and need nothing from your eyes: done behind the cover. */
+    private val behindCover = setOf(
+        Act.MESSAGE, Act.SEND_PHOTO, Act.SEND_LOCATION, Act.REPLY_TO, Act.REPLY,
+        Act.PLAY, Act.RESUME, Act.PAUSE, Act.NEXT_TRACK, Act.PREV_TRACK, Act.SHUFFLE, Act.REPEAT, Act.VOLUME, Act.MUTE, Act.UNMUTE,
+        Act.TOGGLE, Act.RINGER, Act.BRIGHTNESS, Act.SCREEN_TIMEOUT, Act.CONNECT_BT, Act.CONNECT_WIFI, Act.ROTATE,
+        Act.ALARM, Act.TIMER, Act.DISMISS_ALARM, Act.CANCEL_TIMER, Act.SNOOZE, Act.REMINDER, Act.EVENT, Act.NOTE,
+        Act.CLEAR_NOTIFICATIONS, Act.CLOSE_APP, Act.CLOSE_ALL,
+    )
 
     /** Of what the recogniser thinks you might have said, the first that is a real command. */
     private fun pick(alts: List<String>): Plan {
