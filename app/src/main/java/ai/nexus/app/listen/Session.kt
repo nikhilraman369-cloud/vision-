@@ -209,7 +209,9 @@ class Session(private val app: JarvisApp) : Ears.Listener {
             // still picture of your screen, and you're put back where you were.
             val a11y = ai.nexus.app.service.JarvisAccessibility.instance
             val start = runCatching { app.phone.foreground() }.getOrNull()
-            val covered = app.prefs.background && a11y != null && plan.commands.isNotEmpty() && plan.commands.all { it.act in behindCover } &&
+            // Never over the lock screen or a dark screen: Android's own unlock prompt must stay visible.
+            val awake = runCatching { app.sys<PowerManager>().isInteractive && !app.sys<KeyguardManager>().isKeyguardLocked }.getOrDefault(false)
+            val covered = app.prefs.background && awake && a11y != null && plan.commands.isNotEmpty() && plan.commands.all { it.act in behindCover } &&
                 start != null && start != app.packageName && runCatching { sleep(140); a11y.overlay.coverScreen() }.getOrDefault(false)
             val report = try { app.executor.run(plan) } catch (e: Throwable) {
                 Report(plan.heard, listOf(Step(Command(Act.ANYTHING, heard = plan.heard), Outcome.fail("Something went wrong", e.message?.take(140)))))
