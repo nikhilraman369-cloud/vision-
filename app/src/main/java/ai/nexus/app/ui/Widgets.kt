@@ -47,7 +47,11 @@ class HeroOrb(ctx: Context) : View(ctx) {
     private val path = Path()
     private val box = RectF()
 
-    override fun onAttachedToWindow() { super.onAttachedToWindow(); anim.start() }
+    /** The orb only moves while you can see it: another tab, the home screen or a locked phone stop it. */
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        if (isVisible) { if (!anim.isStarted) anim.start() } else anim.cancel()
+    }
     override fun onDetachedFromWindow() { anim.cancel(); super.onDetachedFromWindow() }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
