@@ -28,8 +28,12 @@ No wake word, no voice, no account, no API keys. English, with Hinglish where it
 
 Two at once works too: "turn on Wi-Fi and open YouTube". Anything else on screen, Jarvis taps, opens or searches for.
 
-Messages, songs, switches, alarms and notes run in the background: Jarvis works behind a still picture of your
-screen and puts you back where you were, so you never watch it tap through WhatsApp or Quick Settings.
+Messages, songs, switches, alarms and notes run in the background: Jarvis works behind a softly blurred still
+picture of your screen and puts you back where you were, so you never watch it tap through WhatsApp or Quick Settings.
+
+While you talk, the edges of the screen glow and Jarvis shows what it's about to do ("Message Rahul · “I'm on my
+way”"). After a result you get one-tap next steps, like "Next song" or "Hang up". The home screen suggests what you
+usually say at this hour and shows today's count, the week and your streak.
 
 **Never:** payments, banking, passwords or OTPs. Jarvis won't read or reply to OTP and bank messages, and in the
 Play Store it only presses Install on free apps.
@@ -65,7 +69,8 @@ Disturb, calendar/location/photos/Bluetooth, and the earbuds button.
 
 Everything runs on the phone. Jarvis reads the screen only while doing what you asked and never stores it; banking,
 payment and password screens are never read. Speech goes through Android's own speech recognition. The last 40
-commands are kept on the phone for the history list (Settings → Privacy → Clear history).
+commands are kept on the phone for the history list (Settings → Privacy → Clear history), plus a count per day (no
+words) for the home screen.
 
 ## Layout
 

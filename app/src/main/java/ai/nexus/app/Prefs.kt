@@ -48,6 +48,8 @@ class Prefs(context: Context) {
     var returnAfterSend: Boolean get() = bool("return_after", true); set(v) = setBool("return_after", v)
     /** Sends, songs and switches happen behind a still picture of your screen, then you're back where you were. */
     var background: Boolean get() = bool("background", true); set(v) = setBool("background", v)
+    /** The aurora glow around the screen's edge while Jarvis listens and works. */
+    var aura: Boolean get() = bool("aura", true); set(v) = setBool("aura", v)
 
     // ---------------------------------------------------------------- listening
     /** "auto" (earbuds mic when the phone is locked, dark or in your pocket), "always" or "never". */
@@ -75,12 +77,49 @@ class Prefs(context: Context) {
     }.getOrDefault(emptyList())
 
     fun addHistory(item: HistoryItem) {
+        seedCounts()
         val list = (listOf(item) + history()).take(40)
         val a = JSONArray()
         list.forEach { a.put(JSONObject().put("h", it.heard).put("ok", it.ok).put("t", it.text).put("d", it.detail ?: "").put("at", it.at)) }
-        sp.edit().putString("history", a.toString()).apply()
+        val today = day(item.at)
+        val days = days().toMutableMap()
+        days[today] = (days[today] ?: 0) + 1
+        sp.edit().putString("history", a.toString())
+            .putString("days", daysJson(days.filterKeys { it > today - 400 }))
+            .putInt("total", sp.getInt("total", 0) + 1)
+            .putInt("total_ok", sp.getInt("total_ok", 0) + (if (item.ok) 1 else 0))
+            .apply()
         changed()
     }
 
+    /** Forgets the words. The counts below stay: they hold no words, only how many. */
     fun clearHistory() { sp.edit().remove("history").apply(); changed() }
+
+    // ---------------------------------------------------------------- counts (numbers only, for the home screen)
+    /** How many commands you gave each day of the last 400 (local day number → count). */
+    fun days(): Map<Long, Int> {
+        seedCounts()
+        return runCatching {
+            val o = JSONObject(sp.getString("days", "{}") ?: "{}")
+            o.keys().asSequence().associate { it.toLong() to o.getInt(it) }
+        }.getOrDefault(emptyMap())
+    }
+
+    /** Every command since counting began, and how many of them went through. */
+    val total: Int get() { seedCounts(); return sp.getInt("total", 0) }
+    val totalOk: Int get() { seedCounts(); return sp.getInt("total_ok", 0) }
+
+    /** The local calendar day of a moment, as a day number. */
+    fun day(at: Long): Long = java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toEpochDay()
+
+    private fun daysJson(m: Map<Long, Int>): String { val o = JSONObject(); m.forEach { (k, v) -> o.put(k.toString(), v) }; return o.toString() }
+
+    /** The first time after an update, start the counts from what's already in the history. */
+    private fun seedCounts() {
+        if (sp.contains("days")) return
+        val h = history()
+        val m = HashMap<Long, Int>()
+        h.forEach { val d = day(it.at); m[d] = (m[d] ?: 0) + 1 }
+        sp.edit().putString("days", daysJson(m)).putInt("total", h.size).putInt("total_ok", h.count { it.ok }).apply()
+    }
 }

@@ -3,6 +3,7 @@ package ai.nexus.app.overlay
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
@@ -13,6 +14,7 @@ import android.view.View
 import android.view.animation.LinearInterpolator
 import android.view.animation.OvershootInterpolator
 import ai.nexus.app.listen.Stage
+import ai.nexus.app.ui.AuroraOrb
 import ai.nexus.app.ui.Theme
 import kotlin.math.cos
 import kotlin.math.min
@@ -20,7 +22,8 @@ import kotlin.math.sin
 
 /**
  * The floating bubble. At rest it is a slim glowing handle tucked into the screen edge (or a dot, or a small orb);
- * tapped, it grows into an orb that breathes with your voice, spins while working and flashes the result.
+ * tapped, it grows into the living aurora orb (on Android 13+; a drawn orb elsewhere) that swells with your voice,
+ * swirls while working, turns amber when it needs you and green or red with the result.
  */
 class BubbleView(ctx: Context) : View(ctx) {
     private val d = resources.displayMetrics.density
@@ -70,6 +73,7 @@ class BubbleView(ctx: Context) : View(ctx) {
         addUpdateListener { phase = it.animatedValue as Float; shownLevel += (level - shownLevel) * 0.25f; invalidate() }
     }
 
+    private val aurora = AuroraOrb()
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
     private val glyph = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
@@ -92,6 +96,7 @@ class BubbleView(ctx: Context) : View(ctx) {
         val r = 26f * d * scale * (0.35f + 0.65f * grow)
         val inset = 16f * d * scale
         val cx = if (side == 1) w - inset - r * grow.coerceAtMost(1f) else inset + r * grow.coerceAtMost(1f)
+        if (drawAurora(c, w, h, cx, cy, r)) return
         val t = phase * 2 * Math.PI.toFloat()
 
         // Halo that breathes with your voice.
@@ -153,6 +158,33 @@ class BubbleView(ctx: Context) : View(ctx) {
                 }
             }
         }
+    }
+
+    /** The GPU aurora orb with the countdown ring and the result mark in white on top; false where it can't run. */
+    private fun drawAurora(c: Canvas, w: Float, h: Float, cx: Float, cy: Float, r: Float): Boolean {
+        val s = r / 0.265f
+        // The halo fades out before any window edge that isn't the screen's own edge.
+        val room = minOf(cy, h - cy, if (side == 1) cx else w - cx)
+        val lv = if (stage == Stage.LISTENING) shownLevel else 0f
+        if (!aurora.draw(c, cx - s / 2, cy - s / 2, s, s, stage, ok, lv, (room / s).coerceIn(0.36f, 0.5f))) return false
+        when (stage) {
+            Stage.CONFIRM -> {
+                val rr = r * 1.17f
+                ring.shader = null; ring.strokeWidth = 2.4f * d * scale
+                arc.set(cx - rr, cy - rr, cx + rr, cy + rr)
+                ring.color = Theme.withAlpha(Color.WHITE, 56); c.drawCircle(cx, cy, rr, ring)
+                ring.color = Color.WHITE; c.drawArc(arc, -90f, 360f * countdown, false, ring)
+            }
+            Stage.RESULT -> {
+                glyph.color = Color.WHITE; glyph.strokeWidth = 2.8f * d * scale
+                path.reset()
+                if (ok) { path.moveTo(cx - r * 0.36f, cy + r * 0.02f); path.lineTo(cx - r * 0.08f, cy + r * 0.3f); path.lineTo(cx + r * 0.4f, cy - r * 0.28f) }
+                else { path.moveTo(cx - r * 0.28f, cy - r * 0.28f); path.lineTo(cx + r * 0.28f, cy + r * 0.28f); path.moveTo(cx + r * 0.28f, cy - r * 0.28f); path.lineTo(cx - r * 0.28f, cy + r * 0.28f) }
+                c.drawPath(path, glyph)
+            }
+            else -> {}
+        }
+        return true
     }
 
     private fun drawRest(c: Canvas, w: Float, h: Float, edgeX: Float, cy: Float, col: Int) {

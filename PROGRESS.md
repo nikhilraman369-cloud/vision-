@@ -240,3 +240,26 @@ A new direction: Jarvis is now a deterministic phone-control bot. Tap, talk, tap
 - **Haptics:** crisp ticks, rises, clicks and thuds from the phone's vibration motor (Android 11+), with the old
   patterns as a fallback.
 - Untested on a real phone: the background picture, the GPU orb and the new haptics.
+
+## 6.2.0 — Jarvis comes alive
+- **Screen glow:** while Jarvis listens and works, the edges of the screen light up with flowing aurora light that
+  follows the phone's rounded corners and swells with your voice, then flashes green when done or red when not.
+  Settings → Look and feel → "Screen glow" turns it off.
+- **Live preview:** while you're still talking, Jarvis shows what it will do ("Message Rahul · “I'm on my way”",
+  "25 × 4 = 100"), on the card and on the home screen.
+- **Follow-ups:** after a result, one tap for the natural next step: "Next song" and "Pause" after music, "Speaker
+  on" and "Hang up" after a call, "Call Priya" after messaging her.
+- **Background work:** the still picture now softly blurs and dims while Jarvis works behind it, and the card says
+  "In the background".
+- **New card:** a floating island with a slowly turning light rim, a voice ribbon, a shimmer while working and a springy
+  entrance. The "Do it now" button turns amber with the countdown.
+- **The bubble** grows into the same living aurora orb as the home screen (Android 13 and later).
+- **New home:** a greeting; a hint that types real commands; the orb on a glowing floor; one-tap suggestions for right
+  now (things you often say around this hour first, worked out on the phone from your own history); today's count
+  next to the last seven days (touch a bar to read the day); your day streak and how often commands went through;
+  recent commands as a timeline. A light slides to the chosen tab.
+- The floating card keeps out of the way while Jarvis's own screen is in front.
+- Counts per day (numbers only, no words) are kept on the phone for the home screen. "Clear history" still forgets
+  every command.
+- Core tests: all 58 pass (3 new for the live preview); every phrasebook example is still checked.
+- Untested on a real phone: the screen glow, the blur, and the GPU orb in the bubble.

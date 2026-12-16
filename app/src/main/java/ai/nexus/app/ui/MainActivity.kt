@@ -9,14 +9,16 @@ import android.os.Build
 import android.os.Bundle
 import android.text.Editable
 import android.text.InputType
+import android.text.SpannableString
 import android.text.TextUtils
 import android.text.TextWatcher
-import android.text.format.DateUtils
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
-import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.animation.OvershootInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
@@ -25,6 +27,7 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import ai.nexus.app.HistoryItem
 import ai.nexus.app.JarvisApp
 import ai.nexus.app.listen.SessionState
 import ai.nexus.app.listen.Source
@@ -42,6 +45,14 @@ import ai.nexus.core.command.Cat
 import ai.nexus.core.command.Entry
 import ai.nexus.core.command.Phrasebook
 import ai.nexus.core.exec.Intents
+import java.time.LocalDate
+import java.time.format.TextStyle
+import java.util.Calendar
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** Jarvis's own screen: talk or type, finish setup, see what it did; the command guide; and settings. */
 class MainActivity : Activity() {
@@ -59,11 +70,25 @@ class MainActivity : Activity() {
     private lateinit var orb: HeroOrb
     private lateinit var orbTitle: TextView
     private lateinit var orbDetail: TextView
+    private lateinit var typer: Typewriter
+    private lateinit var previewPill: LinearLayout
+    private lateinit var previewIcon: Glyph
+    private lateinit var previewText: TextView
+    private lateinit var bgTag: TextView
+    private lateinit var actionRow: LinearLayout
     private lateinit var input: EditText
+    private lateinit var nowBox: LinearLayout
     private lateinit var setupBox: LinearLayout
+    private lateinit var statsBox: LinearLayout
     private lateinit var historyBox: LinearLayout
     private lateinit var extrasBox: LinearLayout
     private lateinit var homeScroll: ScrollView
+    private var shownState: SessionState? = null
+    private var resumed = false
+
+    // The tab bar's sliding light.
+    private lateinit var indicator: View
+    private val tabCells = ArrayList<View>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -83,14 +108,20 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        resumed = true
         app.session.stepAside = { moveTaskToBack(true) }
+        app.session.screenInFront = true
         renderSetup()
         renderHistory()
+        renderSession(app.session.state)
         JarvisService.ensure(this)
     }
 
     override fun onPause() {
+        resumed = false
+        if (::typer.isInitialized) typer.stop()
         app.session.stepAside = null
+        app.session.screenInFront = false
         super.onPause()
     }
 
@@ -124,11 +155,12 @@ class MainActivity : Activity() {
         pages = FrameLayout(this)
         column.addView(pages, lp(-1, 0, weight = 1f))
 
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            background = Theme.rounded(0xFF10141C.toInt(), dp(26).toFloat(), dp(1), Theme.LINE)
-            setPadding(dp(6), dp(6), dp(6), dp(6))
-            elevation = dp(10).toFloat()
+        // The tab bar: a floating dock with a light that slides to the chosen tab.
+        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        indicator = View(this).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Theme.withAlpha(Theme.AURORA_A, 60), Theme.withAlpha(Theme.AURORA_B, 38))).apply {
+                cornerRadius = dp(20).toFloat(); setStroke(dp(1), Theme.withAlpha(Theme.AURORA_A, 92))
+            }
         }
         listOf("Home", "Commands", "Settings").forEachIndexed { i, name ->
             val cell = LinearLayout(this).apply {
@@ -136,6 +168,7 @@ class MainActivity : Activity() {
                 setPadding(0, dp(7), 0, dp(6))
                 background = Theme.ripple(Theme.rounded(0, dp(20).toFloat()))
                 isClickable = true
+                contentDescription = name
                 setOnClickListener { select(i) }
             }
             val icon = NavIcon(this, i)
@@ -143,10 +176,19 @@ class MainActivity : Activity() {
             cell.addView(icon, LinearLayout.LayoutParams(dp(24), dp(24)))
             cell.addView(lbl, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(3) })
             tabs += icon to lbl
+            tabCells += cell
             bar.addView(cell, lp(0, -2, weight = 1f))
         }
+        val dock = FrameLayout(this).apply {
+            background = Theme.rounded(0xF20D0D12.toInt(), dp(26).toFloat(), dp(1), Theme.LINE)
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            elevation = dp(12).toFloat()
+        }
+        // Sized from the chosen tab once laid out; a size of its own would stretch the dock.
+        dock.addView(indicator, FrameLayout.LayoutParams(0, 0))
+        dock.addView(bar, FrameLayout.LayoutParams(-1, -2))
         val barWrap = FrameLayout(this).apply { setPadding(dp(16), dp(6), dp(16), dp(12)) }
-        barWrap.addView(bar)
+        barWrap.addView(dock)
         column.addView(barWrap)
 
         root.setOnApplyWindowInsetsListener { _, insets ->
@@ -164,14 +206,27 @@ class MainActivity : Activity() {
 
     private fun select(i: Int) {
         val old = pageViews[tab]
+        val moved = i != tab
         tab = i
-        tabs.forEachIndexed { k, (icon, lbl) -> icon.active = k == i; lbl.setTextColor(if (k == i) Theme.ACCENT else Theme.TEXT_FAINT) }
+        tabs.forEachIndexed { k, (icon, lbl) -> icon.active = k == i; lbl.setTextColor(if (k == i) Theme.TEXT else Theme.TEXT_FAINT) }
+        moveIndicator(i, animate = moved)
+        if (::typer.isInitialized) { if (i == 0 && resumed && app.session.state.stage == Stage.IDLE) typer.start() else typer.stop() }
         val v = pageViews[i] ?: when (i) { 0 -> home(); 1 -> commands(); else -> settings() }.also { pageViews[i] = it; pages.addView(it, FrameLayout.LayoutParams(-1, -1)) }
         if (old != null && old !== v) old.animate().alpha(0f).setDuration(120).withEndAction { old.visibility = View.GONE }.start()
         v.visibility = View.VISIBLE
         v.alpha = 0f; v.translationY = dp(8).toFloat()
         v.animate().alpha(1f).translationY(0f).setDuration(200).start()
         hideKeyboard()
+    }
+
+    /** Slides the tab bar's light under tab [i]. */
+    private fun moveIndicator(i: Int, animate: Boolean) {
+        val cell = tabCells.getOrNull(i) ?: return
+        if (cell.width == 0) { cell.post { moveIndicator(i, false) }; return }
+        if (indicator.layoutParams.width != cell.width || indicator.layoutParams.height != cell.height) indicator.layoutParams = indicator.layoutParams.apply { width = cell.width; height = cell.height }
+        val x = cell.left.toFloat()
+        if (animate) indicator.animate().translationX(x).setDuration(300).setInterpolator(OvershootInterpolator(0.9f)).start()
+        else { indicator.animate().cancel(); indicator.translationX = x }
     }
 
     private fun scroll(content: View) = ScrollView(this).apply {
@@ -188,13 +243,44 @@ class MainActivity : Activity() {
     // ================================================================ home
 
     private fun home(): View {
-        val col = column()
-        orb = HeroOrb(this).apply { setOnClickListener { hideKeyboard(); app.session.toggle(Source.APP) } }
-        col.addView(orb, lp(-1, dp(250)))
-        orbTitle = text(20f, Theme.TEXT, Theme.bold, "Tap to talk").apply { gravity = Gravity.CENTER; maxLines = 4; ellipsize = TextUtils.TruncateAt.END }
-        orbDetail = text(13.5f, Theme.TEXT_DIM, Theme.regular, "Tap, say a command, tap again.").apply { gravity = Gravity.CENTER; maxLines = 4 }
-        col.addView(orbTitle, lp(t = dp(2), l = dp(12), r = dp(12)))
-        col.addView(orbDetail, lp(t = dp(6), l = dp(18), r = dp(18)))
+        val col = column(padTop = 0)
+
+        // The living orb on its glowing floor. Tap it to talk.
+        orb = HeroOrb(this).apply { setOnClickListener { hideKeyboard(); app.session.toggle(Source.APP) }; contentDescription = "Talk to Jarvis" }
+        col.addView(orb, lp(-1, dp(286)))
+        orbTitle = text(25f, Theme.TEXT, Theme.bold, greeting()).apply { gravity = Gravity.CENTER; maxLines = 4; ellipsize = TextUtils.TruncateAt.END }
+        col.addView(orbTitle, lp(l = dp(12), r = dp(12)))
+
+        // A hint that types real commands, one after another. Tap it to put the one on screen in the box.
+        typer = Typewriter(this).apply {
+            gravity = Gravity.CENTER
+            phrases = hints()
+            setOnClickListener { current?.let { fill(it) } }
+        }
+        col.addView(typer, lp(t = dp(10), l = dp(8), r = dp(8)))
+
+        // While you talk: what Jarvis is about to do, read live from your words.
+        previewIcon = Glyph(this, "spark", Theme.ACCENT)
+        previewText = text(14f, Theme.TEXT, Theme.bold).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
+        previewPill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(9), dp(15), dp(9))
+            addView(previewIcon, LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(9) })
+            addView(previewText, LinearLayout.LayoutParams(-2, -2))
+            visibility = View.GONE
+        }
+        col.addView(centered(previewPill, top = dp(14)), lp(l = dp(8), r = dp(8)))
+        bgTag = label("In the background", Theme.ACCENT).apply { gravity = Gravity.CENTER; visibility = View.GONE }
+        col.addView(bgTag, lp(t = dp(12)))
+        orbDetail = text(13.5f, Theme.TEXT_DIM, Theme.regular).apply { gravity = Gravity.CENTER; maxLines = 4; visibility = View.GONE }
+        col.addView(orbDetail, lp(t = dp(8), l = dp(18), r = dp(18)))
+
+        // Answers to a question, or the natural next steps after a result.
+        actionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; visibility = View.GONE }
+        col.addView(centered(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER
+            addView(actionRow)
+        }, top = dp(12)))
 
         // Type instead of talking.
         val row = LinearLayout(this).apply {
@@ -220,19 +306,21 @@ class MainActivity : Activity() {
             contentDescription = "Run"
         }
         row.addView(go, LinearLayout.LayoutParams(dp(44), dp(44)))
-        col.addView(row, lp(t = dp(22)))
+        col.addView(row, lp(t = dp(24)))
 
-        // Try saying.
-        col.addView(sectionTitle("Try saying"))
-        val chipRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        tryThese().forEach { ex -> chipRow.addView(chip("“$ex”", color = Theme.TEXT) { fill(ex) }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) }) }
-        col.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER; addView(chipRow) })
+        // One-tap commands for right now: your habits at this hour first.
+        nowBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(nowBox)
 
         // What Jarvis still needs (only the essentials).
         setupBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(setupBox)
 
-        // What you said lately.
+        // Today, the week, the streak.
+        statsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(statsBox)
+
+        // What you said lately, as a timeline.
         historyBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(historyBox)
 
@@ -249,11 +337,172 @@ class MainActivity : Activity() {
         return homeScroll
     }
 
-    /** A few real examples from the phrasebook (every one of them is tested). */
-    private fun tryThese(): List<String> {
-        val acts = listOf(Act.PLAY, Act.MESSAGE, Act.CALL, Act.TOGGLE, Act.ALARM, Act.REPLY, Act.OPEN_APP, Act.SCROLL, Act.REMINDER, Act.BRIGHTNESS, Act.SCREENSHOT, Act.NAVIGATE)
-        return acts.mapNotNull { a -> Phrasebook.entries.firstOrNull { it.act == a }?.examples?.firstOrNull() }
+    /** [v] centred on its row; its top margin only counts while it shows. */
+    private fun centered(v: View, top: Int = 0) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_HORIZONTAL
+        addView(v, LinearLayout.LayoutParams(-2, -2).apply { topMargin = top })
     }
+
+    private fun greeting(): String = when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
+        in 5..11 -> "Good morning"
+        in 12..16 -> "Good afternoon"
+        in 17..23 -> "Good evening"
+        else -> "Hello, night owl"
+    }
+
+    /** Real commands for the typing hint, in a fresh order each day. Every phrasebook example is tested. */
+    private fun hints(): List<String> {
+        val acts = listOf(Act.PLAY, Act.MESSAGE, Act.TOGGLE, Act.ALARM, Act.CALL_SPEAKER, Act.REMINDER, Act.NAVIGATE, Act.BRIGHTNESS, Act.TIMER,
+            Act.CALC, Act.SEND_LOCATION, Act.NEARBY, Act.VOLUME, Act.REPLY_TO, Act.WA_CALL, Act.NOTE, Act.OPEN_APP, Act.SEND_PHOTO)
+        val picks = acts.flatMap { a -> Phrasebook.entries.filter { it.act == a }.flatMap { it.examples.take(2) } }.filter { it.trim().split(' ').size >= 3 }
+        return (picks + "turn on wifi and open YouTube").distinct().shuffled(kotlin.random.Random(LocalDate.now().toEpochDay()))
+    }
+
+    /**
+     * Up to four one-tap commands for right now. First the things you often say around this hour (from your own
+     * history, on the phone), then good bets for the time of day.
+     */
+    private fun suggestions(): List<Pair<String, Boolean>> {
+        val now = Calendar.getInstance()
+        val hour = now.get(Calendar.HOUR_OF_DAY) + now.get(Calendar.MINUTE) / 60f
+        class Habit(val phrase: String) { var count = 0; var weight = 0.0 }
+        val habits = LinkedHashMap<String, Habit>()
+        val cal = Calendar.getInstance()
+        for (h in app.prefs.history()) {
+            if (!h.ok) continue
+            val key = h.heard.lowercase(Locale.ROOT).trim().replace(Regex("\\s+"), " ")
+            if (key.split(' ').size < 2 || key in META) continue
+            cal.timeInMillis = h.at
+            val at = cal.get(Calendar.HOUR_OF_DAY) + cal.get(Calendar.MINUTE) / 60f
+            val gap = abs(at - hour).let { min(it, 24f - it) }
+            val habit = habits.getOrPut(key) { Habit(h.heard.trim()) }
+            habit.count++
+            habit.weight += exp(-(gap * gap) / 4.5)
+        }
+        val usual = habits.values.filter { it.count >= 2 && it.weight >= 0.8 }.sortedByDescending { it.weight }.take(2).map { it.phrase to true }
+        val bets = timeOfDay(hour).filter { b -> usual.none { it.first.equals(b, ignoreCase = true) } }.map { it to false }
+        return (usual + bets).take(4)
+    }
+
+    /** Good bets for the time of day; each one checked against how Jarvis understands it. */
+    private fun timeOfDay(hour: Float): List<String> = when {
+        hour >= 5 && hour < 11 -> listOf("what's the weather", "turn on bluetooth", "what's on my calendar today", "play some music")
+        hour >= 11 && hour < 17 -> listOf("turn on do not disturb", "remind me to drink water in 1 hour", "set a timer for 25 minutes", "how much battery is left")
+        hour >= 17 && hour < 22 -> listOf("play some music", "find restaurants near me", "how's the traffic", "set an alarm for 7 am")
+        else -> listOf("set an alarm for 7 am", "turn on do not disturb", "brightness 20 percent", "turn on battery saver")
+    }
+
+    private fun renderNow() {
+        if (!::nowBox.isInitialized) return
+        nowBox.removeAllViews()
+        val picks = suggestions()
+        if (picks.isEmpty()) return
+        nowBox.addView(sectionTitle(if (picks.any { it.second }) "Your usual, right now" else "Right now"))
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        picks.forEach { (phrase, habit) -> row.addView(nowChip(phrase, habit), LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) }) }
+        nowBox.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER; addView(row) })
+    }
+
+    /** One tap runs it; a long press puts it in the box to change first. */
+    private fun nowChip(phrase: String, habit: Boolean): View = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        background = Theme.ripple(Theme.rounded(if (habit) Theme.withAlpha(Theme.ACCENT, 22) else 0x10FFFFFF, dp(20).toFloat(), dp(1),
+            if (habit) Theme.withAlpha(Theme.ACCENT, 96) else Theme.LINE))
+        setPadding(dp(12), dp(10), dp(16), dp(10))
+        addView(Glyph(this@MainActivity, if (habit) "return" else "spark", if (habit) Theme.ACCENT else Theme.TEXT_DIM), LinearLayout.LayoutParams(dp(15), dp(15)).apply { marginEnd = dp(8) })
+        addView(text(14f, Theme.TEXT, Theme.bold, phrase.replaceFirstChar { it.uppercaseChar() }))
+        isClickable = true; isLongClickable = true
+        contentDescription = "Run: $phrase"
+        setOnClickListener { hideKeyboard(); app.session.runText(phrase, Source.APP) }
+        setOnLongClickListener { fill(phrase); true }
+    }
+
+    // ------------------------------------------------------------ today: counts only, kept on the phone
+
+    private fun renderStats() {
+        if (!::statsBox.isInitialized) return
+        statsBox.removeAllViews()
+        val p = app.prefs
+        val total = p.total
+        if (total == 0) return
+        val days = p.days()
+        val today = LocalDate.now().toEpochDay()
+        val week = IntArray(7) { k -> days[today - 6 + k] ?: 0 }
+        statsBox.addView(sectionTitle("Today"))
+
+        // Today's count with the week beside it.
+        val tile = surface(20f)
+        tile.setPadding(dp(16), dp(14), dp(14), dp(12))
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM }
+        val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        left.addView(text(12.5f, Theme.TEXT_DIM, Theme.bold, "Commands"))
+        left.addView(text(34f, Theme.TEXT, Theme.bold, compact(week[6])), lp(t = dp(8)))
+        fun usual() = "${week[5]} yesterday · ${week.sum()} this week"
+        val sub = text(12f, Theme.TEXT_FAINT, Theme.regular, usual())
+        left.addView(sub, lp(t = dp(8)))
+        row.addView(left, lp(0, -2, weight = 1f, r = dp(10)))
+        val bars = WeekBars(this).apply {
+            values = week
+            letters = (0..6).map { dayName(today - 6 + it, TextStyle.NARROW) }
+            contentDescription = "Last 7 days: " + (0..6).joinToString(", ") { "${dayLabel(today - 6 + it, today)} ${week[it]}" }
+            onRead = { k -> sub.text = if (k == null) usual() else "${dayLabel(today - 6 + k, today)} · ${week[k]} command${if (week[k] == 1) "" else "s"}" }
+        }
+        row.addView(bars, LinearLayout.LayoutParams(dp(136), dp(70)))
+        tile.addView(row)
+        statsBox.addView(tile)
+
+        // The streak and the all-time count, side by side.
+        val streak = streak(days, today)
+        val best = maxOf(bestStreak(days), streak)
+        val pair = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val streakNote = when {
+            streak == 0 -> "Use Jarvis today to start one"
+            streak >= best -> "Your best yet"
+            else -> "Best: $best day${if (best == 1) "" else "s"}"
+        }
+        pair.addView(smallTile("Day streak", streak.toString(), if (streak == 1) " day" else " days", streakNote), lp(0, -2, weight = 1f, r = dp(5)))
+        val okPct = if (total >= 5) (100f * p.totalOk / total).roundToInt() else null
+        pair.addView(smallTile("All time", compact(total), "", okPct?.let { "$it% went through" } ?: "commands so far"), lp(0, -2, weight = 1f, l = dp(5)))
+        statsBox.addView(pair, lp(t = dp(10)))
+    }
+
+    private fun smallTile(label: String, value: String, unit: String, note: String): View {
+        val t = surface(20f)
+        t.setPadding(dp(16), dp(14), dp(14), dp(14))
+        t.addView(text(12.5f, Theme.TEXT_DIM, Theme.bold, label))
+        val v = SpannableString(value + unit).apply {
+            if (unit.isNotEmpty()) { setSpan(RelativeSizeSpan(0.46f), value.length, length, 0); setSpan(ForegroundColorSpan(Theme.TEXT_DIM), value.length, length, 0) }
+        }
+        t.addView(text(28f, Theme.TEXT, Theme.bold, v), lp(t = dp(8)))
+        t.addView(text(12f, Theme.TEXT_FAINT, Theme.regular, note).apply { maxLines = 2 }, lp(t = dp(8)))
+        return t
+    }
+
+    /** Days in a row with at least one command, ending today (or yesterday, until today is over). */
+    private fun streak(days: Map<Long, Int>, today: Long): Int {
+        var d = if ((days[today] ?: 0) > 0) today else today - 1
+        var n = 0
+        while ((days[d] ?: 0) > 0) { n++; d-- }
+        return n
+    }
+
+    private fun bestStreak(days: Map<Long, Int>): Int {
+        var best = 0; var run = 0; var prev = Long.MIN_VALUE
+        for (d in days.filterValues { it > 0 }.keys.sorted()) { run = if (prev != Long.MIN_VALUE && d == prev + 1) run + 1 else 1; best = maxOf(best, run); prev = d }
+        return best
+    }
+
+    /** 1,284 · 12.9K · 1.2M */
+    private fun compact(n: Int): String = when {
+        n >= 1_000_000 -> String.format(Locale.US, "%.1fM", n / 1e6).replace(".0M", "M")
+        n >= 10_000 -> String.format(Locale.US, "%.1fK", n / 1e3).replace(".0K", "K")
+        else -> java.text.NumberFormat.getIntegerInstance().format(n)
+    }
+
+    private fun dayName(day: Long, style: TextStyle): String = LocalDate.ofEpochDay(day).dayOfWeek.getDisplayName(style, Locale.getDefault())
+    private fun dayLabel(day: Long, today: Long): String = when (day) { today -> "Today"; today - 1 -> "Yesterday"; else -> dayName(day, TextStyle.FULL) }
+
+    // ------------------------------------------------------------ talking and typing
 
     private fun fill(text: String) {
         select(0)
@@ -279,17 +528,68 @@ class MainActivity : Activity() {
 
     private fun renderSession(s: SessionState) {
         if (!::orb.isInitialized) return
+        val prev = shownState
+        shownState = s
         orb.stage = s.stage
         orb.ok = s.ok
+        val idle = s.stage == Stage.IDLE
         when (s.stage) {
-            Stage.IDLE -> { orbTitle.text = "Tap to talk"; orbDetail.text = if (Setup.ready(this)) "Or tap the bubble anywhere, or press volume up + down together." else "Finish setup below so Jarvis can work everywhere." }
-            Stage.LISTENING -> { orbTitle.text = s.heard.ifBlank { "Listening…" }; orbDetail.text = "Tap again when you're done" }
-            Stage.WORKING -> { orbTitle.text = s.title; orbDetail.text = if (s.heard.isNotBlank()) "“${s.heard}”" else "" }
-            Stage.CONFIRM -> { orbTitle.text = s.title; orbDetail.text = listOfNotNull(s.detail, "Going ahead in ${s.countdown}s · tap to cancel").joinToString("\n") }
-            Stage.CHOOSE -> { orbTitle.text = s.title; orbDetail.text = s.options.joinToString(" · ") }
+            Stage.IDLE -> { orbTitle.text = greeting(); orbDetail.text = if (Setup.ready(this)) "" else "Finish setup below so Jarvis can work everywhere." }
+            Stage.LISTENING -> { orbTitle.text = s.heard.ifBlank { "Listening…" }; orbDetail.text = if (s.handsFree) "Pause when you're done" else "Tap the orb when you're done" }
+            Stage.WORKING -> { orbTitle.text = s.title; orbDetail.text = listOfNotNull(s.detail, s.heard.takeIf { it.isNotBlank() }?.let { "“$it”" }).joinToString("\n") }
+            Stage.CONFIRM -> { orbTitle.text = s.title; orbDetail.text = listOfNotNull(s.detail, "Going ahead in ${s.countdown}s").joinToString("\n") }
+            Stage.CHOOSE -> { orbTitle.text = s.title; orbDetail.text = "" }
             Stage.RESULT -> { orbTitle.text = s.title; orbDetail.text = s.detail ?: (if (s.heard.isNotBlank()) "“${s.heard}”" else "") }
         }
         orbDetail.gone(orbDetail.text.isNullOrBlank())
+
+        // The hint types only while nothing else is happening.
+        typer.gone(!idle)
+        if (idle && tab == 0 && resumed) typer.start() else typer.stop()
+
+        // What Jarvis is about to do, live while you talk.
+        val pv = s.preview?.takeIf { s.stage == Stage.LISTENING }
+        if (pv != null) {
+            val c = s.cat?.let { catColor(it) } ?: Theme.ACCENT
+            previewText.text = pv
+            previewIcon.kind = s.cat?.let { catGlyph(it) } ?: "spark"
+            previewIcon.color = c
+            previewPill.background = Theme.rounded(Theme.withAlpha(c, 24), dp(20).toFloat(), dp(1), Theme.withAlpha(c, 90))
+            if (previewPill.visibility != View.VISIBLE) {
+                previewPill.visibility = View.VISIBLE
+                previewPill.alpha = 0f; previewPill.translationY = dp(6).toFloat()
+                previewPill.animate().alpha(1f).translationY(0f).setDuration(180).start()
+            }
+        } else previewPill.visibility = View.GONE
+        bgTag.gone(!(s.stage == Stage.WORKING && s.background))
+        if (prev == null || prev.stage != s.stage || prev.followUps != s.followUps || prev.options != s.options || prev.canUndo != s.canUndo) renderActions(s)
+    }
+
+    /** The buttons under the orb: answers to a question, or the natural next steps after a result. */
+    private fun renderActions(s: SessionState) {
+        actionRow.removeAllViews()
+        actionRow.orientation = if (s.stage == Stage.CHOOSE) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+        fun add(v: View) = actionRow.addView(v, LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
+        when (s.stage) {
+            Stage.CONFIRM -> {
+                add(chip("Cancel", color = Theme.BAD) { app.session.answerConfirm(false) })
+                add(chip("Do it now", filled = true, color = Theme.WARN) { app.session.answerConfirm(true) })
+            }
+            Stage.CHOOSE -> {
+                s.options.forEachIndexed { i, o -> add(chip(o, color = Theme.TEXT) { app.session.answerChoice(i) }) }
+                add(chip("Cancel", color = Theme.TEXT_DIM) { app.session.answerChoice(null) })
+            }
+            Stage.RESULT -> {
+                s.followUps.forEach { f -> add(chip(f.replaceFirstChar { it.uppercaseChar() }, color = Theme.TEXT) { app.session.runText(f, Source.APP) }) }
+                if (s.canUndo) add(chip("Undo", color = Theme.TEXT_DIM) { app.session.undo() })
+            }
+            else -> {}
+        }
+        actionRow.gone(actionRow.childCount == 0)
+        for (k in 0 until actionRow.childCount) actionRow.getChildAt(k).apply {
+            alpha = 0f; translationY = dp(6).toFloat()
+            animate().alpha(1f).translationY(0f).setStartDelay(60L * k).setDuration(200).start()
+        }
     }
 
     private fun renderSetup() {
@@ -374,6 +674,7 @@ class MainActivity : Activity() {
 
     private fun renderHistory() {
         if (!::historyBox.isInitialized) return
+        renderStats(); renderNow()
         historyBox.removeAllViews()
         val items = app.prefs.history().take(12)
         if (items.isEmpty()) return
@@ -381,26 +682,35 @@ class MainActivity : Activity() {
         head.addView(sectionTitle("Recent"), lp(0, -2, weight = 1f))
         head.addView(text(12.5f, Theme.TEXT_FAINT, Theme.bold, "Clear").apply { setPadding(dp(12), dp(22), dp(4), dp(10)); setOnClickListener { app.prefs.clearHistory() } })
         historyBox.addView(head)
+        val today = LocalDate.now().toEpochDay()
         val card = surface()
-        items.forEachIndexed { i, h ->
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.TOP
-                setPadding(dp(16), dp(13), dp(16), dp(13))
-                background = Theme.ripple(Theme.rounded(0, 0f))
-                isClickable = true
-                setOnClickListener { fill(h.heard) }
-            }
-            val dot = View(this).apply { background = Theme.rounded(if (h.ok) Theme.GOOD else Theme.BAD, dp(4).toFloat()) }
-            row.addView(dot, LinearLayout.LayoutParams(dp(8), dp(8)).apply { topMargin = dp(6); marginEnd = dp(12) })
-            val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            texts.addView(text(14.5f, Theme.TEXT, Theme.regular, h.heard).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
-            texts.addView(text(12.5f, if (h.ok) Theme.TEXT_DIM else Theme.BAD, Theme.regular, listOfNotNull(h.text, h.detail).joinToString(" — ")).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }, lp(t = dp(3)))
-            row.addView(texts, lp(0, -2, weight = 1f))
-            row.addView(text(11f, Theme.TEXT_FAINT, Theme.regular, DateUtils.getRelativeTimeSpanString(h.at, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE)).apply { setPadding(dp(10), dp(2), 0, 0) })
-            card.addView(row)
-            if (i < items.lastIndex) card.addView(View(this).apply { setBackgroundColor(Theme.LINE) }, lp(-1, 1, l = dp(36)))
+        card.setPadding(0, dp(4), 0, dp(6))
+        items.groupBy { val d = app.prefs.day(it.at); if (d >= today - 1) d else Long.MIN_VALUE }.entries.forEachIndexed { gi, (d, list) ->
+            val name = when (d) { today -> "Today"; today - 1 -> "Yesterday"; else -> "Earlier" }
+            card.addView(label(name, Theme.TEXT_FAINT).apply { textSize = 10.5f; setPadding(dp(48), dp(if (gi == 0) 10 else 16), dp(16), 0) })
+            list.forEachIndexed { i, h -> card.addView(timelineRow(h, i == 0, i == list.lastIndex, d != Long.MIN_VALUE)) }
         }
         historyBox.addView(card)
+    }
+
+    /** One command on the timeline: tap to put it back in the box, long-press to run it again. */
+    private fun timelineRow(h: HistoryItem, first: Boolean, last: Boolean, recent: Boolean): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(14), 0, dp(16), 0)
+            background = Theme.ripple(Theme.rounded(0, 0f))
+            isClickable = true; isLongClickable = true
+            setOnClickListener { fill(h.heard) }
+            setOnLongClickListener { app.session.runText(h.heard, Source.APP); true }
+        }
+        row.addView(Rail(this, first, last, if (h.ok) Theme.GOOD else Theme.BAD), LinearLayout.LayoutParams(dp(22), -1).apply { marginEnd = dp(12) })
+        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(12), 0, dp(12)) }
+        texts.addView(text(14.5f, Theme.TEXT, Theme.regular, h.heard).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
+        texts.addView(text(12.5f, if (h.ok) Theme.TEXT_DIM else Theme.BAD, Theme.regular, listOfNotNull(h.text, h.detail).joinToString(" — ")).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }, lp(t = dp(4)))
+        row.addView(texts, lp(0, -2, weight = 1f))
+        val time = if (recent) android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date(h.at)) else dayName(app.prefs.day(h.at), TextStyle.SHORT)
+        row.addView(text(11f, Theme.TEXT_FAINT, Theme.regular, time).apply { setPadding(dp(10), dp(15), 0, 0) })
+        return row
     }
 
     private inner class Progress(private val f: Float) : View(this@MainActivity) {
@@ -577,8 +887,9 @@ class MainActivity : Activity() {
         val col = column()
         col.addView(text(26f, Theme.TEXT, Theme.bold, "Settings"), lp(t = dp(10)))
 
-        col.addView(sectionTitle("Bubble"))
+        col.addView(sectionTitle("Look and feel"))
         col.addView(group(
+            toggleRow("spark", "Screen glow", "The edges of your screen light up while Jarvis listens and works, then flash green or red.", p.aura) { p.aura = it },
             toggleRow("bubble", "Show the bubble", "A slim handle on the edge of the screen. Tap it to talk.", p.bubble) { p.bubble = it },
             pickRow("moon", "At rest", listOf("Handle", "Dot", "Orb"), p.bubbleRest) { p.bubbleRest = it },
             pickRow("size", "Size", listOf("Small", "Medium", "Large"), p.bubbleSize) { p.bubbleSize = it },
@@ -617,7 +928,8 @@ class MainActivity : Activity() {
         col.addView(sectionTitle("Privacy"))
         col.addView(group(
             infoRow("shield", "Everything stays on your phone", "Jarvis reads the screen only while doing what you asked, never stores it, and never touches banking, payment or password screens. " +
-                "Speech goes through Android's own speech recognition. Your last 40 commands are kept here so you can repeat them."),
+                "Speech goes through Android's own speech recognition. Your last 40 commands are kept here so you can repeat them, " +
+                "plus a count per day (no words) for the home screen."),
             linkRow("trash", "Clear history", null) { app.prefs.clearHistory() },
         ))
 
@@ -687,6 +999,8 @@ class MainActivity : Activity() {
 
     companion object {
         const val EXTRA_SETUP = "setup"
+        /** Phrases about the last command, never worth suggesting on their own. */
+        private val META = setOf("do it again", "do that again", "repeat that", "undo that", "cancel that", "never mind", "help me")
         /** The printable phrasebook, published next to the app on every build. */
         const val PHRASEBOOK_URL = "https://github.com/nikhilraman369-cloud/vision-/releases/download/latest-build/Jarvis-Phrasebook.pdf"
     }

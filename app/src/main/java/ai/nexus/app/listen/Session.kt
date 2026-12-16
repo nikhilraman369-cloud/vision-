@@ -17,6 +17,7 @@ import ai.nexus.app.ui.MainActivity
 import ai.nexus.core.command.Act
 import ai.nexus.core.command.Cat
 import ai.nexus.core.command.Command
+import ai.nexus.core.command.Describe
 import ai.nexus.core.command.Plan
 import ai.nexus.core.exec.Outcome
 import ai.nexus.core.exec.Report
@@ -50,6 +51,14 @@ data class SessionState(
     val earbuds: Boolean = false,
     /** Pocket or earbuds: the command ends when you pause. */
     val handsFree: Boolean = false,
+    /** Listening and working: what Jarvis will do, read live from your words ("Message Priya · “on my way”"). */
+    val preview: String? = null,
+    /** The group of what's being done, for its icon. */
+    val cat: Cat? = null,
+    /** Result: natural next steps, as phrases Jarvis understands (tap to run). */
+    val followUps: List<String> = emptyList(),
+    /** Working behind the still picture of your screen. */
+    val background: Boolean = false,
 )
 
 /**
@@ -77,6 +86,10 @@ class Session(private val app: JarvisApp) : Ears.Listener {
 
     /** The app screen, when it is in front, steps aside for commands that work on another app's screen. */
     @Volatile var stepAside: (() -> Unit)? = null
+
+    /** Jarvis's own screen is in front and shows everything itself, so the floating card keeps out of its way. */
+    @Volatile var screenInFront = false
+        set(v) { if (field != v) { field = v; main.post { watchers.forEach { it(state) } } } }
 
     // ---------------------------------------------------------------- watching
 
@@ -162,7 +175,24 @@ class Session(private val app: JarvisApp) : Ears.Listener {
     // ---------------------------------------------------------------- what the ears hear
 
     override fun onPartial(text: String) {
-        if (state.stage == Stage.LISTENING) update { it.copy(heard = text) }
+        if (state.stage != Stage.LISTENING) return
+        update { it.copy(heard = text) }
+        previewText = text
+        main.removeCallbacks(previewJob)
+        main.postDelayed(previewJob, 80)
+    }
+
+    /** Reads your words as you speak, so the card can show what Jarvis is about to do before you finish. */
+    @Volatile private var previewText = ""
+    private val previewJob = Runnable {
+        val t = previewText
+        if (t.isBlank() || state.stage != Stage.LISTENING) return@Runnable
+        exec.execute {
+            val plan = runCatching { app.brain.understand(t) }.getOrNull() ?: return@execute
+            val line = runCatching { Describe.plan(plan) }.getOrNull()
+            val cat = runCatching { Describe.cat(plan) }.getOrNull()
+            main.post { if (state.stage == Stage.LISTENING && previewText == t) update { it.copy(preview = line, cat = cat ?: it.cat) } }
+        }
     }
 
     override fun onLevel(level: Float) { levelWatchers.forEach { it(level) } }
@@ -194,11 +224,14 @@ class Session(private val app: JarvisApp) : Ears.Listener {
 
     private fun run(alternatives: List<String>) {
         cancelFlag = false
-        set(SessionState(Stage.WORKING, heard = alternatives.first(), title = "On it…"))
+        main.removeCallbacks(previewJob)
+        set(SessionState(Stage.WORKING, heard = alternatives.first(), title = state.preview ?: "On it…", cat = state.cat))
         app.haptics.heard()
         exec.execute {
             val plan = runCatching { pick(alternatives) }.getOrElse { Plan(alternatives.first(), emptyList()) }
-            update { it.copy(heard = plan.heard) }
+            val line = runCatching { Describe.plan(plan) }.getOrNull()
+            val cat = runCatching { Describe.cat(plan) }.getOrNull()
+            update { it.copy(heard = plan.heard, title = line ?: "On it…", cat = cat, preview = line) }
             // Music keeps its pause until the new song starts; everything else gets the music back right away.
             if (plan.commands.none { it.act.cat == Cat.MEDIA }) main.post { ears.release() }
             ListenActivity.close()
@@ -213,6 +246,7 @@ class Session(private val app: JarvisApp) : Ears.Listener {
             val awake = runCatching { app.sys<PowerManager>().isInteractive && !app.sys<KeyguardManager>().isKeyguardLocked }.getOrDefault(false)
             val covered = app.prefs.background && awake && a11y != null && plan.commands.isNotEmpty() && plan.commands.all { it.act in behindCover } &&
                 start != null && start != app.packageName && runCatching { sleep(140); a11y.overlay.coverScreen() }.getOrDefault(false)
+            if (covered) update { it.copy(background = true) }
             val report = try { app.executor.run(plan) } catch (e: Throwable) {
                 Report(plan.heard, listOf(Step(Command(Act.ANYTHING, heard = plan.heard), Outcome.fail("Something went wrong", e.message?.take(140)))))
             } finally {
@@ -255,17 +289,19 @@ class Session(private val app: JarvisApp) : Ears.Listener {
         // Several steps: say what each did.
         val text = if (r.steps.size > 1 && ok) r.steps.joinToString(" · ") { it.outcome.text } else last.text
         val canUndo = ok && r.steps.any { it.outcome.undo != null }
-        result(Outcome(ok, text, last.detail, last.answer), r.heard, canUndo)
+        val next = if (!ok) emptyList() else runCatching { r.steps.lastOrNull()?.command?.let { Describe.followUps(it) } }.getOrNull().orEmpty().take(2)
+        result(Outcome(ok, text, last.detail, last.answer), r.heard, canUndo, next)
         app.prefs.addHistory(HistoryItem(r.heard, ok, text, last.detail, System.currentTimeMillis()))
     }
 
-    private fun result(o: Outcome, heard: String, canUndo: Boolean = false) {
-        set(SessionState(Stage.RESULT, heard = heard, title = o.text, detail = o.detail, ok = o.ok, canUndo = canUndo, answer = o.answer))
+    private fun result(o: Outcome, heard: String, canUndo: Boolean = false, followUps: List<String> = emptyList()) {
+        set(SessionState(Stage.RESULT, heard = heard, title = o.text, detail = o.detail, ok = o.ok, canUndo = canUndo, answer = o.answer,
+            cat = state.cat, followUps = followUps))
         if (o.ok) app.haptics.success() else app.haptics.fail()
         val ms = when {
             o.answer -> 7000L
             !o.ok -> 6000L
-            canUndo -> 4500L
+            canUndo || followUps.isNotEmpty() -> 4800L
             else -> 2600L
         } + (o.detail?.length ?: 0) * 25L
         val h = Runnable { if (state.stage == Stage.RESULT) set(SessionState()) }
@@ -275,8 +311,9 @@ class Session(private val app: JarvisApp) : Ears.Listener {
 
     // ---------------------------------------------------------------- the executor asks (worker thread)
 
+    /** A step of the work ("Opening WhatsApp…"): under the plan's line when there is one, else as the title. */
     fun progress(text: String) {
-        if (state.stage == Stage.WORKING && !cancelFlag) update { it.copy(title = text) }
+        if (state.stage == Stage.WORKING && !cancelFlag) update { if (it.preview != null) it.copy(detail = text) else it.copy(title = text) }
     }
 
     fun confirm(title: String, detail: String?, seconds: Int): Boolean {
@@ -322,7 +359,7 @@ class Session(private val app: JarvisApp) : Ears.Listener {
         set(state.copy(stage = Stage.CHOOSE, title = title, detail = null, options = options.take(6)))
         app.haptics.tick()
         latch.await(20, TimeUnit.SECONDS)
-        if (state.stage == Stage.CHOOSE) set(state.copy(stage = Stage.WORKING, title = "On it…", options = emptyList()))
+        if (state.stage == Stage.CHOOSE) set(state.copy(stage = Stage.WORKING, title = state.preview ?: "On it…", options = emptyList()))
         chooseLatch = null
         return chosen
     }
@@ -331,7 +368,7 @@ class Session(private val app: JarvisApp) : Ears.Listener {
         val latch = chooseLatch ?: return
         chosen = i
         if (i == null) cancelFlag = true
-        set(state.copy(stage = Stage.WORKING, title = if (i == null) "Cancelled" else "On it…", options = emptyList()))
+        set(state.copy(stage = Stage.WORKING, title = if (i == null) "Cancelled" else state.preview ?: "On it…", options = emptyList()))
         latch.countDown()
     }
 

@@ -11,8 +11,8 @@ android {
         applicationId = "ai.nexus.app"
         minSdk = 28
         targetSdk = 35
-        versionCode = 61
-        versionName = "6.1.0"
+        versionCode = 62
+        versionName = "6.2.0"
     }
 
     // Permanent signing key (from the NEXUS_SIGNING_KEY secret in CI), so each update installs over the last one.

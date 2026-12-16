@@ -23,7 +23,10 @@ import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 
-/** The big orb on the home screen: breathes while waiting, follows your voice, spins while working. */
+/**
+ * The big orb on the home screen: breathes while waiting, follows your voice, swirls while working, and pools its
+ * light on the floor beneath it.
+ */
 class HeroOrb(ctx: Context) : View(ctx) {
     private val d = resources.displayMetrics.density
     var stage = Stage.IDLE; set(v) { field = v; invalidate() }
@@ -66,61 +69,42 @@ class HeroOrb(ctx: Context) : View(ctx) {
 
     // ------------------------------------------------------------ the living orb (Android 13+, drawn on the GPU)
 
-    private val aurora: Any? = if (android.os.Build.VERSION.SDK_INT >= 33) runCatching { android.graphics.RuntimeShader(AURORA) }.getOrNull() else null
-    private val auroraPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val now = FloatArray(9)
-    private var work = 0f
-    private var clock = 0f
-    private var lastFrame = 0L
-
-    private fun target(): IntArray = when (stage) {
-        Stage.RESULT -> if (ok) intArrayOf(Theme.AURORA_C, 0xFF2FD6A0.toInt(), Theme.AURORA_B) else intArrayOf(0xFFFF5C78.toInt(), 0xFFB3364F.toInt(), 0xFF8F7BFF.toInt())
-        Stage.CONFIRM, Stage.CHOOSE -> intArrayOf(0xFFFFC452.toInt(), 0xFFFF8A4C.toInt(), 0xFFFF5C9A.toInt())
-        else -> intArrayOf(Theme.AURORA_A, Theme.AURORA_B, Theme.AURORA_C)
-    }
+    private val aurora = AuroraOrb()
 
     /** Draws the aurora orb; false when this phone can't, so the classic orb is drawn instead. */
     private fun drawAurora(c: Canvas): Boolean {
-        if (android.os.Build.VERSION.SDK_INT < 33 || !c.isHardwareAccelerated) return false
-        val sh = aurora as? android.graphics.RuntimeShader ?: return false
-        return runCatching {
-            val ms = android.os.SystemClock.uptimeMillis()
-            val dt = if (lastFrame == 0L) 0.016f else ((ms - lastFrame) / 1000f).coerceIn(0f, 0.05f)
-            lastFrame = ms
-            val goal = target()
-            for (k in 0 until 3) {
-                val g = goal[k]
-                val rgb = floatArrayOf(android.graphics.Color.red(g) / 255f, android.graphics.Color.green(g) / 255f, android.graphics.Color.blue(g) / 255f)
-                for (j in 0 until 3) { val i = k * 3 + j; now[i] = if (now[i] == 0f && clock == 0f) rgb[j] else now[i] + (rgb[j] - now[i]) * 0.08f }
-            }
-            val wantWork = if (stage == Stage.WORKING) 1f else 0f
-            work += (wantWork - work) * 0.06f
-            val lv = when (stage) { Stage.LISTENING -> shown; Stage.WORKING -> 0.25f; else -> 0f }
-            clock += dt * (1f + 2.2f * work + 1.5f * lv)
-            sh.setFloatUniform("uRes", width.toFloat(), height.toFloat())
-            sh.setFloatUniform("uTime", clock)
-            sh.setFloatUniform("uLevel", lv.coerceIn(0f, 1f))
-            sh.setFloatUniform("uWork", work)
-            sh.setFloatUniform("uA", now[0], now[1], now[2])
-            sh.setFloatUniform("uB", now[3], now[4], now[5])
-            sh.setFloatUniform("uC", now[6], now[7], now[8])
-            auroraPaint.shader = sh
-            c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), auroraPaint)
-            // A check or a cross floats over the orb when it's done.
-            if (stage == Stage.RESULT) {
-                val cx = width / 2f; val cy = height / 2f; val r = min(width, height) * 0.27f
-                ring.shader = null; ring.color = 0xF2FFFFFF.toInt(); ring.strokeWidth = 4.5f * d
-                path.reset()
-                if (ok) { path.moveTo(cx - r * 0.34f, cy + r * 0.02f); path.lineTo(cx - r * 0.08f, cy + r * 0.28f); path.lineTo(cx + r * 0.38f, cy - r * 0.26f) }
-                else { path.moveTo(cx - r * 0.24f, cy - r * 0.24f); path.lineTo(cx + r * 0.24f, cy + r * 0.24f); path.moveTo(cx + r * 0.24f, cy - r * 0.24f); path.lineTo(cx - r * 0.24f, cy + r * 0.24f) }
-                c.drawPath(path, ring)
-            }
-            true
-        }.getOrDefault(false)
+        if (!aurora.draw(c, 0f, 0f, width.toFloat(), height.toFloat(), stage, ok, shown)) return false
+        // A check or a cross floats over the orb when it's done.
+        if (stage == Stage.RESULT) {
+            val cx = width / 2f; val cy = height / 2f; val r = min(width, height) * 0.27f
+            ring.shader = null; ring.color = 0xF2FFFFFF.toInt(); ring.strokeWidth = 4.5f * d
+            path.reset()
+            if (ok) { path.moveTo(cx - r * 0.34f, cy + r * 0.02f); path.lineTo(cx - r * 0.08f, cy + r * 0.28f); path.lineTo(cx + r * 0.38f, cy - r * 0.26f) }
+            else { path.moveTo(cx - r * 0.24f, cy - r * 0.24f); path.lineTo(cx + r * 0.24f, cy + r * 0.24f); path.moveTo(cx + r * 0.24f, cy - r * 0.24f); path.lineTo(cx - r * 0.24f, cy + r * 0.24f) }
+            c.drawPath(path, ring)
+        }
+        return true
+    }
+
+    private val floor = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val floorM = android.graphics.Matrix()
+
+    /** A soft pool of the orb's light on the floor beneath it, brighter while it listens and works. */
+    private fun drawFloor(c: Canvas, a: Int, b: Int) {
+        val r = min(width, height) * 0.265f
+        val cx = width / 2f; val fy = height / 2f + r * 1.4f
+        val rx = r * 1.3f; val ry = r * 0.17f
+        val k = when (stage) { Stage.LISTENING -> 0.6f + 0.4f * shown; Stage.WORKING -> 0.85f; Stage.IDLE -> 0.5f; else -> 0.75f }
+        floor.shader = RadialGradient(0f, 0f, 1f, intArrayOf(Theme.withAlpha(a, (150 * k).toInt()), Theme.withAlpha(b, (56 * k).toInt()), Theme.withAlpha(b, 0)),
+            floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP).also { floorM.setScale(rx, ry); floorM.postTranslate(cx, fy); it.setLocalMatrix(floorM) }
+        c.drawOval(cx - rx, fy - ry, cx + rx, fy + ry, floor)
     }
 
     override fun onDraw(c: Canvas) {
-        if (drawAurora(c)) return
+        if (aurora.available(c)) {
+            drawFloor(c, aurora.palette.color(0), aurora.palette.color(1))
+            if (drawAurora(c)) return
+        } else drawFloor(c, color(), color())
         val cx = width / 2f; val cy = height / 2f
         val r = min(width, height) * 0.30f
         val col = color()
@@ -191,49 +175,6 @@ class HeroOrb(ctx: Context) : View(ctx) {
         }
     }
 }
-
-/**
- * The orb, as a GPU shader: a sphere of slowly flowing aurora light with a soft halo. It breathes at rest, its edge
- * ripples with your voice, and it swirls faster while working. Colours are mixed in by the view per stage.
- */
-private const val AURORA = """
-uniform float2 uRes;
-uniform float uTime;
-uniform float uLevel;
-uniform float uWork;
-uniform float3 uA;
-uniform float3 uB;
-uniform float3 uC;
-
-half4 main(float2 p) {
-    float s = min(uRes.x, uRes.y);
-    float2 uv = (p - 0.5 * uRes) / s;
-    float r = length(uv);
-    float ang = atan(uv.y, uv.x);
-    float t = uTime;
-    float R = 0.265 + 0.010 * sin(t * 1.4) + 0.05 * uLevel;
-    float wob = sin(ang * 3.0 + t * 1.3) * 0.55 + sin(ang * 5.0 - t * 2.1) * 0.30 + sin(ang * 9.0 + t * 3.3) * 0.15;
-    float edge = R + wob * (0.005 + 0.040 * uLevel + 0.006 * uWork);
-    float body = smoothstep(edge + 0.005, edge - 0.005, r);
-    float2 q = uv * 4.2;
-    float flow = sin(q.x + t * 0.7 + sin(q.y * 1.3 - t * 0.9) * 1.6) + sin(q.y * 1.1 - t * 0.6 + sin(q.x * 1.7 + t * 0.8) * 1.4);
-    flow = clamp(flow * 0.25 + 0.5, 0.0, 1.0);
-    float swirl = sin(ang * 2.0 + r * 10.0 - t * (1.0 + 4.0 * uWork)) * 0.5 + 0.5;
-    float3 col = mix(uA, uB, flow);
-    col = mix(col, uC, swirl * 0.45);
-    float depth = clamp(1.0 - r / max(edge, 0.001), 0.0, 1.0);
-    float rim = smoothstep(0.82, 1.0, 1.0 - depth);
-    float3 inner = col * (0.30 + 0.70 * pow(depth, 0.55)) + col * rim * 0.65;
-    float spec = smoothstep(0.15, 0.0, length(uv - float2(-0.085, -0.10)));
-    inner += float3(1.0, 1.0, 1.0) * spec * 0.30;
-    float d = max(r - edge, 0.0);
-    float glow = exp(-d * (15.0 - 6.0 * uLevel)) * (0.40 + 0.45 * uLevel + 0.15 * uWork);
-    float3 halo = mix(uA, uB, 0.5 + 0.5 * sin(ang + t * 0.8)) * glow;
-    float3 c = inner * body + halo * (1.0 - body);
-    float a = clamp(body + glow * (1.0 - body), 0.0, 1.0);
-    return half4(half3(c), half(a));
-}
-"""
 
 /** A smooth on/off switch. */
 class Toggle(ctx: Context, initial: Boolean, private val onChange: (Boolean) -> Unit) : View(ctx) {

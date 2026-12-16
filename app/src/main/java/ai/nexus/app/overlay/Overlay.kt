@@ -1,6 +1,9 @@
 package ai.nexus.app.overlay
 
 import ai.nexus.app.sys
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -14,6 +17,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import ai.nexus.app.JarvisApp
 import ai.nexus.app.listen.SessionState
 import ai.nexus.app.listen.Source
@@ -27,8 +31,8 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 /**
- * The bubble, the card and the tap numbers, drawn above every app and the lock screen (accessibility overlay).
- * During Jarvis's own taps and swipes they let touches through.
+ * The screen-edge glow, the bubble, the card and the tap numbers, drawn above every app and the lock screen
+ * (accessibility overlay). During Jarvis's own taps and swipes they let touches through; the glow never takes touches.
  */
 class Overlay(private val service: JarvisAccessibility) {
     private val main = Handler(Looper.getMainLooper())
@@ -39,6 +43,8 @@ class Overlay(private val service: JarvisAccessibility) {
     private val bubble = BubbleView(service)
     private val card = CardView(service, app.session)
     private val numbers = NumbersView(service)
+    private val aura = AuraView(service)
+    private var auraAdded = false
     private var bubbleAdded = false
     private var cardAdded = false
     private var numbersAdded = false
@@ -49,7 +55,12 @@ class Overlay(private val service: JarvisAccessibility) {
     private val bubbleLp = params(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT)
     private val cardLp = params(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT).apply {
         gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-        windowAnimations = android.R.style.Animation_Toast
+    }
+    /** Edge to edge, over the status and navigation bars too. */
+    private val auraLp = params(1, 1).apply {
+        gravity = Gravity.TOP or Gravity.START
+        flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        if (Build.VERSION.SDK_INT >= 30) fitInsetsTypes = 0
     }
     private val numbersLp = params(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT).apply {
         gravity = Gravity.TOP or Gravity.START
@@ -69,8 +80,12 @@ class Overlay(private val service: JarvisAccessibility) {
     // ---------------------------------------------------------------- lifecycle
 
     fun start() {
+        // The glow goes in first, so the bubble and the card always sit above it.
+        aura.corner = screenCorner()
+        sizeAura()
+        runCatching { wm.addView(aura, auraLp); auraAdded = true }
         unsubscribe += app.session.observe { render(it) }
-        unsubscribe += app.session.observeLevel { v -> main.post { bubble.level(v); card.level(v) } }
+        unsubscribe += app.session.observeLevel { v -> main.post { bubble.level(v); card.level(v); aura.level(v) } }
         unsubscribe += app.prefs.onChange { main.post { refreshBubble() } }
         unsubscribe += app.pocket.observe { main.post { refreshTouch() } }
         bubble.setOnTouchListener(Drag())
@@ -80,8 +95,8 @@ class Overlay(private val service: JarvisAccessibility) {
 
     fun stop() {
         unsubscribe.forEach { it() }; unsubscribe.clear()
-        listOf(bubble to bubbleAdded, card to cardAdded, numbers to numbersAdded).forEach { (v, added) -> if (added) runCatching { wm.removeViewImmediate(v) } }
-        bubbleAdded = false; cardAdded = false; numbersAdded = false
+        listOf(bubble to bubbleAdded, card to cardAdded, numbers to numbersAdded, aura to auraAdded).forEach { (v, added) -> if (added) runCatching { wm.removeViewImmediate(v) } }
+        bubbleAdded = false; cardAdded = false; numbersAdded = false; auraAdded = false
     }
 
     // ---------------------------------------------------------------- what the session shows
@@ -96,7 +111,10 @@ class Overlay(private val service: JarvisAccessibility) {
         if (wasIdle && s.stage != Stage.IDLE) sizeBubble()
         bubble.stage = s.stage
         refreshBubble()
-        if (s.stage == Stage.IDLE) { hideCard(); return }
+        aura.ok = s.ok
+        aura.stage = if (app.prefs.aura) s.stage else Stage.IDLE
+        // Jarvis's own screen shows the same thing, so the card waits until you leave it (or Jarvis steps aside).
+        if (s.stage == Stage.IDLE || app.session.screenInFront) { hideCard(); return }
         card.render(s)
         showCard()
     }
@@ -106,13 +124,41 @@ class Overlay(private val service: JarvisAccessibility) {
         cardLp.width = w
         cardLp.y = statusBar() + (6 * d).toInt()
         applyTouch(cardLp)
-        if (!cardAdded) { runCatching { wm.addView(card, cardLp); cardAdded = true } }
-        else runCatching { wm.updateViewLayout(card, cardLp) }
+        if (!cardAdded) {
+            runCatching { wm.addView(card, cardLp); cardAdded = true }
+            if (cardAdded) card.enter()
+        } else {
+            if (cardLeaving) { cardLeaving = false; card.enter() }
+            runCatching { wm.updateViewLayout(card, cardLp) }
+        }
     }
 
+    private var cardLeaving = false
+
+    /** The card lifts away, then its window goes. */
     private fun hideCard() {
-        if (cardAdded) runCatching { wm.removeView(card) }
-        cardAdded = false
+        if (!cardAdded || cardLeaving) return
+        cardLeaving = true
+        card.exit {
+            if (!cardLeaving) return@exit
+            cardLeaving = false
+            if (cardAdded) runCatching { wm.removeView(card) }
+            cardAdded = false
+        }
+    }
+
+    /** The display's corner radius, so the glow follows the glass. */
+    private fun screenCorner(): Float = runCatching {
+        if (Build.VERSION.SDK_INT >= 31) service.sys<android.hardware.display.DisplayManager>().getDisplay(android.view.Display.DEFAULT_DISPLAY)
+            ?.getRoundedCorner(android.view.RoundedCorner.POSITION_TOP_LEFT)?.radius?.toFloat() else null
+    }.getOrNull()?.takeIf { it > 0f } ?: (36 * d)
+
+    private fun screenBounds(): android.graphics.Rect = if (Build.VERSION.SDK_INT >= 30) wm.maximumWindowMetrics.bounds
+        else android.graphics.Rect(0, 0, service.resources.displayMetrics.widthPixels, service.resources.displayMetrics.heightPixels)
+
+    private fun sizeAura() {
+        val b = screenBounds()
+        auraLp.width = b.width(); auraLp.height = b.height()
     }
 
     private fun statusBar(): Int {
@@ -168,6 +214,7 @@ class Overlay(private val service: JarvisAccessibility) {
         main.post {
             if (bubbleAdded && !dragging) sizeBubble()
             if (cardAdded) showCard()
+            if (auraAdded) { sizeAura(); runCatching { wm.updateViewLayout(aura, auraLp) } }
         }
     }
 
@@ -247,7 +294,7 @@ class Overlay(private val service: JarvisAccessibility) {
 
     /** Hides everything for a moment (screenshots, locking). Waits until it is gone when called off the main thread. */
     fun hideFor(ms: Long) {
-        val views = listOf(bubble, card, numbers)
+        val views = listOf(bubble, card, numbers, aura)
         onMain { views.forEach { it.alpha = 0f } }
         main.postDelayed({ views.forEach { it.animate().alpha(1f).setDuration(160).start() } }, ms)
         if (Looper.myLooper() != Looper.getMainLooper()) Thread.sleep(90)
@@ -256,22 +303,30 @@ class Overlay(private val service: JarvisAccessibility) {
     // ---------------------------------------------------------------- working in the background
 
     private var cover: android.widget.ImageView? = null
-    private var coverBuffer: android.hardware.HardwareBuffer? = null
+    private var coverAnim: ValueAnimator? = null
+    private var coverLevel = 0f
+
+    private fun own(): List<View> = listOf(aura, card, bubble, numbers)
 
     /**
      * Freezes what you see: takes a picture of the screen and lays it over everything, so Jarvis can open WhatsApp,
-     * flip a Quick Settings tile or start a song underneath without anything moving in front of you. The card and the
-     * bubble stay on top. Touches pass through the picture. Call off the main thread; returns once the cover is up.
+     * flip a Quick Settings tile or start a song underneath without anything moving in front of you. The picture then
+     * softly blurs and dims while the glow flows around it, so it reads as "Jarvis is on it", and the card and bubble stay
+     * on top. Touches pass through. Call off the main thread; returns once the cover is up.
      */
     fun coverScreen(): Boolean {
         if (Build.VERSION.SDK_INT < 30 || Looper.myLooper() == Looper.getMainLooper()) return false
+        // Jarvis's own glow, card and bubble step out of the picture for an instant.
+        onMain { own().forEach { it.animate().cancel(); it.alpha = 0f } }
+        Thread.sleep(48)
         val shot = CountDownLatch(1)
         var bitmap: android.graphics.Bitmap? = null
         runCatching {
             service.takeScreenshot(android.view.Display.DEFAULT_DISPLAY, { r -> r.run() }, object : android.accessibilityservice.AccessibilityService.TakeScreenshotCallback {
                 override fun onSuccess(result: android.accessibilityservice.AccessibilityService.ScreenshotResult) {
-                    coverBuffer = result.hardwareBuffer
-                    bitmap = android.graphics.Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)
+                    // The bitmap keeps its own reference to the buffer, so ours can be closed right away.
+                    bitmap = runCatching { android.graphics.Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace) }.getOrNull()
+                    runCatching { result.hardwareBuffer.close() }
                     shot.countDown()
                 }
                 override fun onFailure(errorCode: Int) { shot.countDown() }
@@ -287,7 +342,7 @@ class Overlay(private val service: JarvisAccessibility) {
                     // A private screen (banking, DRM) can't be pictured: a calm black veil stands in for it.
                     if (pic != null) setImageBitmap(pic) else setBackgroundColor(0xF2000000.toInt())
                 }
-                val size = if (Build.VERSION.SDK_INT >= 30) wm.maximumWindowMetrics.bounds else android.graphics.Rect(0, 0, service.resources.displayMetrics.widthPixels, service.resources.displayMetrics.heightPixels)
+                val size = screenBounds()
                 val lp = params(size.width(), size.height()).apply {
                     gravity = Gravity.TOP or Gravity.START
                     flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
@@ -295,32 +350,61 @@ class Overlay(private val service: JarvisAccessibility) {
                 }
                 wm.addView(v, lp)
                 cover = v
-                // Keep the card and the bubble above the picture.
+                coverLevel = 0f
+                // Keep the glow, the card and the bubble above the picture.
+                if (auraAdded) { wm.removeViewImmediate(aura); wm.addView(aura, auraLp); aura.invalidate() }
                 if (cardAdded) { wm.removeViewImmediate(card); wm.addView(card, cardLp) }
                 if (bubbleAdded) { wm.removeViewImmediate(bubble); wm.addView(bubble, bubbleLp) }
                 ok = true
+                if (pic != null) settle(v, 1f, 460L)
             }
+            own().forEach { it.animate().alpha(1f).setDuration(150).start() }
         }
-        if (!ok) releaseCover()
         Thread.sleep(60)
         return ok
     }
 
-    /** Lifts the cover with a short fade, showing the app you were in again. */
+    /** Clears the blur, then lifts the picture, showing the app you were in again. */
     fun uncoverScreen() {
         onMain {
             val v = cover ?: return@onMain
             cover = null
-            v.animate().alpha(0f).setDuration(220).withEndAction {
-                runCatching { wm.removeViewImmediate(v) }
-                releaseCover()
-            }.start()
+            settle(v, 0f, 230L) {
+                v.animate().alpha(0f).setDuration(130).withEndAction { runCatching { wm.removeViewImmediate(v) } }.start()
+            }
         }
     }
 
-    private fun releaseCover() {
-        runCatching { coverBuffer?.close() }
-        coverBuffer = null
+    /** Eases the picture's blur and dim toward [to]: 0 is clear, 1 is settled. */
+    private fun settle(v: android.widget.ImageView, to: Float, ms: Long, then: (() -> Unit)? = null) {
+        coverAnim?.cancel()
+        var cancelled = false
+        coverAnim = ValueAnimator.ofFloat(coverLevel, to).apply {
+            duration = ms
+            interpolator = DecelerateInterpolator(1.6f)
+            addUpdateListener { coverLevel = it.animatedValue as Float; look(v, coverLevel) }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationCancel(a: Animator) { cancelled = true }
+                override fun onAnimationEnd(a: Animator) { if (!cancelled) then?.invoke() }
+            })
+            start()
+        }
+    }
+
+    private fun look(v: android.widget.ImageView, f: Float) {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 31) {
+                if (f < 0.01f) { v.setRenderEffect(null); return@runCatching }
+                val r = (0.5f + 18f * f) * d
+                val k = 1f - 0.30f * f
+                val dim = android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix(floatArrayOf(k, 0f, 0f, 0f, 0f, 0f, k, 0f, 0f, 0f, 0f, 0f, k, 0f, 0f, 0f, 0f, 0f, 1f, 0f)))
+                v.setRenderEffect(android.graphics.RenderEffect.createChainEffect(
+                    android.graphics.RenderEffect.createColorFilterEffect(dim),
+                    android.graphics.RenderEffect.createBlurEffect(r, r, android.graphics.Shader.TileMode.CLAMP)))
+            } else {
+                v.foreground = android.graphics.drawable.ColorDrawable(android.graphics.Color.argb((84 * f).toInt(), 0, 0, 0))
+            }
+        }
     }
 
     private fun onMain(f: () -> Unit) {
