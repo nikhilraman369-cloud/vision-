@@ -228,3 +228,15 @@ A new direction: Jarvis is now a deterministic phone-control bot. Tap, talk, tap
 - **Never:** payments, banking, passwords or OTPs; OTP and bank messages are never read or replied to; the Play Store
   only gets Install on free apps.
 - Removed obsolete docs (old user manual, roadmap, reliability review, decisions).
+
+## 6.1.0 — works in the background
+- **No more watching Jarvis tap through apps:** messages, songs and playback, switches (Bluetooth, Wi-Fi, torch and
+  the rest), alarms, timers, reminders, notes and closing apps now run behind a still picture of your screen. When
+  they finish, Jarvis puts you back where you were and the picture fades away. Settings → "Work in the background"
+  turns it off. It never covers the lock screen or a dark screen, so Android's own unlock prompt always shows.
+- **New look:** true OLED black with a violet accent; the floating result card has an iridescent rim.
+- **Living orb:** on Android 13 and later the orb is drawn on the GPU: a flowing aurora that follows your voice,
+  swirls while working, turns amber when it needs you, then green with a check or red with a cross.
+- **Haptics:** crisp ticks, rises, clicks and thuds from the phone's vibration motor (Android 11+), with the old
+  patterns as a fallback.
+- Untested on a real phone: the background picture, the GPU orb and the new haptics.

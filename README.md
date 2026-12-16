@@ -28,6 +28,9 @@ No wake word, no voice, no account, no API keys. English, with Hinglish where it
 
 Two at once works too: "turn on Wi-Fi and open YouTube". Anything else on screen, Jarvis taps, opens or searches for.
 
+Messages, songs, switches, alarms and notes run in the background: Jarvis works behind a still picture of your
+screen and puts you back where you were, so you never watch it tap through WhatsApp or Quick Settings.
+
 **Never:** payments, banking, passwords or OTPs. Jarvis won't read or reply to OTP and bank messages, and in the
 Play Store it only presses Install on free apps.
 
