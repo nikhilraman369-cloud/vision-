@@ -50,7 +50,8 @@ python check.py  out/ eval.txt --misses                     # scores it the way 
 ```
 
 `eval.txt` was used while building. `eval2.txt` was written before the last round, sealed, and scored once with the
-finished model; its result is in [PROGRESS.md](../PROGRESS.md).
+finished model; that result is in [PROGRESS.md](../PROGRESS.md). Afterwards it was opened to learn from what went wrong,
+so a score on it means nothing any more. The next model needs a new sealed exam.
 
 ## Acting while you talk (`Live`)
 
@@ -68,6 +69,10 @@ Every step has a `Haste`:
   else ("open YouTube … Music"), the new meaning runs, provided that does no harm.
 - While a step waits, its `Draft` gets it ready: the app opens and the words appear in the box as you say them.
 - "No, call Dad" replaces the step before it; "no, cancel" at the end drops everything that hasn't gone out.
+- What you say not to do is not done: "don't call Mom", "call Mom … no, don't". That is a rule in `Meaning.refused` and not
+  left to the model, because the opposite of what was asked is the worst thing Jarvis can do.
+- `Scene` is what the talk is about: the app in front, the person, the switch, the new picture. It gives "send it", "call
+  her" and "turn it off again" their meaning, also in the next sentence. With nobody mentioned, "call her" calls nobody.
 - What the model isn't sure of is left alone, and the card says which part wasn't understood.
 - `Loudness` tells the voice from the room, and `Lag` learns how far the recogniser's words trail behind the voice on this
   phone. Together they tell a finished sentence from a word that is still on its way.
@@ -96,6 +101,8 @@ screens are refused; in the Play Store only "Install" is ever pressed.
 - `:core:test` needs no Android. `MindTest` puts the shipped model through the exam, whole and word by word with three
   simulated speakers, and through every example the old phrasebook understood. `SpeedTest` runs commands against a clock
   that only moves while Jarvis waits: anything above zero is Jarvis's fault. `ExecutorTest` walks through whole screens,
-  `ClockTest` follows a sentence all the way to what the clock app is told.
+  `ClockTest` follows a sentence all the way to what the clock app is told, and `StoryTest` whole conversations.
+- The rules in `Meaning` and `Live` must hold on every processor, and rounding differs a little between them: run the mind
+  tests with the model in other number formats too (`-Dbrain.dir=…`, a folder with another `brain.onnx`).
 - `app/src/androidTest` with `ci/device.sh` runs the real app on an Android 16 emulator: a scripted voice speaks through
   Android's own speech interface, keys are pressed for real, and the log shows what opened and how long after its word.

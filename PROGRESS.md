@@ -263,3 +263,40 @@ A new direction: Jarvis is now a deterministic phone-control bot. Tap, talk, tap
   every command.
 - Core tests: all 58 pass (3 new for the live preview); every phrasebook example is still checked.
 - Untested on a real phone: the screen glow, the blur, and the GPU orb in the bubble.
+
+## 7.0.0 — Say it, and it's happening
+A rebuild around three wishes: three ways to talk and no more, no waiting, and a language model instead of a list of
+commands.
+- **Three ways to talk:** tap the bubble; hold the power button (pocket, locked phone); hold Volume Up and let go when
+  you're done. Nothing else to learn, one screen, a short settings page. The earbuds' button stays as an extra.
+- **It stops by itself:** after 3 quiet seconds (2 to 5 in Settings), or the moment you let go of Volume Up. Android
+  doesn't tell apps when the power button is let go, so there a pause ends it too.
+- **It does it while you talk:** every step runs the moment its words are certain. "Open WhatsApp, open YouTube, open
+  Play Store, open YouTube Music" opens each app at its own word. No fixed waits are left between steps: each one goes on
+  the instant the thing it needs is there. Texts are typed as you say them.
+- **A language model inside the app** (23 MB, works without internet, no account, no key) reads the whole sentence and
+  marks its steps, so "open YouTube", "I want to use YouTube" and "let me check what's going on on YouTube" are the same
+  thing. The old list of phrases is gone from the app, and the phrasebook PDF with it.
+- **Long commands:** "open Claude and type how to make cake and then send it and then open YouTube and play Kesariya".
+- **Second thoughts:** "call Mom, no, call Dad" calls Dad. "No, cancel" takes back what hasn't gone out. What you say
+  not to do is never done ("don't call Mom"). "Undo" takes back everything the last sentence did, as far as possible.
+- **It remembers what you're talking about**, for two minutes: "send it", "call her", "turn it off again", "open it".
+  With nobody mentioned, "call her" calls nobody, and "send him …" goes to the open chat or to nobody.
+- **Talk that is no order does nothing:** "I already called Mom", "he said he will call me later". Jarvis never deletes
+  "all" of something, never resets the phone, and never passes on an OTP or a card PIN, not even when asked to.
+- **Several at once:** alarms ("6 and 7 am"), repeating ones ("every weekday at 7"), reminders that come back ("every 2
+  hours"), one message to several people.
+- **New:** your liked songs, "reject the call and text them I'll call back", "take a screenshot and send it to Priya"
+  (always the new picture, never an older one).
+- **Honest card:** your words light up as they are done, one line per step. What it didn't understand it says, and leaves.
+- Usage reporting that came with the language model's engine (ONNX Runtime) was taken out of the app.
+- Tests: all 102 core tests pass, the ones about language also with the model in three other number formats. Exam used
+  while building: 211, 211 and 209 of 216 sentences right for three simulated speakers (steady, fast, slow); half of the
+  steps run at the very last word they need.
+- **Sealed exam:** 130 sentences nobody had looked at, sat once with the finished model: 114, 116 and 111 of 130 right,
+  about 88%. It was then opened and most of the misses fixed, so only that first result counts.
+- On an Android 16 emulator with a scripted voice every check passes. Four apps, then five, each start at their own word,
+  all within about 2.5 seconds of speech; the order to open came 0.1 to 0.2 s after the word (median of a run, on a slow
+  shared machine). How long an app then takes to appear is up to the phone.
+- Untested on a real phone: how fast the phone's own speech recognition delivers words, the power button on vivo/iQOO
+  (its own assistant may sit on it), the reading time of the model, liked songs in YouTube Music and Spotify.

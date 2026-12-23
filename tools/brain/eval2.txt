@@ -1,5 +1,6 @@
-# The sealed exam: written after round three, scored once with the finished model. Nothing in here may be used to
-# choose shapes, words or settings. Same format as eval.txt.
+# The sealed exam: written after round three and scored once with the finished model (the result is in PROGRESS.md).
+# Opened after that to learn from the misses, so it is no exam any more: write a new one for the next model.
+# Same format as eval.txt.
 # ------------------------------------------------------------ one thing at a time
 i'd love to go on whatsapp for a bit => open(APP=whatsapp)
 time for some instagram => open(APP=instagram)

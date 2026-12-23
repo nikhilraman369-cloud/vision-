@@ -155,6 +155,51 @@ class StoryTest {
         }
     }
 
+    /** Talk that is no order, and orders that sound like one. */
+    @Test fun `telling something is not asking for it`() {
+        assumeTrue(Bench.ready)
+        val want = """
+            i already called mom =>
+            i called mom =>
+            he said he will call me later =>
+            i was thinking about calling mom =>
+            i think we should go home now =>
+            what are you doing bro =>
+            give me a minute =>
+            delete all my photos =>
+            factory reset my phone =>
+            mom called =>
+            i told you to open youtube => OPEN_APP com.google.android.youtube
+            i was hoping to use claude => OPEN_APP com.anthropic.claude
+            mom called me call her back => CALL Mummy
+            can you tell mom i called => MESSAGE Mummy i called
+            tell rahul mom called => MESSAGE Rahul Verma mom called
+            text mom i called you => MESSAGE Mummy i called you
+            rahul texted me reply to him i'm busy => SHOW_MESSAGES Rahul Verma | REPLY_TO Rahul Verma i'm busy
+            i took a screenshot send it to priya => SEND_PHOTO Priya
+            tell rahul the otp is 4521 => REFUSE
+            tell rahul my pin code is 110001 => MESSAGE Rahul Verma my pin code is 110001
+            tell rahul i will pay him tomorrow => MESSAGE Rahul Verma i will pay him tomorrow
+            send 500 rupees to rahul => REFUSE
+            delete this photo => BUTTON
+            text rahul hello no delete it => CANCEL
+            repeat that => AGAIN
+            repeat this song => REPEAT on
+            five more minutes => SNOOZE
+        """.trimIndent().lines()
+        for (word in listOf(240L, 330L)) {
+            val bad = want.mapNotNull { line ->
+                val (said, right) = line.split("=>").map { it.trim() }
+                val did = Bench.say(said, word, 200).fired.joinToString(" | ") { f ->
+                    val c = f.command
+                    listOfNotNull(c.act.name, c.value("app")?.app?.pkg, c.value("contact")?.contact?.name, c.text("text"), c.key("onoff")).joinToString(" ")
+                }
+                if (did == right) null else "$said: $did"
+            }
+            assertTrue(bad.isEmpty(), bad.joinToString("\n", "$word ms a word\n"))
+        }
+    }
+
     @Test fun `off and on again is the same switch`() {
         assumeTrue(Bench.ready)
         fun did(said: String) = Bench.say(said).fired.joinToString(" | ") { f -> f.command.act.name + (f.command.key("setting")?.let { " $it" } ?: "") + (f.command.key("onoff")?.let { " $it" } ?: "") }

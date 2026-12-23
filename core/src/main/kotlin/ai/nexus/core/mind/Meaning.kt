@@ -204,11 +204,38 @@ class Meaning(private val world: World, val directory: Directory) {
         return if (parts == r.parts) r else Reading(r.text, r.words, parts)
     }
 
+    /** What was or will be, not what to do. "I told you to open YouTube" is an order, given twice. */
+    private fun recounts(said: List<String>, intent: String): Boolean {
+        val ws = if (said.size > 2 && said[0] == "i" && said[1] in setOf("think", "guess", "hope", "believe")) said.drop(2) else said
+        val who = ws.firstOrNull() ?: return false
+        if (who in others && ws.getOrNull(1) in states) return true
+        if (who == "i" && ws.getOrNull(1) == "was" && intent in reaching && ws.any { it == "thinking" || it == "planning" }) return true
+        val v = ws.indexOfFirst { it in past }
+        if (v !in 1..4 || ws.take(v).any { it in doing || it in inquiring }) return false
+        if (who == "i" && (ws[v] == "said" || ws.getOrNull(v + 1) == "you")) return false
+        return who in others || who in setOf("i", "i've", "i'd", "we've", "he's", "she's", "they've") || (intent in reaching || intent == "call_log") && who !in setOf("anyone", "anybody", "someone") && ws[v] in setOf("called", "texted", "messaged", "said", "told", "asked", "emailed", "replied")
+    }
+
+    /** "Can you tell Mom I called", "tell Rahul Mom called": a message, if the model took it for something else. */
+    private fun told(r: Reading, p: Part, from: Int): Part? {
+        if (p.intent !in mistaken) return null
+        val k = (from until p.to).firstOrNull { r.words[it].w !in politely } ?: return null
+        if (r.words[k].w !in setOf("tell", "text", "message", "msg")) return null
+        val n = (2 downTo 1).firstOrNull { n -> k + 1 + n < p.to && (directory.findContacts((1..n).map { r.words[k + it].w }).firstOrNull()?.second ?: 0.0) >= 0.88 } ?: return null
+        val at = k + 1 + n
+        val start = if (r.words[at].w == "that" && at + 1 < p.to) at + 1 else at
+        return p.copy(intent = "message", sure = 0.97f, slots = listOf(Span("CONTACT", k + 1, at), Span("TEXT", start, p.to)), from = from)
+    }
+
     /** "Call Rahul and text him …" is two steps, even when the model sees one. */
     private fun parted(r: Reading): Reading {
         fun w(i: Int) = r.words.getOrNull(i)?.w ?: ""
         val parts = r.parts.flatMap { p ->
-            val k = (p.from + 3 until p.to - 1).firstOrNull { k -> w(k - 1) in Mind.joins && w(k) in toThem && w(k + 1) in them && p.slots.none { k in it.from until it.to } } ?: return@flatMap listOf(p)
+            val k = (p.from + 2 until p.to - 1).firstOrNull { k ->
+                w(k) in toThem && w(k + 1) in them && p.slots.none { k in it.from until it.to } &&
+                    // "She wants to talk to me, call her."
+                    (w(k - 1) in Mind.joins && k > p.from + 2 || recounts((p.from until k).map { w(it) }.dropWhile { it in Mind.links }, "call"))
+            } ?: return@flatMap listOf(p)
             // "Find Rahul's number and call him" is one call.
             if (p.intent == "call" && w(k) in dialling && w(p.from) !in dialling) return@flatMap listOf(p)
             var end = k
@@ -290,6 +317,12 @@ class Meaning(private val world: World, val directory: Directory) {
                 intent = if (verb == "video" || verb == "facetime") "video_call" else "call", sure = 0.97f, more = minOf(p.more, 0.2f),
                 slots = p.slots.filter { it.slot == "APP" } + (from + ws.indexOfFirst { it in them }).let { Span("CONTACT", it, it + 1) }, from = from)
             val all = ws.joinToString(" ")
+            // "Tell Mom I called": what follows the name is what to tell her, whatever it sounds like.
+            told(r, p, from)?.let { return it }
+            // Nothing that wipes the phone, whatever the model makes of it.
+            if (wiping.containsMatchIn(all)) return p.copy(intent = "none", sure = 0.97f, more = minOf(p.more, 0.3f), slots = emptyList(), from = from)
+            // "I already called Mom", "he said he will call me later": telling something is no order.
+            if (p.intent != "none" && recounts(ws, p.intent)) return p.copy(intent = "none", sure = 0.97f, more = minOf(p.more, 0.3f), slots = p.slots.filter { it.slot == "CONTACT" }, from = from)
             // "Send him …": a message whose words are still to come, and no press on Send.
             (ws.size downTo 2).firstOrNull { sendThem.matches(ws.take(it).joinToString(" ")) }?.let { head ->
                 val whom = Span("CONTACT", from + 1, from + 2)
@@ -309,6 +342,9 @@ class Meaning(private val world: World, val directory: Directory) {
             if (p.intent == "call" && ("face to face" in all || "facetime" in all || "video" in ws)) return means("video_call")
             if (verb in setOf("end", "finish", "hang") && ws.any { it == "call" || it == "conversation" }) return means("hang_up")
             if (takeBack.matches(all)) return means("undo")
+            // "Delete this" at the beginning: there is nothing yet that it could take back.
+            if (p.from == 0 && p.intent == "cancel" && verb == "delete") return means("btn_delete")
+            if (repeatIt.matches(all)) return means("again")
             if (newest.matches(all)) return means("last_photo")
             // "Increase the volume to max."
             if (p.intent in louder && ws.any { it in most }) return means(p.intent.substringBefore('_') + "_max")
@@ -356,7 +392,21 @@ class Meaning(private val world: World, val directory: Directory) {
 
     fun steps(r: Reading, scene: Scene): List<Step> {
         var here = scene
-        return r.parts.map { p -> safely(Step(p, Command(Act.NOTHING), Haste.END)) { flipped(r, p, here) ?: step(r, pointed(r, p, here), here) }.also { here = after(here, it.command) } }
+        return r.parts.map { p ->
+            safely(Step(p, Command(Act.NOTHING), Haste.END)) { flipped(r, p, here) ?: step(r, pointed(r, p, here), here) }.also { here = after(here, it.command); if (p.intent == "none") here = heardOf(r, p, here) }
+        }
+    }
+
+    /** "Mom called, call her back", "I took a screenshot, send it to Priya": what was told, and not asked for. */
+    private fun heardOf(r: Reading, p: Part, scene: Scene): Scene {
+        val ws = (p.from until p.to).map { r.words[it].w }
+        val named = p.slot("CONTACT") ?: ws.indexOfFirst { it in past }.takeIf { it in 1..2 }?.let { Span("CONTACT", p.from, p.from + it) }
+        val who = named?.let { c ->
+            val said = Speech.words(r.said(c.from, c.to)).map { it.w.removeSuffix("'s") }
+            directory.findContacts(said).firstOrNull()?.takeIf { it.second >= 0.88 }?.let { (found, conf) -> Value(Kind.CONTACT, r.said(c.from, c.to), said, 1.0, contact = found, contactConf = conf, key = found.name) }
+        }
+        val shot = if (ws.none { it == "took" || it == "clicked" || it == "captured" }) null else if ("screenshot" in ws) "screenshot" else if (ws.any { it in setOf("photo", "picture", "pic", "selfie") }) "photo" else null
+        return if (who == null && shot == null) scene else scene.copy(who = who ?: scene.who, shot = shot ?: scene.shot)
     }
 
     /** "Turn on the flashlight … and turn it off", "Wi-Fi off, then on again": the switch that was used last. */
@@ -390,6 +440,10 @@ class Meaning(private val world: World, val directory: Directory) {
             val at = p.to - ws.size + 1
             val text = p.slot("TEXT")?.let { it.copy(from = maxOf(it.from, at + 1)) } ?: Span("TEXT", if (ws.getOrNull(2) == "that") at + 2 else at + 1, p.to)
             return p.copy(intent = "message", sure = if (telling) maxOf(p.sure, 0.9f) else p.sure, slots = p.slots.filter { it.slot == "APP" } + Span("CONTACT", at, at + 1) + listOf(text).filter { it.from < it.to })
+        }
+        // "Rahul texted me, reply to him …"
+        if (p.intent == "reply" && scene.who != null && p.slot("CONTACT") == null) (p.from until p.to).firstOrNull { k -> r.words[k].w in them && p.slots.none { k in it.from until it.to } }?.let { k ->
+            return p.copy(slots = (p.slots + Span("CONTACT", k, k + 1)).sortedBy { it.from })
         }
         val last = scene.last ?: return p
         if (!openIt.matches(ws.joinToString(" "))) return p
@@ -475,8 +529,7 @@ class Meaning(private val world: World, val directory: Directory) {
             "lock" -> done(Act.LOCK, if (loose.any { it in locking }) Haste.NOW else Haste.END)
             "screenshot" -> done(Act.SCREENSHOT)
             "long_screenshot" -> { set("long", "1"); done(Act.SCREENSHOT) }
-            "restart" -> { set("power", "restart"); done(Act.POWER_MENU, Haste.END) }
-            "power_off" -> { set("power", "off"); done(Act.POWER_MENU, Haste.END) }
+            "restart", "power_off" -> if (said("factory", "reset", "format", "wipe", "erase")) done(Act.NOTHING, Haste.END) else { set("power", if (i == "restart") "restart" else "off"); done(Act.POWER_MENU, Haste.END) }
             "power_menu" -> done(Act.POWER_MENU, Haste.WORD)
             "split_screen" -> done(Act.SPLIT_SCREEN)
             "app_info" -> { put("app", app()); done(Act.APP_INFO) }
@@ -524,7 +577,11 @@ class Meaning(private val world: World, val directory: Directory) {
             "comment" -> { free("text", "TEXT", Kind.TEXT); done(Act.COMMENT, Haste.END) }
 
             // ------------------------------------------------ calls
-            "call" -> { person(); val wa = messenger(); done(if (wa == "whatsapp" || wa == "w4b") Act.WA_CALL else Act.CALL, Haste.PAUSE) }
+            "call" -> {
+                person()
+                // "I missed a call, call her back": whoever that was.
+                if ("contact" !in slots && loose.isNotEmpty() && said("back") && p.slot("CONTACT")?.let { r.words[it.from].w in them } == true) return done(Act.CALL_BACK, Haste.PAUSE)
+                val wa = messenger(); done(if (wa == "whatsapp" || wa == "w4b") Act.WA_CALL else Act.CALL, Haste.PAUSE) }
             "call_speaker" -> { person(); done(Act.CALL_SPEAKER, Haste.PAUSE) }
             "video_call" -> { person(); done(Act.VIDEO_CALL, Haste.PAUSE) }
             "redial" -> done(Act.REDIAL, Haste.PAUSE)
@@ -540,16 +597,19 @@ class Meaning(private val world: World, val directory: Directory) {
             "call_log" -> done(Act.CALL_LOG)
 
             // ------------------------------------------------ messages
-            "message" -> { person(); set("msgapp", messenger()); done(Act.MESSAGE, if (free("text", "TEXT", Kind.TEXT)) Haste.END else Haste.PAUSE) }
+            "message" -> if (secret()) done(Act.REFUSE, Haste.END) else { person(); set("msgapp", messenger()); done(Act.MESSAGE, if (free("text", "TEXT", Kind.TEXT)) Haste.END else Haste.PAUSE) }
             // "I want to chat on WhatsApp" names nobody: the app itself.
             "open_chat" -> if (p.slot("CONTACT") == null && p.slot("APP") != null) open() else {
                 person(); set("msgapp", messenger())
+                // "What are you doing, bro": nobody by that name, and nothing to do with them.
+                if (loose.isEmpty() && (slots["contact"]?.contactConf ?: 0.0) < 0.8) return done(Act.NOTHING, Haste.END)
                 // "Text Mom …" goes on with what to tell her, or with somebody else.
                 done(Act.OPEN_CHAT, if (exact && p.slot("CONTACT") != null && !(said("text", "message", "msg", "tell", "send", "whatsapp") && !said("open", "chat", "show"))) Haste.WORD else Haste.PAUSE)
             }
             "reply" -> {
                 // A lone "haan" is talk, not something to send to whoever wrote last.
                 if (loose.isEmpty()) return done(Act.NOTHING, Haste.END)
+                if (secret()) return done(Act.REFUSE, Haste.END)
                 free("text", "TEXT", Kind.TEXT)
                 // "Send him …" is for the chat that is open. Only "reply …" may go to whoever wrote last.
                 if (loose.any { it in them } && !said("reply", "answer", "respond", "back") || loose.none { it in replying }) set("here", "1")
@@ -622,7 +682,8 @@ class Meaning(private val world: World, val directory: Directory) {
                 if (said("all", "every", "alarms", "saare", "sab", "sare")) set("all", "1")
                 done(Act.DISMISS_ALARM, Haste.WORD)
             }
-            "snooze" -> { duration("dur"); done(Act.SNOOZE, Haste.WORD) }
+            // "Give me a minute" is said to people.
+            "snooze" -> { duration("dur"); if ("dur" !in slots && !said("snooze", "alarm", "sleep", "more", "later", "aur")) done(Act.NOTHING, Haste.END) else done(Act.SNOOZE, Haste.WORD) }
             "cancel_timer" -> done(Act.CANCEL_TIMER)
             "remind" -> {
                 moment()
@@ -647,6 +708,7 @@ class Meaning(private val world: World, val directory: Directory) {
             "cab" -> {
                 free("place", "PLACE", Kind.PLACE)
                 val a = low
+                if ("place" !in slots && !said("cab", "taxi", "uber", "ola", "rapido", "auto", "ride", "rickshaw", "rikshaw", "bike", "car")) return done(Act.NOTHING, Haste.END)
                 set("cab", when { " uber " in a -> "uber"; " ola " in a -> "ola"; " rapido " in a -> "rapido"; " auto " in a -> "auto"; else -> null })
                 done(Act.CAB, Haste.PAUSE)
             }
@@ -698,6 +760,8 @@ class Meaning(private val world: World, val directory: Directory) {
             "refuse" -> done(Act.REFUSE, Haste.END)
             // "Switch to the front camera" also has to work when the camera isn't open yet.
             "btn_flipcam" -> if (said("front", "selfie")) { set("shoot", "0"); done(Act.SELFIE, Haste.WORD) } else { set("btn", "flipcam"); done(Act.BUTTON) }
+            // One thing at a time, and with a moment to say no.
+            "btn_delete" -> if (said("all", "every", "everything", "sab") || p.slot("APP") != null) done(Act.NOTHING, Haste.END) else { set("btn", "delete"); done(Act.BUTTON, Haste.LONG) }
             else -> if (i.startsWith("btn_")) { set("btn", i.removePrefix("btn_")); done(Act.BUTTON) } else done(Act.NOTHING, Haste.END)
         }
     }
@@ -872,6 +936,9 @@ class Meaning(private val world: World, val directory: Directory) {
     }
 
     // ---------------------------------------------------------------- people
+
+    /** "Tell Rahul the OTP is 4521": codes are never passed on, whoever asks. */
+    private fun Ctx.secret(): Boolean = raw("TEXT")?.let { ai.nexus.core.exec.Privacy.secret(it) } == true
 
     private fun Ctx.person() {
         val named = raw("CONTACT")?.removeSuffix("'s")?.removeSuffix("’s")?.let { it.replace(article, "").ifBlank { it } }
@@ -1124,6 +1191,20 @@ class Meaning(private val world: World, val directory: Directory) {
             "remind", "install", "uninstall", "update", "download", "navigate", "book", "order", "change", "increase", "decrease", "raise", "lower", "reduce", "skip", "shuffle", "repeat",
             "connect", "disconnect", "read", "copy", "paste", "cut", "post", "comment", "like", "subscribe", "follow", "email", "mail", "hang", "end",
         )
+        private val past = setOf(
+            "called", "texted", "messaged", "whatsapped", "sent", "told", "asked", "said", "emailed", "replied", "opened", "closed", "played", "paused", "skipped", "turned", "switched", "installed",
+            "uninstalled", "deleted", "locked", "unlocked", "muted", "took", "clicked", "captured", "paid", "bought", "watched", "booked",
+        )
+        private val inquiring = setOf("can", "could", "would", "will", "please", "did", "do", "does", "have", "has", "who", "what", "when", "where", "which", "why", "how", "if")
+        private val others = setOf("we", "he", "she", "they")
+        private val states = setOf("should", "will", "would", "is", "was", "are", "were", "can", "could", "might", "may", "has", "have", "had", "wants", "want", "won't", "didn't", "doesn't", "isn't", "needs", "need")
+        /** What reaches another person. */
+        private val reaching = setOf("call", "video_call", "call_back", "call_speaker", "redial", "message", "reply", "open_chat", "send_photo", "send_location", "email")
+        private val wiping = Regex("^((please|can you|could you|just|do a|perform a) )*((factory|hard) reset|(wipe|erase|format) (my |the |this )?(phone|device|mobile))")
+        private val repeatIt = Regex("(repeat|redo) (that|it)( again| please)*")
+        /** What "tell Mom I called" can be taken for. */
+        private val mistaken = setOf("call", "call_back", "call_log", "video_call", "reply", "reject", "answer", "refuse", "none", "open_chat")
+        private val politely = setOf("can", "could", "would", "will", "you", "please", "just", "go", "and", "hey", "ok", "okay", "now", "then", "also", "so")
         private val before = setOf("you", "ever", "even", "just", "please", "want", "wanna", "to", "have", "need", "u", "actually")
         private val karo = setOf("kholo", "kholna", "karo", "karna", "bhejo", "bhejna", "chalao", "chalana", "bajao", "bajana", "lagao", "lagana", "dabao", "likho", "likhna")
         /** What the model makes of a "don't" that already says it right: "don't answer", "don't forget", "don't send it". */

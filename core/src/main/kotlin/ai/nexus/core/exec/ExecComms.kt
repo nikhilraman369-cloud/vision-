@@ -14,6 +14,11 @@ object Privacy {
     private val moneyWords = Regex("""\b(debited|credited|a/c|acct|account no|avl bal|available balance|upi|neft|imps|rtgs|txn|transaction|card ending|statement|emi|loan)\b""", RegexOption.IGNORE_CASE)
     private val bankSender = Regex("""^[A-Z]{2}-[A-Z0-9]{3,8}$""")
 
+    private val codes = Regex("""\b(otp|one[- ]time (password|code|pin)|verification code|security code|login code|cvv|(upi|atm|card|bank) pin)\b""", RegexOption.IGNORE_CASE)
+
+    /** A code that must not leave the phone, not even when its owner is asked to pass it on. */
+    fun secret(text: String): Boolean = codes.containsMatchIn(text) && Regex("""\d[\d ]{2,}|(\b(zero|one|two|three|four|five|six|seven|eight|nine)\b\W*){3,}""", RegexOption.IGNORE_CASE).containsMatchIn(text)
+
     fun sensitive(title: String?, text: String?): Boolean {
         val t = "${title.orEmpty()} ${text.orEmpty()}"
         return codeWords.containsMatchIn(t) || moneyWords.containsMatchIn(t) || bankSender.matches(title.orEmpty().trim()) ||
@@ -250,6 +255,7 @@ private fun Executor.whatsappFor(app: String): String? = when (app) {
 internal fun Executor.message(cmd: Command): Outcome {
     val raw = cmd.text("text") ?: return openChat(cmd)
     val text = dictation(raw)
+    if (Privacy.secret(text)) return Outcome.fail("Codes stay with you", "Jarvis never passes on OTPs or PINs.")
     val app = cmd.key("msgapp") ?: settings.messagingApp
     if (app == "email") return email(cmd)
     val c = person(cmd, if (app == "sms") Executor.Need.SMS else Executor.Need.WHATSAPP) ?: return Outcome.fail("Message who?")

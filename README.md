@@ -25,7 +25,8 @@ Optional: the button on your earbuds.
 A small language model lives inside the app. It has no list of commands to match; it reads the whole sentence and marks
 where each step starts, what it does and what it needs. So "open YouTube", "I want to use YouTube" and "let me check
 what's going on on YouTube" end the same way, and five steps in one breath are five steps. You can change your mind
-halfway: "call Mom, no, call Dad" calls Dad.
+halfway: "call Mom, no, call Dad" calls Dad, and "don't call Mom" calls nobody. It remembers what you were talking about:
+"send it", "call her" and "turn it off again" work, also a moment later.
 
 It works without the internet, and one reading takes a few milliseconds. (Your voice becomes text through Android's own
 speech recognition, which is Google's on most phones.)
@@ -37,14 +38,15 @@ video, camera, volume, brightness, Wi-Fi, Bluetooth and the other switches, alar
 searches in any app, sums, translations, notes, screenshots, and quick questions like "how much battery is left".
 
 Alarms, timers and reminders can come in bunches and come back: "6 and 7 am", "every weekday at 7", "remind me to drink
-water every 2 hours". "Undo" takes back everything the last sentence did, as far as that is possible.
+water every 2 hours". Also: "play my liked songs", "take a screenshot and send it to Priya", "reject the call and text them
+I'll call back". "Undo" takes back everything the last sentence did, as far as that is possible.
 
 Messages, songs and switches happen behind a still picture of your screen, so you don't watch Jarvis tap through
 WhatsApp. You feel what happens instead of hearing it: a tick when it listens, a tick per step, two pulses when all is
 done, three strong buzzes when something couldn't be done (the card says why).
 
-**Never:** payments, banking, passwords or OTPs. Jarvis won't read or reply to OTP and bank messages, and in the Play
-Store it only presses Install on free apps.
+**Never:** payments, banking, passwords or OTPs. Jarvis won't read or reply to OTP and bank messages or pass a code on, and
+in the Play Store it only presses Install on free apps.
 
 ## Setting it up
 
