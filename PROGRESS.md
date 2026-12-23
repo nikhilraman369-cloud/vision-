@@ -289,6 +289,8 @@ commands.
   goes off, and a pause ends listening too in case the release gets lost.
 - **Hold Volume Up works in the pocket while music plays.** With the screen off Android gives the volume keys to the player
   that began last, which was your music from its first song on. Jarvis now steps in front again whenever one begins.
+- **A dark screen lights up when an app opens.** "Open YouTube" with the phone asleep used to open it in the dark. A lock
+  screen that only wants a swipe, or that trusts your earbuds, leaves by itself. A song still starts without any light.
 - **"No" inside a message** belongs to it ("I'm coming, no problem"), or puts it right: "I'm coming at 5, no, 6" sends 6, and
   "I'm coming, no wait, I'm not coming" sends only the last part. "Ok thanks bro" and "thank you" are sent whole.
 - **It remembers what you're talking about**, for two minutes: "send it", "call her", "turn it off again", "open it".

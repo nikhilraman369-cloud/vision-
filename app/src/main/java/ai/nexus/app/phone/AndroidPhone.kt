@@ -112,7 +112,7 @@ class AndroidPhone(private val app: JarvisApp) : Phone {
 
     override fun unlock(): Boolean {
         if (!keyguard.isKeyguardLocked) return true
-        val wasOff = !ctx.sys<PowerManager>().isInteractive
+        val wasOff = !ctx.sys<PowerManager>().isInteractive || SystemClock.uptimeMillis() - litAt < 5_000
         val ok = UnlockActivity.unlock(ctx, if (wasOff) 2500 else 6000)
         // Still locked in a pocket: switch the screen off again rather than leave it lit.
         if (!ok && wasOff) a11y?.global(Global.LOCK)
@@ -197,10 +197,33 @@ class AndroidPhone(private val app: JarvisApp) : Phone {
 
     override fun global(action: Global): Boolean = a11y?.global(action) ?: false
 
+    /** When Jarvis lit a dark screen. */
+    @Volatile private var litAt = 0L
+    private var stuckAt = -60_000L
+
+    /**
+     * Something opens for you to look at, so a dark screen lights up. A lock screen that asks for nothing (a swipe, or
+     * Smart Lock trusting your earbuds) leaves; any other stays, and what was opened is there as soon as you unlock.
+     */
+    private fun light() {
+        val power = ctx.sys<PowerManager>()
+        val dark = !power.isInteractive
+        val now = SystemClock.uptimeMillis()
+        if (dark) litAt = now
+        // Asking lights the screen as well. If it doesn't help, the next apps don't wait for it.
+        if (keyguard.isKeyguardLocked && !keyguard.isDeviceLocked && now - stuckAt > 10_000 && !UnlockActivity.unlock(ctx, 1_000)) stuckAt = now
+        if (!dark || power.isInteractive) return
+        @Suppress("DEPRECATION")
+        val how = PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE
+        runCatching { power.newWakeLock(how, "jarvis:light").acquire(2_000) }
+    }
+
     override fun start(spec: IntentSpec): Boolean {
         val i = intent(spec) ?: return false
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         if (!spec.unseen) app.session.leaving()
+        // A song plays just as well in a pocket.
+        if (!spec.unseen && spec.action != MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) light()
         return try { ctx.startActivity(i); true } catch (e: Exception) { false }
     }
 
@@ -211,6 +234,7 @@ class AndroidPhone(private val app: JarvisApp) : Phone {
             else pm.getLaunchIntentForPackage(pkg) ?: pm.getLeanbackLaunchIntentForPackage(pkg) ?: return false
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         app.session.leaving()
+        light()
         return try { ctx.startActivity(i); true } catch (e: Exception) { if (known != null) app.world.invalidateApps(); false }
     }
 

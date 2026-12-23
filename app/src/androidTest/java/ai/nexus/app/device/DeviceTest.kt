@@ -11,6 +11,7 @@ import ai.nexus.app.service.JarvisAccessibility
 import ai.nexus.app.service.JarvisService
 import ai.nexus.app.sys
 import android.app.Instrumentation
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.UiAutomation
@@ -20,7 +21,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioManager
-import android.media.ToneGenerator
+import android.media.AudioTrack
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
@@ -376,8 +377,12 @@ class DeviceTest : Instrumentation() {
 
     private fun screenOff() {
         val power = targetContext.sys<PowerManager>()
+        val lock = targetContext.sys<KeyguardManager>()
         fun off() { sh("input keyevent KEYCODE_SLEEP"); check(until(4_000) { !power.isInteractive }, "the screen is off"); Thread.sleep(1_500) }
+        // A lock screen that only wants a swipe.
+        say("no lock screen: ${sh("locksettings get-disabled").trim()} ${sh("locksettings set-disabled false").trim()}")
         off()
+        say("locked: ${lock.isKeyguardLocked}, needs a PIN: ${lock.isDeviceLocked}")
         // An app turns the screen on while the key is still held, and Android tells somebody else that it is let go.
         val up = java.util.concurrent.atomic.AtomicLong()
         fun held(ms: Long): () -> Unit = { up.set(0); Thread { hold(115, ms); up.set(SystemClock.uptimeMillis()); say("key let go") }.start() }
@@ -386,6 +391,8 @@ class DeviceTest : Instrumentation() {
             check(ended - up.get() in -400..1_200, "$what: listening ends when the key is let go (${ended - up.get()} ms after)")
         }
         talk("open chrome", begin = held(2_300))
+        check(power.isInteractive && !lock.isKeyguardLocked, "opening an app lights the screen and leaves the lock screen (${power.isInteractive}, ${lock.isKeyguardLocked})")
+        shoot("from-dark")
         endsWithKey("the screen came on")
         check(until(5_000) { front() == "com.android.chrome" }, "Chrome is in front (${front()})")
         // From here on another app plays music, and Android would give it the volume keys.
@@ -400,24 +407,25 @@ class DeviceTest : Instrumentation() {
         Thread.sleep(1_500)
         // The next song.
         plays()
-        val tone = ToneGenerator(AudioManager.STREAM_MUSIC, 5)
-        tone.startTone(ToneGenerator.TONE_PROP_BEEP, 300); Thread.sleep(2_500); tone.release()
-        Thread.sleep(1_500)
+        val song = AudioTrack.Builder().setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(44_100).build()
+        song.write(ByteArray(44_100), 0, 44_100); song.play()
+        Thread.sleep(2_500)
         val audio = targetContext.sys<AudioManager>()
         val before = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
         talk("set the volume to 80 percent", begin = { Thread { hold(115, 3_000); say("key let go") }.start() })
         say("volume $before to ${audio.getStreamVolume(AudioManager.STREAM_MUSIC)}, screen on: ${power.isInteractive}")
         check(audio.getStreamVolume(AudioManager.STREAM_MUSIC) >= audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) * 7 / 10, "holding Volume Up works with the screen off and music playing")
-        music.release()
+        music.release(); song.release()
         // With the screen on the next press comes through accessibility again, which saw the key go down before, but never up.
         sh("input keyevent KEYCODE_WAKEUP"); sh("wm dismiss-keyguard"); Thread.sleep(1_500)
         talk("open settings", begin = held(1_800))
         endsWithKey("back with the screen on")
         off()
         talk("open settings", begin = { Thread { hold(116, 1_800); say("power let go") }.start() })
-        say("screen on: ${power.isInteractive}, in front: ${front()}")
+        check(power.isInteractive && !lock.isKeyguardLocked && front() == "com.android.settings", "and so does the power button (${power.isInteractive}, ${lock.isKeyguardLocked}, ${front()})")
         shoot("from-off")
         sh("input keyevent KEYCODE_WAKEUP"); sh("wm dismiss-keyguard")
+        sh("locksettings set-disabled true")
     }
 
     private companion object { const val TAG = "JarvisTest" }

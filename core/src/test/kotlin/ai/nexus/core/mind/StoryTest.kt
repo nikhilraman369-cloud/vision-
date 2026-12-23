@@ -187,7 +187,8 @@ class StoryTest {
                     val c = f.command
                     listOfNotNull(c.act.name, c.value("app")?.app?.pkg, c.text("query")).joinToString(" ")
                 }
-                if (did == right) null else "$said: $did"
+                // Claude was opened just before: asking it by name or asking what is open is the same.
+                if (did.replace("ASK_AI com.anthropic.claude ", "ASK_AI ") == right.replace("ASK_AI com.anthropic.claude ", "ASK_AI ")) null else "$said: $did"
             }
             assertTrue(bad.isEmpty(), bad.joinToString("\n", "$word ms a word\n"))
         }

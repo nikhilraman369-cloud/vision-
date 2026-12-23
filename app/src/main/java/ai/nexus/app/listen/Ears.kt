@@ -237,7 +237,7 @@ class Ears(private val ctx: Context, private val out: Listener) {
             // Being refused the microphone is always about now; anything else may be the end of the round before.
             if (ready || error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS || error == SpeechRecognizer.ERROR_AUDIO) { over(error, after); return }
             val n = round
-            main.postDelayed({ if (active && inSegment && n == round && !ready) over(error, 0) }, if (error in ends) 900 else 160)
+            main.postDelayed({ if (active && inSegment && n == round && !ready) over(error, 0) }, if (error in ends) 1500 else 160)
         }
 
         /** This round is over, and why. */
