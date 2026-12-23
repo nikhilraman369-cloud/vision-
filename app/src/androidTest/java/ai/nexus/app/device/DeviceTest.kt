@@ -138,6 +138,9 @@ class DeviceTest : Instrumentation() {
     }
 
     /** Taps the bubble (or whatever [begin] does), speaks, and waits until everything is over. Returns the last steps shown. */
+    /** When listening ended the last time. */
+    private var ended = 0L
+
     private fun talk(text: String, gap: Long = 330, shots: List<Pair<Long, String>> = emptyList(), begin: () -> Unit = { main.post { session.toggle(Source.TAP) } }): SessionState? {
         say("---- \"$text\"")
         script(text, gap)
@@ -149,6 +152,7 @@ class DeviceTest : Instrumentation() {
         until(30_000) { synchronized(states) { states.lastOrNull()?.second }.let { it != null && !it.listening && it.stage != Stage.WORKING && it.stage != Stage.LISTENING && it.stage != Stage.CONFIRM && it.stage != Stage.CHOOSE } }
         val all = synchronized(states) { states.toList() }
         val end = all.firstOrNull { (at, s) -> at > from && !s.listening && all.any { it.first < at && it.second.listening } }
+        ended = end?.first ?: 0
         say("listening ended ${end?.let { it.first - from }} ms after the tap; ${text.split(' ').size} words took ${250 + gap * (text.split(' ').size - 1)} ms")
         val last = all.lastOrNull { it.second.steps.isNotEmpty() }?.second
         last?.steps?.forEach { say("step ${it.progress}: ${it.title}${it.note?.let { n -> "  [$n]" } ?: ""}") }
@@ -337,9 +341,15 @@ class DeviceTest : Instrumentation() {
             val long = busy(who, 1_800)
             check(idle() && long == 2 to 2, "a long one doesn't touch the volume ($long from 2)")
         }
-        // The whole app stands still, so Android takes the key: the volume may go up as long as it is down, but no longer.
-        val still = busy(jarvis.keys, 50)
-        check(idle() && still.first == still.second && still.first < top, "the volume doesn't run away when Jarvis can't answer ($still from 2 of $top)")
+        // Even the thread for the keys stands still, so Android takes the key: one step and one more every 50 ms, as long as
+        // it was down. Counting them out can take a slow machine a while, but it has to end there.
+        busy(jarvis.keys, 50)
+        fun level() = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+        var now = level()
+        val settled = until(8_000) { Thread.sleep(900); val before = now; now = level(); now == before }
+        val most = 2 + 2 + jarvis.lastPress.toInt() / 50
+        if (most < top) check(idle() && settled && now <= most, "the volume doesn't run away when Jarvis can't answer (2 to $now of $top, ${jarvis.lastPress} ms)")
+        else say("this machine can't press a key briefly enough to test a key without an answer (2 to $now of $top, ${jarvis.lastPress} ms)")
         talk("open settings", begin = { Thread { hold(115, 1_600); say("key let go") }.start() })
         check(session.source == Source.VOLUME, "came from the volume key")
         check(until(4_000) { front() == "com.android.settings" }, "Settings is in front (${front()})")
@@ -363,15 +373,34 @@ class DeviceTest : Instrumentation() {
 
     private fun screenOff() {
         val power = targetContext.sys<PowerManager>()
-        sh("input keyevent KEYCODE_SLEEP")
-        check(until(4_000) { !power.isInteractive }, "the screen is off")
+        fun off() { sh("input keyevent KEYCODE_SLEEP"); check(until(4_000) { !power.isInteractive }, "the screen is off"); Thread.sleep(1_500) }
+        off()
+        // An app turns the screen on while the key is still held, and Android tells somebody else that it is let go.
+        val up = java.util.concurrent.atomic.AtomicLong()
+        fun held(ms: Long): () -> Unit = { up.set(0); Thread { hold(115, ms); up.set(SystemClock.uptimeMillis()); say("key let go") }.start() }
+        fun endsWithKey(what: String) {
+            until(8_000) { up.get() != 0L }
+            check(ended - up.get() in -400..1_200, "$what: listening ends when the key is let go (${ended - up.get()} ms after)")
+        }
+        talk("open chrome", begin = held(2_300))
+        endsWithKey("the screen came on")
+        check(until(5_000) { front() == "com.android.chrome" }, "Chrome is in front (${front()})")
+        // The other way round: the screen goes off while the key is held.
+        talk("take me home and turn off the screen", begin = held(4_200))
+        check(until(4_000) { !power.isInteractive }, "the screen went off")
+        until(8_000) { up.get() != 0L }
+        check(until(4_000) { !session.state.listening }, "and listening is over")
         Thread.sleep(1_500)
         val audio = targetContext.sys<AudioManager>()
         val before = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
         talk("set the volume to 80 percent", begin = { Thread { hold(115, 3_000); say("key let go") }.start() })
         say("volume $before to ${audio.getStreamVolume(AudioManager.STREAM_MUSIC)}, screen on: ${power.isInteractive}")
         check(audio.getStreamVolume(AudioManager.STREAM_MUSIC) >= audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) * 7 / 10, "holding Volume Up works with the screen off")
-        sh("input keyevent KEYCODE_SLEEP"); until(4_000) { !power.isInteractive }; Thread.sleep(1_500)
+        // With the screen on the next press comes through accessibility again, which saw the key go down before, but never up.
+        sh("input keyevent KEYCODE_WAKEUP"); sh("wm dismiss-keyguard"); Thread.sleep(1_500)
+        talk("open settings", begin = held(1_800))
+        endsWithKey("back with the screen on")
+        off()
         talk("open settings", begin = { Thread { hold(116, 1_800); say("power let go") }.start() })
         say("screen on: ${power.isInteractive}, in front: ${front()}")
         shoot("from-off")

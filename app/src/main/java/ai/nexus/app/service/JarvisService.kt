@@ -88,12 +88,16 @@ class JarvisService : Service() {
     // ---------------------------------------------------------------- Volume Up with the screen off
 
     private val screen = object : BroadcastReceiver() {
-        override fun onReceive(c: Context, i: Intent) = watchKeys(i.action == Intent.ACTION_SCREEN_OFF)
+        override fun onReceive(c: Context, i: Intent) {
+            JarvisApp.get(this@JarvisService).session.mayMissRelease()
+            watchKeys(i.action == Intent.ACTION_SCREEN_OFF)
+        }
     }
 
     private var keys: MediaSession? = null
     private var pressed = 0
     private var pressedAt = 0L
+    private var lastDown = 0L
     private var talking = false
     private val startTalking = Runnable { talking = true; JarvisApp.get(this).session.press(Source.VOLUME) }
 
@@ -105,8 +109,8 @@ class JarvisService : Service() {
     private fun watchKeys(on: Boolean) {
         val app = JarvisApp.get(this)
         if (!on || !app.prefs.holdVolume) {
-            keys?.isActive = false
-            if (!talking) { main.removeCallbacks(startTalking); pressed = 0 }
+            // "Open YouTube" turned the screen on, and the key is still held: stay to hear that it is let go.
+            if (!talking) { main.removeCallbacks(startTalking); pressed = 0; keys?.isActive = false }
             return
         }
         val s = keys ?: runCatching {
@@ -131,12 +135,20 @@ class JarvisService : Service() {
             if (talking) { talking = false; JarvisApp.get(this).session.run { if (volume) cancel() else release() } }
             if (pressed > 0 && volume) runCatching { audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, 0) }
             pressed = 0
+            // It may have gone down while the screen was still on.
+            JarvisAccessibility.instance?.letGo()
+            if (sys<PowerManager>().isInteractive) keys?.isActive = false
             return
         }
         if (direction < 0) { pressed = -1; runCatching { audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, 0) }; return }
-        if (pressed > 0) return
+        val now = SystemClock.uptimeMillis()
+        val again = pressed > 0 && now - lastDown < REPEAT_MS
+        lastDown = now
+        if (again) return
+        main.removeCallbacks(startTalking)
+        talking = false
         pressed = 1
-        pressedAt = SystemClock.uptimeMillis()
+        pressedAt = now
         if (audio.mode != AudioManager.MODE_NORMAL) return
         // The phone may be about to fall asleep again.
         runCatching { sys<PowerManager>().newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jarvis:key").acquire(3_000) }
@@ -147,6 +159,8 @@ class JarvisService : Service() {
         private const val CHANNEL = "ready"
         private const val ID = 7
         private const val STOP = "ai.nexus.app.STOP_READY"
+        /** A held key reports itself more often than this. Anything later is a new press, and the end of the last one was missed. */
+        private const val REPEAT_MS = 1_000L
         @Volatile var running = false; private set
 
         /** Starts (or stops) the ready service to match the setting. Quietly does nothing when Android refuses. */

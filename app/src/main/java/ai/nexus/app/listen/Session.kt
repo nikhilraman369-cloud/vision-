@@ -136,6 +136,17 @@ class Session(private val app: JarvisApp) : Ears.Listener, Runner.Out {
     /** The key was let go: whatever was said is all there is. */
     fun release() = thatsAll()
 
+    /**
+     * The screen went on or off. If a key is held, Android may tell somebody else when it is let go, so from now on a pause
+     * ends listening as well.
+     */
+    fun mayMissRelease() { mind.post {
+        val t = current?.takeIf { it.held } ?: return@post
+        t.held = false
+        t.live.pauseMs = t.pause
+        publish(); schedule()
+    } }
+
     fun listen(src: Source, held: Boolean = false) {
         if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             mind.post { show(Outcome.fail("Jarvis needs the microphone", "Open Jarvis and allow it once."), "") }
@@ -407,7 +418,7 @@ class Session(private val app: JarvisApp) : Ears.Listener, Runner.Out {
         val heard = t.live.heardAt
         t.sooner?.let { (at, end) -> if (at == heard) return end }
         (ask as? Choosing)?.let { return maxOf(it.at + CHOICE_WAIT, (heard ?: 0) + t.pause) }
-        if (t.held) return Long.MAX_VALUE
+        if (t.held) return maxOf(t.began, heard ?: 0L) + HELD
         if (heard == null) return t.began + NOTHING_SAID
         return heard + if (t.sound && t.live.settled) minOf(t.pause, 1500L) else t.pause
     }
@@ -724,8 +735,8 @@ class Session(private val app: JarvisApp) : Ears.Listener, Runner.Out {
         /** Tag for how long Jarvis itself takes: act names and milliseconds, never your words. */
         const val TIMING = "JarvisTiming"
 
-        /** While a key is held no pause ends listening. */
-        private const val HELD = 600_000L
+        /** While a key is held no pause ends listening. Nobody is silent this long, so then the key was let go unnoticed. */
+        private const val HELD = 20_000L
         private const val NOTHING_SAID = 7_000L
         /** How long "her" and "it" can still mean what the last sentence was about, and a picture that was taken in it. */
         private const val REMEMBERED = 120_000L

@@ -449,6 +449,7 @@ class JarvisAccessibility : AccessibilityService() {
 
     private var pressed = false
     private var talking = false
+    private var downTime = 0L
     /** How long Volume Up was down the last time, in milliseconds. */
     @Volatile var lastPress = 0L; private set
     private val audio by lazy { sys<AudioManager>() }
@@ -467,22 +468,37 @@ class JarvisAccessibility : AccessibilityService() {
         if (event.keyCode != KeyEvent.KEYCODE_VOLUME_UP) return false
         val here = here ?: Handler(Looper.myLooper()!!).also { here = it }
         if (event.action == KeyEvent.ACTION_DOWN) {
-            if (pressed) return true
+            if (pressed && event.downTime == downTime) return true
+            here.removeCallbacks(startTalking)
+            pressed = false
+            talking = false
             val app = JarvisApp.get(this)
             if (!app.prefs.holdVolume || audio.mode != AudioManager.MODE_NORMAL || foreground(ask = false).let { it != null && it == app.world.defaultApp("camera") }) return false
             if (SystemClock.uptimeMillis() - event.eventTime > ANSWER_MS) return false
             pressed = true
+            downTime = event.downTime
             here.postAtTime(startTalking, event.eventTime + HOLD_MS)
             return true
         }
+        lastPress = event.eventTime - event.downTime
         if (!pressed) return false
         pressed = false
         here.removeCallbacks(startTalking)
-        lastPress = event.eventTime - event.downTime
         val volume = !talking || lastPress < BRIEF_MS
         if (talking) { talking = false; main.post { JarvisApp.get(this).session.run { if (volume) cancel() else release() } } }
         if (volume) runCatching { audio.adjustSuggestedStreamVolume(AudioManager.ADJUST_RAISE, AudioManager.USE_DEFAULT_STREAM_TYPE, AudioManager.FLAG_SHOW_UI) }
         return false
+    }
+
+    /** The screen went off while the key was down, so [JarvisService] heard that it was let go. */
+    fun letGo() {
+        val here = here ?: return
+        here.post {
+            if (!pressed) return@post
+            pressed = false
+            here.removeCallbacks(startTalking)
+            if (talking) { talking = false; main.post { JarvisApp.get(this).session.release() } }
+        }
     }
 
     companion object {
@@ -490,7 +506,7 @@ class JarvisAccessibility : AccessibilityService() {
         /** How long a press has to last to mean "talk". */
         const val HOLD_MS = 240L
         /** An answer that takes longer than this may reach Android too late. */
-        const val ANSWER_MS = 300L
+        const val ANSWER_MS = 400L
         /** Nobody says anything in less than this, so the volume was meant after all. */
         const val BRIEF_MS = 450L
         @Volatile var instance: JarvisAccessibility? = null; private set
