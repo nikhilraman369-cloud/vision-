@@ -4,7 +4,9 @@ import ai.nexus.core.FakePhone
 import ai.nexus.core.FakeWorld
 import ai.nexus.core.Rig
 import ai.nexus.core.Ui
+import ai.nexus.core.exec.CallState
 import ai.nexus.core.exec.Global
+import ai.nexus.core.exec.MediaInfo
 import ai.nexus.core.exec.Outcome
 import ai.nexus.core.screen.Bounds
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -71,6 +73,41 @@ class StoryTest {
             assertFalse(out.single().ok, said + p.log)
             assertTrue(p.log.none { it.startsWith("sms") || it.startsWith("call") } && p.starts.isEmpty(), said + p.log)
         }
+    }
+
+    @Test fun `the caller who was turned away gets the text`() {
+        assumeTrue(Bench.ready)
+        for (said in listOf("reject the call and text him i'll call you later", "reject the call and text her i'm in a meeting", "decline and tell her i'm driving", "cut the call and text him i'm driving")) {
+            // Somebody else called a minute ago, and this call reaches the call history a moment after it was declined.
+            val (p, out) = tell(said) { callStateNow = CallState.RINGING; onEndCall = { after(800) { lastIncoming = "+919800000001"; lastIncomingAt = 2L } } }
+            assertTrue(out.all { it.ok }, said + out.joinToString { it.text } + p.log)
+            assertEquals(1, p.log.count { it == "endcall" }, said + p.log)
+            assertEquals(listOf("sms +919800000001"), p.log.filter { it.startsWith("sms") }.map { it.substringBefore(':') }, said + p.log)
+        }
+        // It never gets there: nobody is texted, above all not whoever called before.
+        val (p, out) = tell("reject the call and text him i'll call you later") { callStateNow = CallState.RINGING }
+        assertFalse(out.last().ok)
+        assertTrue(p.log.none { it.startsWith("sms") } && p.starts.isEmpty(), p.log.toString())
+    }
+
+    @Test fun `my liked songs are my own list`() {
+        assumeTrue(Bench.ready)
+        for (said in listOf("play my liked songs", "play my favourite songs", "shuffle my liked songs", "play songs i like")) {
+            val (p, out) = tell(said) {
+                onStart = { s ->
+                    show(Ui.screen(s.pkg!!, Ui.node(desc = "Play", id = "top", click = true, b = Bounds(800, 700, 1000, 900)), Ui.node(desc = "Play", id = "mini", click = true, b = Bounds(900, 2100, 1040, 2240)))); true
+                }
+                onClick = { if (it.bounds.centerY < 1000) mediaNow = MediaInfo("com.spotify.music", true, "Believer", "Imagine Dragons") }
+            }
+            assertEquals("spotify:collection:tracks", p.starts.single().data, said)
+            assertEquals("Playing your liked songs", out.single().text, said + p.log)
+            assertTrue(p.log.none { it.startsWith("playsearch") }, said + p.log)
+        }
+        val (q, _) = tell("play my liked videos on youtube")
+        assertEquals("https://www.youtube.com/playlist?list=LL", q.starts.first().data)
+        // And a song is still a song.
+        val song = tell("play love me like you do").first.log
+        assertTrue(song.any { "love me like you do" in it.lowercase() }, song.toString())
     }
 
     private companion object { const val SEND = "android.intent.action.SEND" }

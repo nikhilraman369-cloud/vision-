@@ -78,6 +78,9 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
     /** A picture that was just taken: its kind, the newest one before it, and when. */
     internal class Shot(val kind: String, val before: String?, val at: Long)
     internal var shot: Shot? = null
+    /** The call Jarvis declined last: when, and which call was the newest in the call history until then. */
+    internal class Declined(val at: Long, val before: Long?)
+    internal var declined: Declined? = null
 
     /**
      * The newest "photo", "screenshot" or "video". One that was just taken is waited for until it is saved; an older one

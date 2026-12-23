@@ -136,6 +136,10 @@ object Intents {
         "amazon" to listOf("com.amazon.mp3"), "soundcloud" to listOf("com.soundcloud.android"), "youtube" to listOf(YOUTUBE),
     )
 
+    /** What a song request says when it means your own liked songs; each app has a page for them. */
+    const val LIKED = "liked songs"
+    val liked: Map<String, String> = mapOf("ytmusic" to "https://music.youtube.com/playlist?list=LM", "spotify" to "spotify:collection:tracks", "youtube" to "https://www.youtube.com/playlist?list=LL")
+
     /** Music apps in the order "play …" tries them when you haven't picked one (YouTube itself is never the default). */
     val musicPreference: List<String> = listOf(SPOTIFY, YT_MUSIC, "com.jio.media.jiobeats", "com.bsbportal.music", "com.gaana", "com.apple.android.music", "com.amazon.mp3", "com.soundcloud.android")
 

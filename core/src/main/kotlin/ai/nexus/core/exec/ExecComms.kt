@@ -76,12 +76,14 @@ internal fun Executor.answer(): Outcome {
 
 internal fun Executor.reject(): Outcome {
     if (phone.callState() == CallState.IDLE) return Outcome.fail("No call ringing")
+    declined = Executor.Declined(phone.clock(), phone.lastCallAt())
     if (phone.endCall()) return Outcome.done("Declined")
     return if (pressLabel(listOf("Decline", "Reject", "Dismiss", "Swipe down to reject"), 1200)) Outcome.done("Declined") else Outcome.fail("Couldn't decline", "Allow Jarvis to manage calls in Setup.")
 }
 
 internal fun Executor.hangUp(): Outcome {
     if (phone.callState() == CallState.IDLE) return Outcome.fail("No call right now")
+    if (phone.callState() == CallState.RINGING) declined = Executor.Declined(phone.clock(), phone.lastCallAt())
     if (phone.endCall()) return Outcome.done("Call ended")
     return if (pressLabel(listOf("End call", "Hang up", "End", "Leave call"), 1200)) Outcome.done("Call ended") else Outcome.fail("Couldn't hang up", "Allow Jarvis to manage calls in Setup.")
 }

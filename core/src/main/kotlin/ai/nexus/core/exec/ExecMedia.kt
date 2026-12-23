@@ -32,10 +32,29 @@ internal fun Executor.playsOnYoutube(cmd: Command): Boolean =
 
 internal fun Executor.play(cmd: Command): Outcome {
     val q = cmd.text("song")?.trim()?.takeIf { it.isNotEmpty() } ?: return resume()
-    if (playsOnYoutube(cmd)) return playYoutube(q)
+    if (playsOnYoutube(cmd)) return if (q == Intents.LIKED) playLiked(Intents.YOUTUBE, "youtube") else playYoutube(q)
     val key = cmd.key("musicapp")
     val pkg = if (key != null) installedFirst(Intents.musicApps[key] ?: emptyList()) ?: return Outcome.fail("${cap(key)} isn't installed") else defaultMusic()!!
-    return playMusic(pkg, q, Intents.musicApps.entries.firstOrNull { pkg in it.value }?.key)
+    val which = Intents.musicApps.entries.firstOrNull { pkg in it.value }?.key
+    return if (q == Intents.LIKED) playLiked(pkg, which) else playMusic(pkg, q, which)
+}
+
+/** Your own liked songs: opens their page in the app and presses its Play button. */
+private fun Executor.playLiked(pkg: String, key: String?): Outcome {
+    val link = Intents.liked[key]?.let { Intents.view(it, pkg) } ?: return playMusic(pkg, Intents.LIKED, key)
+    needScreen()?.let { return it }
+    val before = phone.media()
+    if (!phone.start(link)) return if (pkg == Intents.YOUTUBE) Outcome.fail("YouTube isn't installed") else playMusic(pkg, Intents.LIKED, key)
+    // The small player at the bottom has a Play button of its own, for the song that was on before.
+    fun start(s: ScreenSnapshot) = Find.byLabels(s, listOf("Play all", "Play playlist", "Shuffle play", "Play", "Shuffle")) { !it.editable && it.bounds.centerY < s.screenHeight * 3 / 4 }
+    waitApp(pkg, 6000) { start(it) != null || Find.items(it).isNotEmpty() } ?: return Outcome.done("Opened your liked songs", "Tap play to start.")
+    still(900, quiet = 200)
+    val s = phone.screen()
+    if (s == null || start(s)?.let { press(s, it) } != true) tapNth(1)
+    return when (startedPlaying(pkg, before, 5000)) {
+        false -> Outcome.done("Opened your liked songs", "Tap play if they didn't start.")
+        else -> Outcome.done("Playing your liked songs", line(phone.media()) ?: appLabel(pkg))
+    }
 }
 
 private fun Executor.playMusic(pkg: String, q: String, key: String?): Outcome {

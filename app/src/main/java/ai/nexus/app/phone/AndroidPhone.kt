@@ -324,6 +324,14 @@ class AndroidPhone(private val app: JarvisApp) : Phone {
 
     override fun micMute(mute: Boolean): Boolean = runCatching { audio.isMicrophoneMute = mute; audio.isMicrophoneMute == mute }.getOrDefault(false)
 
+    override fun lastCallAt(): Long? {
+        if (!granted(Manifest.permission.READ_CALL_LOG)) return null
+        return runCatching {
+            ctx.contentResolver.query(CallLog.Calls.CONTENT_URI, arrayOf(CallLog.Calls.DATE), "${CallLog.Calls.TYPE} != ${CallLog.Calls.OUTGOING_TYPE}", null, "${CallLog.Calls.DATE} DESC")
+                ?.use { c -> if (c.moveToFirst()) c.getLong(0) else null }
+        }.getOrNull()
+    }
+
     override fun lastCallNumber(incoming: Boolean, within: Long): String? {
         if (!granted(Manifest.permission.READ_CALL_LOG)) return null
         val types = if (incoming) "${CallLog.Calls.INCOMING_TYPE},${CallLog.Calls.MISSED_TYPE},${CallLog.Calls.REJECTED_TYPE}" else "${CallLog.Calls.OUTGOING_TYPE}"

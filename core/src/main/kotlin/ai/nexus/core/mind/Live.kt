@@ -141,7 +141,7 @@ class Live(
         val now = meaning.steps(r, scene)[merged].command
         if (next !in links && sign(now) == sign(d.command)) return r
         // One more time for the alarm that was just set, or a better one: [redo] sees to it.
-        if (d.command.act in clocks && now.act == d.command.act) return r
+        if (d.command.act in clocks && now.act == d.command.act || told(d.command, now)) return r
         val tail = read(r.text.substring(r.words[end].start))
         val first = tail.parts.firstOrNull() ?: return r
         if (first.intent == "none" || first.sure < 0.75f || first.more > 0.5f && next !in links) return r
@@ -340,7 +340,7 @@ class Live(
         if (w == d.words && !(d.command.act == Act.OPEN_CHAT && s.command.act == Act.MESSAGE)) return null
         if (alike(d.command, s.command)) { d.at = range(s).toHashSet(); d.words = w; return null }
         val clock = d.command.act in clocks && s.command.act == d.command.act
-        if (did.last() !== d || d.command.act !in harmless && !clock || s.command.act == Act.NOTHING) return null
+        if (did.last() !== d || d.command.act !in harmless && !clock && !told(d.command, s.command) || s.command.act == Act.NOTHING) return null
         if (now < readyAt(i, s)) { wakeAt = readyAt(i, s); return null }
         val c = if (clock) more(d.command, s.command) else rest(d.command, s.command)
         d.command = s.command; d.at = range(s).toHashSet(); d.words = w
@@ -362,6 +362,9 @@ class Live(
             return new.copy(slots = new.slots.filterKeys { !it.startsWith(name) } + fresh.mapIndexed { k, v -> (if (k == 0) name else "$name${k + 1}") to v }, fixed = new.fixed + ("plus" to "1"))
         return new.takeIf { new.act != Act.TIMER }
     }
+
+    /** "Reject the call and … text him I'm driving": it is declined already, and now there is something to tell the caller. */
+    private fun told(old: Command, new: Command) = (old.act == Act.REJECT || old.act == Act.HANG_UP) && new.act == Act.REJECT && new.text("text") != null
 
     /** What is left to do: "scroll down" already scrolled once when it turns out to be "scroll down three times". */
     private fun rest(old: Command, new: Command): Command? {

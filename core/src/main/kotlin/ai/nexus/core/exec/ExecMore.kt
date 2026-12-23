@@ -204,12 +204,15 @@ internal fun Executor.longScreenshot(): Outcome {
 
 /** "Decline and text I'm driving": declines, then texts the caller. */
 internal fun Executor.rejectAndText(cmd: Command): Outcome {
-    val r = reject()
+    // "Reject the call … and text him …": by the time the text is known the call is gone already.
+    val gone = cmd.flag("sms") && phone.callState() != CallState.RINGING && declined?.let { phone.clock() - it.at < 60_000 } == true
+    val r = if (gone) Outcome.done("Declined") else reject()
     if (!r.ok || !cmd.flag("sms")) return r
     val text = cmd.text("text")?.takeIf { it.isNotBlank() }?.let { dictation(it) } ?: "Can't talk right now. I'll call you back."
-    // Their number reaches the call log a moment after the call ends.
-    until(3000) { phone.lastCallNumber(incoming = true, within = 120_000) != null }
-    val number = phone.lastCallNumber(incoming = true, within = 120_000) ?: return Outcome.done("Declined", "Couldn't find their number to text.")
+    // Their number reaches the call history a moment after the call ends. Until then the newest one there is somebody else's.
+    val logged = until(5000) { phone.lastCallAt().let { it != null && it != declined?.before } }
+    val number = (if (logged) phone.lastCallNumber(incoming = true, within = 180_000) else null)
+        ?: return Outcome.fail("Declined, but not texted", if (phone.has(Perm.CALL_LOG)) "Couldn't find their number." else "Allow call history for Jarvis in Setup.")
     if (phone.has(Perm.SMS) && phone.sendSms(number, text)) return Outcome.done("Declined and texted", text)
     return if (phone.start(Intents.sms(number, text))) Outcome.done("Declined", "Message ready: tap send.") else Outcome.done("Declined")
 }

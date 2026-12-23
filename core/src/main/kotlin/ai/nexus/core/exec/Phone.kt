@@ -137,6 +137,8 @@ interface Phone {
     fun micMute(mute: Boolean): Boolean
     /** The last number that called you (or that you called), only if that was at most [within] milliseconds ago. */
     fun lastCallNumber(incoming: Boolean, within: Long = Long.MAX_VALUE): String?
+    /** When the newest call you got came in, going by the call history. It tells whether the one just declined is in there yet. */
+    fun lastCallAt(): Long?
     /** Starts a WhatsApp voice or video call through the contact's WhatsApp entry in Contacts. */
     fun whatsappCall(name: String, numbers: List<String>, video: Boolean): Boolean
     /** How much you talk to these numbers (calls in the log): used to choose between two people with the same name. */

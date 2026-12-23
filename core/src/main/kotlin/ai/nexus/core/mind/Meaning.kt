@@ -60,7 +60,7 @@ data class Step(
 class Meaning(private val world: World, val directory: Directory) {
 
     /** The model's reading with what belongs together put together: one more person for a message, one more time for an alarm. */
-    fun whole(r: Reading): Reading = again(errands(people(plainly(r))))
+    fun whole(r: Reading): Reading = again(errands(people(titles(plainly(r)))))
 
     /** "Remind me to call Mom at 5 and Dad at 6": two reminders, the second one with only its own words. */
     private fun errands(r: Reading): Reading {
@@ -150,6 +150,18 @@ class Meaning(private val world: World, val directory: Directory) {
         return if (parts == r.parts) r else Reading(r.text, r.words, parts)
     }
 
+    /** "Play love me like you do": here "do" ends the title, and not the command as in "believer chala do". */
+    private fun titles(r: Reading): Reading {
+        fun title(p: Part) = p.slot("QUERY")?.takeIf { q ->
+            p.intent == "play" && r.words.getOrNull(q.to)?.w == "do" && (q.to == r.words.lastIndex || r.words[q.to + 1].w in Mind.links) && (p.from until q.from).any { r.words[it].w == "play" }
+        }
+        val i = r.parts.indexOfFirst { title(it) != null }
+        if (i < 0) return r
+        val p = r.parts[i]; val q = title(p)!!; val end = q.to + 1
+        return Reading(r.text, r.words, r.parts.take(i) + p.copy(to = maxOf(p.to, end), slots = p.slots.map { if (it == q) it.copy(to = end) else it }) +
+            r.parts.drop(i + 1).filter { it.to > end }.map { if (it.from < end) it.copy(from = end) else it })
+    }
+
     /**
      * What is plain from the words alone, however unsure the model is: "open calendar", word for word the name of an app,
      * and "play this song".
@@ -164,6 +176,11 @@ class Meaning(private val world: World, val directory: Directory) {
             if (callThem.matches(ws.joinToString(" "))) return p.copy(
                 intent = if (verb == "video" || verb == "facetime") "video_call" else "call", sure = 0.97f, more = minOf(p.more, 0.2f),
                 slots = p.slots.filter { it.slot == "APP" } + (from + ws.indexOfFirst { it in them }).let { Span("CONTACT", it, it + 1) }, from = from)
+            // Your liked songs are a list of your own, and no song by that name.
+            if (likes.containsMatchIn(ws.joinToString(" "))) {
+                val app = p.slot("APP")
+                return p.copy(intent = "play", sure = 0.97f, more = minOf(p.more, 0.2f), slots = listOf(Span("QUERY", from + 1, app?.from?.coerceAtLeast(from + 2) ?: p.to)) + listOfNotNull(app), from = from)
+            }
             if (p.sure >= 0.9f && (verb !in opens || p.intent == "open")) return p
             if (verb == "play" && from + 1 < p.to && whatever.matches(r.said(from + 1, p.to)))
                 return p.copy(intent = "play", sure = 0.97f, more = minOf(p.more, 0.2f), slots = listOf(Span("QUERY", from + 1, p.to)), from = from)
@@ -195,6 +212,8 @@ class Meaning(private val world: World, val directory: Directory) {
         val ws = (p.from until p.to).map { r.words[it].w }.dropWhile { it in Mind.links }
         val telling = ws.size > 2 && ws[0] in tells
         if (ws.getOrNull(1) in them && p.slot("CONTACT") == null && (p.intent == "message" || p.intent == "reply" || telling && p.sure < 0.9f)) {
+            // "Reject the call and text him …": the caller.
+            if (scene.who == null && scene.last?.act == Act.REJECT) return p.copy(intent = "reject", sure = maxOf(p.sure, 0.9f), slots = listOfNotNull(p.slot("TEXT")))
             // In an open chat it goes to whoever is there.
             if (scene.who == null && p.intent == "reply" && scene.app?.let { keyOf(Kind.MSGAPP, it) } != null) return p
             val at = p.to - ws.size + 1
@@ -313,7 +332,7 @@ class Meaning(private val world: World, val directory: Directory) {
             "paste" -> done(Act.PASTE)
             // "Cut …" may be on its way to "cut the call", and "send …" to "send Neha a message".
             "cut" -> done(Act.CUT, if (p.to - p.from == 1) Haste.PAUSE else Haste.WORD)
-            "enter" -> done(Act.ENTER, Haste.WORD)
+            "enter" -> if (said("search") && said("button", "icon", "bar", "box", "symbol")) { slots["label"] = Value(Kind.LABEL, "search", listOf("search"), 1.0); done(Act.TAP, Haste.WORD) } else done(Act.ENTER, Haste.WORD)
             "send" -> done(Act.SEND_NOW, if (p.to - p.from == 1) Haste.PAUSE else Haste.WORD)
             "zoom_in", "zoom_out" -> { set("dir", i.substringAfter('_')); done(Act.ZOOM) }
             "refresh" -> done(Act.REFRESH)
@@ -583,6 +602,11 @@ class Meaning(private val world: World, val directory: Directory) {
             // "Something by Arijit" is anything by him, "something relaxing" relaxing music, and just "something" whatever comes.
             if (v.raw.trim().lowercase() == "something else") { slots.clear(); return done(Act.NEXT_TRACK, Haste.PAUSE) }
             if (whatever.matches(v.raw.trim())) { slots.clear(); return done(Act.RESUME, Haste.PAUSE) }
+            if (likes.containsMatchIn("play " + v.raw.trim().lowercase())) {
+                slots["song"] = Value(Kind.SONG, ai.nexus.core.exec.Intents.LIKED, plain(ai.nexus.core.exec.Intents.LIKED), 1.0)
+                set("musicapp", appKey(Kind.MUSICAPP) ?: scene.app?.let { keyOf(Kind.MUSICAPP, it) } ?: if (said("video", "videos")) "youtube" else null)
+                return done(Act.PLAY, Haste.WORD)
+            }
             // "Some sad songs": "sad" alone would be a song of that name.
             val more = p.slot("QUERY")!!.to.takeIf { it < p.to && r.words[it].w in songs && plain(v.raw).all { w -> w in moods } }?.let { " " + r.words[it].w } ?: ""
             val s = (v.raw.trim() + more).replace(anyBy, "").let { t -> something.find(t)?.let { t.substring(it.range.last + 1) + if (video) "" else " music" } ?: t }
@@ -868,6 +892,7 @@ class Meaning(private val world: World, val directory: Directory) {
             "me", "mein", "pe", "par", "ko", "or", "online", "search", "find", "look", "google", "open", "play", "click", "tap", "press", "select", "scroll",
         )
         private val whatever = Regex("(just )?((something|anything|whatever)( (nice|good|cool|new|random|fun|(that )?you (like|want|think)|i like|from my playlist))?|(a|any|some|the) (random |good |nice )?(song|songs|music|tunes?|track)|music|songs?|(this|that)( (song|one|music|track|video))?|it|the video)", RegexOption.IGNORE_CASE)
+        private val likes = Regex("^(play|shuffle|start|put on) (on |my |all |the |some |from |of |music )*(liked (songs?|music|tracks?|videos?|ones|playlist|list)|(favou?rite|loved) (songs?|music|tracks?|videos?)|favou?rites|likes|(songs|music|tracks) (that )?i(ve| have)? (liked?|loved?))\\b")
         private val openIt = Regex("(open|show|view|see|play|launch|check|start)( me)? (it|that|this)( up| out| to me| now| please)*")
         private val seeking = Regex("^(search( on)?( google| online| the web| the internet)?( for)?|look (up|for)|google( for)?) (?=\\S)", RegexOption.IGNORE_CASE)
         private val callThem = Regex("(call|ring|phone|dial|video call|facetime) (him|her|them|usko|unko)( up| now| back| please| on (speaker|whatsapp|video))*")

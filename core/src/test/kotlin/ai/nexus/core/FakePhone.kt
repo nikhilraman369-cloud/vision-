@@ -112,6 +112,9 @@ open class FakePhone(val world: FakeWorld = FakeWorld()) : Phone {
     var cancelledNow = false
     val affinities = mutableMapOf<String, Int>()
     var lastIncoming: String? = "98765 43210"
+    var lastIncomingAt: Long? = 1L
+    /** What happens after a call ends or is declined. */
+    var onEndCall: () -> Unit = {}
     var lastOutgoing: String? = "+91 98100 11111"
     val media = mutableMapOf("photo" to "content://media/external/images/media/42", "screenshot" to "content://media/external/images/media/43")
     var where: Pair<Double, Double>? = 28.6139 to 77.2090
@@ -223,9 +226,10 @@ open class FakePhone(val world: FakeWorld = FakeWorld()) : Phone {
 
     override fun call(number: String, speaker: Boolean): Boolean { log += "call $number" + if (speaker) " speaker" else ""; return CallState.IDLE == callStateNow }
     override fun answer(): Boolean { log += "answer"; callStateNow = CallState.IN_CALL; return true }
-    override fun endCall(): Boolean { log += "endcall"; callStateNow = CallState.IDLE; return true }
+    override fun endCall(): Boolean { log += "endcall"; callStateNow = CallState.IDLE; onEndCall(); return true }
     override fun speakerphone(on: Boolean): Boolean { log += "speaker $on"; return true }
     override fun micMute(mute: Boolean): Boolean { log += "micmute $mute"; return true }
+    override fun lastCallAt(): Long? = lastIncomingAt
     override fun lastCallNumber(incoming: Boolean, within: Long): String? = if (incoming) lastIncoming else lastOutgoing
     override fun whatsappCall(name: String, numbers: List<String>, video: Boolean): Boolean { log += "wacall $name ${if (video) "video" else "voice"}"; return waCallOk }
     override fun affinity(numbers: List<String>): Int = numbers.sumOf { affinities[it] ?: 0 }
