@@ -321,18 +321,42 @@ class Meaning(private val world: World, val directory: Directory) {
      * and in "text Mom I'm coming" the only one.
      */
     private fun people(r: Reading): Reading {
-        fun name(said: Span): Int? =
-            (2 downTo 1).firstOrNull { n -> said.to - said.from > n && (directory.findContacts((0 until n).map { r.words[said.from + it].w }).firstOrNull()?.second ?: 0.0) >= 0.95 }
+        fun name(said: Span, sure: Double = 0.95): Int? =
+            (2 downTo 1).firstOrNull { n -> said.to - said.from > n && (directory.findContacts((0 until n).map { r.words[said.from + it].w }).firstOrNull()?.second ?: 0.0) >= sure }
+        /** "Text Mom | thanks", "send Rahul | okay": a lone word of politeness is all there is to write. */
+        fun lone(p: Part): Part {
+            val said = p.slot("TEXT")
+            if (p.intent != "message" && p.intent != "open_chat" && p.intent != "reply" || said != null && p.slot("CONTACT") != null) return p
+            // The name itself can be taken for what to write.
+            val to = p.slot("CONTACT") ?: said?.takeIf { t -> (directory.findContacts((t.from until t.to).map { r.words[it].w }).firstOrNull()?.second ?: 0.0) >= 0.85 } ?: return p
+            val next = r.words.getOrNull(to.to + 1)?.w
+            if (r.words.getOrNull(to.to)?.w !in polite || p.to > to.to + 1 || next != null && next !in Mind.links) return p
+            if ((p.from until to.from).none { r.words[it].w in tells || r.words[it].w == "send" }) return p
+            val slots = listOf(to.copy(slot = "CONTACT"), Span("TEXT", to.to, to.to + 1)) + p.slots.filter { it.slot == "APP" }
+            return p.copy(intent = "message", sure = maxOf(p.sure, 0.8f), more = minOf(p.more, 0.2f), slots = slots, to = to.to + 1)
+        }
         fun named(p: Part): Part {
             val said = p.slot("TEXT")
-            if (p.intent != "message" || said == null || said.from == p.from || p.slot("CONTACT") != null) return p
-            val n = name(said) ?: return p
-            return p.copy(slots = p.slots.flatMap { if (it === said) listOf(Span("CONTACT", it.from, it.from + n), it.copy(from = it.from + n)) else listOf(it) })
+            if (p.intent != "message" && p.intent != "reply" || said == null || said.from == p.from) return p
+            val whom = p.slots.lastOrNull { it.slot == "CONTACT" && it.to <= said.from }
+            // "Text Rahul thanks | bro": still what to write, and nobody else to write to.
+            p.slots.firstOrNull { it.slot == "CONTACT" && it.from == said.to }?.takeIf { whom != null }?.let { c ->
+                return named(p.copy(slots = p.slots.filter { it !== c }.map { if (it === said) it.copy(to = c.to) else it }))
+            }
+            // "Tell Rahul's | mom I'm coming" is for his mom.
+            if (whom != null && whom.to == said.from && said.to - said.from > 1 && r.words[whom.to - 1].w.endsWith("'s") && r.words[said.from].w in family)
+                return p.copy(slots = p.slots.map { if (it === whom) it.copy(to = it.to + 1) else if (it === said) it.copy(from = it.from + 1) else it })
+            // "Send Mom I'm coming" is for Mom, and no answer to whoever wrote last. "Reply Mom is at home" is about her.
+            val intent = if (p.intent == "reply" && (p.from until said.from).any { r.words[it].w in replying }) "reply" else "message"
+            if (p.slot("CONTACT") != null) return if (intent == p.intent) p else p.copy(intent = intent)
+            val n = name(said, if (p.intent == "reply") 0.85 else 0.95) ?: return p
+            if (p.intent == "reply" && r.words.getOrNull(said.from + n)?.w in aboutThem) return p
+            return p.copy(intent = intent, slots = p.slots.flatMap { if (it === said) listOf(Span("CONTACT", it.from, it.from + n), it.copy(from = it.from + n)) else listOf(it) })
         }
         /** "Mom Dad": two names in a row, unless somebody is called that. */
         fun persons(s: Span): List<Span> {
             fun known(from: Int, to: Int) = (directory.findContacts((from until to).map { r.words[it].w }).firstOrNull()?.second ?: 0.0) >= 0.85
-            if (s.to - s.from < 2 || known(s.from, s.to)) return listOf(s)
+            if (s.to - s.from < 2 || known(s.from, s.to) || (s.from until s.to - 1).any { r.words[it].w.endsWith("'s") }) return listOf(s)
             val out = ArrayList<Span>()
             var i = s.from
             while (i < s.to) {
@@ -360,7 +384,7 @@ class Meaning(private val world: World, val directory: Directory) {
             return listOf(p.copy(slots = p.slots.map { if (it === said) text else it }, to = to.to)) +
                 split(p.copy(slots = listOf(Span("CONTACT", said.from, text.from)) + p.slots.filter { it.slot != "CONTACT" && it !== said } + text, from = said.from))
         }
-        val parts = r.parts.map(::named).flatMap(::split).flatMap(::each)
+        val parts = r.parts.map { named(lone(it)) }.flatMap(::split).flatMap(::each)
         return if (parts == r.parts) r else Reading(r.text, r.words, parts)
     }
 
@@ -809,7 +833,7 @@ class Meaning(private val world: World, val directory: Directory) {
                 if (secret()) return done(Act.REFUSE, Haste.END)
                 free("text", "TEXT", Kind.TEXT)
                 // "Send him …" is for the chat that is open. Only "reply …" may go to whoever wrote last.
-                if (loose.any { it in them } && !said("reply", "answer", "respond", "back") || loose.none { it in replying }) set("here", "1")
+                if (p.slot("CONTACT") == null && (loose.any { it in them } && !said("reply", "answer", "respond", "back") || loose.none { it in replying })) set("here", "1")
                 if (p.slot("CONTACT") != null) { person(); set("msgapp", appKey(Kind.MSGAPP)); done(Act.REPLY_TO, Haste.END) } else done(Act.REPLY, Haste.END)
             }
             "send_photo" -> sendIt(Haste.LONG)
@@ -1443,7 +1467,17 @@ class Meaning(private val world: World, val directory: Directory) {
         private val locking = setOf("lock", "screen", "phone", "display", "off", "band", "bandh")
         private val sendThem = Regex("(send|text|message|msg|write|write to) (him|her|them)( (a|another)( quick| short)? (message|text|msg|note))?( (on|in|over|via) (whatsapp|telegram|instagram|insta|sms))?( (saying|that says|to say))?")
         private val aPicture = Regex("((the|my|this|that|a|your) )?((last|latest|newest|new|recent) )?(photo|picture|pic|selfie|screenshot|video|image)( i( just)? took)?( please)?")
-        private val replying = setOf("reply", "answer", "respond", "back", "say", "send", "tell", "write", "text", "message", "msg", "bolo", "bol", "keh", "kehna", "kaho", "likho", "likh", "bhejo", "bhej", "jawab")
+        /** Only these may go to whoever wrote last; "send …" and "write …" are for the chat that is open. */
+        private val replying = setOf("reply", "answer", "respond", "back", "say", "bolo", "bol", "keh", "kehna", "kaho", "jawab")
+        private val polite = setOf("thanks", "okay", "ok", "sorry", "yes", "no", "hi", "hello", "hey", "bye", "welcome", "congratulations", "congrats")
+        private val family = setOf(
+            "mom", "mum", "mother", "mummy", "dad", "father", "papa", "brother", "sister", "wife", "husband", "son", "daughter", "uncle", "aunt", "aunty", "auntie", "cousin", "friend", "girlfriend",
+            "boyfriend", "boss", "teacher", "doctor", "driver", "bhai", "didi", "grandma", "grandpa", "grandmother", "grandfather",
+        )
+        private val aboutThem = setOf(
+            "is", "isn't", "isnt", "was", "wasn't", "are", "aren't", "were", "has", "hasn't", "had", "will", "won't", "would", "can", "can't", "does", "doesn't", "did", "didn't", "and", "or",
+            "said", "says", "called", "wants", "needs", "knows", "came", "left", "went", "ka", "ki", "ke", "ko", "ne", "se", "hai", "hain", "nahi", "nahin", "bhi", "to", "aa", "ja", "aur", "aayi", "aaya", "gayi", "gaya",
+        )
         private val dialling = setOf("call", "ring", "phone", "dial")
         private val women = setOf("mom", "mum", "mummy", "mumma", "mama", "maa", "ma", "mother", "mommy", "ammi", "amma", "sis", "sister", "didi", "behen", "wife", "biwi", "grandma", "nani", "dadi", "granny", "aunt", "aunty", "chachi", "mausi", "bua", "girlfriend", "daughter")
         private val men = setOf("dad", "papa", "daddy", "father", "pappa", "pa", "abbu", "baba", "pitaji", "bro", "brother", "bhai", "bhaiya", "husband", "hubby", "pati", "grandpa", "dadaji", "grandfather", "uncle", "chacha", "mamu", "boyfriend", "son")

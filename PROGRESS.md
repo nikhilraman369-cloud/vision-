@@ -296,7 +296,9 @@ commands.
 - Usage reporting that came with the language model's engine (ONNX Runtime) was taken out of the app.
 - **The last app you asked for stays in front.** Some apps (Chrome on its first start) push another screen up seconds after
   they were opened. Jarvis puts the right one back, unless you touched the screen yourself in the meantime.
-- Tests: all 113 core tests pass, the ones about language also with the model in three other number formats. Exam used
+- **A message goes to whoever you named and to nobody else.** "Send Mom I'm coming" is for Mom; "send hello" without a name
+  only goes into the chat that is open. Only "reply …" and "say …" may answer the last message.
+- Tests: all 114 core tests pass, the ones about language also with the model in three other number formats. Exam used
   while building: 211, 211 and 209 of 216 sentences right for three simulated speakers (steady, fast, slow); half of the
   steps run at the very last word they need.
 - **Sealed exam:** 130 sentences nobody had looked at, sat once with the finished model: 114, 116 and 111 of 130 right,

@@ -270,6 +270,9 @@ class DeviceTest : Instrumentation() {
         talk("text rahul i am on my way", shots = listOf(3_000L to "message"))
         Thread.sleep(1_500)
         say("sms: " + sh("content query --uri content://sms --projection address:body:type").take(300))
+        // "Send" with a name goes to that person, and without one to nobody while no chat is open.
+        talk("send rahul see you soon")
+        check(until(4_000) { "see you soon" in sh("content query --uri content://sms --projection address:body:type --where \"address='5556'\"") }, "the message went to the one who was named")
         // Changed your mind before the pause: nothing may go out.
         talk("text rahul i will be late no cancel")
         Thread.sleep(500)

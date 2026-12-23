@@ -262,6 +262,49 @@ class StoryTest {
         assertTrue(p.log.none { it.startsWith("sms") } && p.starts.isEmpty(), p.log.toString())
     }
 
+    @Test fun `a message goes to the one who was named and to nobody else`() {
+        assumeTrue(Bench.ready)
+        val want = """
+            open whatsapp and send mom i'll be home late then open youtube music and play kesariya => Mummy: i'll be home late
+            send mom i'm coming => Mummy: i'm coming
+            send rahul i'm coming and call mom => Rahul Verma: i'm coming
+            send priya kya kar rahi ho => Priya: kya kar rahi ho
+            send preeya i'm coming => Priya: i'm coming
+            reply rahul i'm busy => Rahul Verma: i'm busy
+            text mom thanks => Mummy: thanks
+            send rahul okay => Rahul Verma: okay
+            send rahul okay and open youtube => Rahul Verma: okay
+            text rahul thanks bro => Rahul Verma: thanks bro
+            send rahul thanks => Rahul Verma: thanks
+            send mom ok => Mummy: ok
+            send dad yes and lock the phone => Papa: yes
+            tell rahul's mom i'm coming => rahul's mom: i'm coming
+            send good night to mom and dad => Mummy: good night | Papa: good night
+            say hi to mom => Mummy: hi
+            send mom is not home => chat: mom is not home
+            send hello => chat: hello
+            open mom's chat and send hello => chat: hello
+            message i'm on my way => chat: i'm on my way
+            reply i'm busy => last: i'm busy
+            reply mom is at home => last: mom is at home
+            say okay => last: okay
+        """.trimIndent().lines()
+        for (word in listOf(240L, 330L)) {
+            val bad = want.mapNotNull { line ->
+                val (said, right) = line.split("=>").map { it.trim() }
+                val did = final(said, word).filter { it.act == Act.MESSAGE || it.act == Act.REPLY || it.act == Act.REPLY_TO }.joinToString(" | ") { c ->
+                    (c.value("contact")?.let { it.contact?.name ?: it.raw } ?: if (c.flag("here")) "chat" else "last") + ": " + c.text("text")
+                }
+                if (did == right) null else "$said => $did"
+            }
+            assertTrue(bad.isEmpty(), bad.joinToString("\n", "$word ms a word\n"))
+        }
+        // No chat is open: "send hello" goes to nobody, however many messages are waiting for an answer.
+        val (p, out) = tell("send hello")
+        assertFalse(out.single().ok, p.log.toString())
+        assertTrue(p.starts.isEmpty() && p.log.none { it.startsWith("sms") || it.startsWith("reply") }, p.log.toString())
+    }
+
     @Test fun `my liked songs are my own list`() {
         assumeTrue(Bench.ready)
         for (said in listOf("play my liked songs", "play my favourite songs", "shuffle my liked songs", "play songs i like")) {
