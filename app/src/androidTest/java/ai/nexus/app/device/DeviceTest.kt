@@ -330,13 +330,15 @@ class DeviceTest : Instrumentation() {
             val first = audio.getStreamVolume(AudioManager.STREAM_MUSIC); Thread.sleep(700)
             return first to audio.getStreamVolume(AudioManager.STREAM_MUSIC)
         }
-        val screen = Handler(Looper.getMainLooper())
-        val brief = busy(screen, 50)
-        check(idle() && brief.first == brief.second && brief.first in 2..3, "a short press while Jarvis is busy is one step at most ($brief from 2, ${JarvisAccessibility.instance?.lastPress} ms)")
-        val long = busy(screen, 1_800)
-        check(idle() && long == 2 to 2, "a long one doesn't touch the volume ($long from 2)")
+        val jarvis = JarvisAccessibility.instance!!
+        for ((what, who) in listOf("drawing" to Handler(Looper.getMainLooper()), "waiting for an app" to jarvis.events)) {
+            val brief = busy(who, 50)
+            check(idle() && brief.first == brief.second && brief.first in 2..3, "a short press while Jarvis is $what is one step at most ($brief from 2, ${jarvis.lastPress} ms)")
+            val long = busy(who, 1_800)
+            check(idle() && long == 2 to 2, "a long one doesn't touch the volume ($long from 2)")
+        }
         // The whole app stands still, so Android takes the key: the volume may go up as long as it is down, but no longer.
-        val still = busy(JarvisAccessibility.instance!!.events, 50)
+        val still = busy(jarvis.keys, 50)
         check(idle() && still.first == still.second && still.first < top, "the volume doesn't run away when Jarvis can't answer ($still from 2 of $top)")
         talk("open settings", begin = { Thread { hold(115, 1_600); say("key let go") }.start() })
         check(session.source == Source.VOLUME, "came from the volume key")

@@ -52,25 +52,35 @@ class JarvisAccessibility : AccessibilityService() {
 
     // ---------------------------------------------------------------- lifecycle
 
-    private val line = HandlerThread("JarvisEvents", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
-    /** Where keys and news from the screen arrive. */
-    val events = Handler(line.looper)
+    private val lines = listOf("JarvisEvents", "JarvisKeys").map { HandlerThread(it, Process.THREAD_PRIORITY_DISPLAY).apply { start() } }
+    /** Where news from the screen arrives. Android may ask the app in front about it, and wait for that. */
+    val events = Handler(lines[0].looper)
+    /** Where keys arrive. Nothing here waits for anybody. */
+    val keys = Handler(lines[1].looper)
     private var bound = false
+    private var gone = false
 
     /**
      * Android brings this service everything one after the other, and waits only half a second for the answer to a key. On
      * the main thread a key would wait behind whatever Jarvis is drawing. Android asks for the thread to use while it
-     * binds the service, and gets one of its own; everybody else who asks gets the main thread.
+     * binds the service, and gets others; everybody else who asks gets the main thread.
      */
     override fun getMainExecutor(): Executor {
         if (bound || Throwable().stackTrace.none { it.methodName == "onBind" }) return super.getMainExecutor()
         bound = true
-        return Executor { events.post(it) }
+        return Executor { (if (Build.VERSION.SDK_INT >= 34 && Caller.bringsKey()) keys else events).post(it) }
+    }
+
+    /** What Android hands over looks all the same; only the method that is doing it tells a key from the rest. */
+    private object Caller {
+        private val walker = StackWalker.getInstance()
+        fun bringsKey(): Boolean = walker.walk { frames -> frames.limit(8).anyMatch { it.methodName == "onKeyEvent" } }
     }
 
     override fun onServiceConnected() { main.post(::connected) }
 
     private fun connected() {
+        if (gone) return
         launchers = runCatching {
             packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0).map { it.activityInfo.packageName }.toSet()
         }.getOrDefault(emptySet())
@@ -89,9 +99,10 @@ class JarvisAccessibility : AccessibilityService() {
         return super.onUnbind(intent)
     }
 
-    override fun onDestroy() { teardown(); line.quitSafely(); super.onDestroy() }
+    override fun onDestroy() { teardown(); lines.forEach { it.quitSafely() }; super.onDestroy() }
 
     private fun teardown() {
+        gone = true
         if (instance === this) instance = null
         if (::overlay.isInitialized) runCatching { overlay.stop() }
     }
@@ -441,7 +452,8 @@ class JarvisAccessibility : AccessibilityService() {
     /** How long Volume Up was down the last time, in milliseconds. */
     @Volatile var lastPress = 0L; private set
     private val audio by lazy { sys<AudioManager>() }
-    private var keys: Handler? = null
+    /** The thread the keys really come on. */
+    private var here: Handler? = null
     private val startTalking = Runnable { talking = true; main.post { JarvisApp.get(this).session.press(Source.VOLUME) } }
 
     /**
@@ -453,19 +465,19 @@ class JarvisAccessibility : AccessibilityService() {
      */
     override fun onKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode != KeyEvent.KEYCODE_VOLUME_UP) return false
-        val keys = keys ?: Handler(Looper.myLooper()!!).also { keys = it }
+        val here = here ?: Handler(Looper.myLooper()!!).also { here = it }
         if (event.action == KeyEvent.ACTION_DOWN) {
             if (pressed) return true
             val app = JarvisApp.get(this)
             if (!app.prefs.holdVolume || audio.mode != AudioManager.MODE_NORMAL || foreground(ask = false).let { it != null && it == app.world.defaultApp("camera") }) return false
             if (SystemClock.uptimeMillis() - event.eventTime > ANSWER_MS) return false
             pressed = true
-            keys.postAtTime(startTalking, event.eventTime + HOLD_MS)
+            here.postAtTime(startTalking, event.eventTime + HOLD_MS)
             return true
         }
         if (!pressed) return false
         pressed = false
-        keys.removeCallbacks(startTalking)
+        here.removeCallbacks(startTalking)
         lastPress = event.eventTime - event.downTime
         val volume = !talking || lastPress < BRIEF_MS
         if (talking) { talking = false; main.post { JarvisApp.get(this).session.run { if (volume) cancel() else release() } } }
