@@ -101,7 +101,7 @@ internal fun Executor.tap(label: String, soft: Boolean): Outcome {
         needScreen()?.let { if (!soft) return it }
     }
     val unsafe = safeHere()
-    val s = if (unsafe != null) null else look { Find.best(it, label, 0.75) { n -> !n.password } != null } ?: phone.screen()
+    val s = if (unsafe != null) null else look { called(it, label) != null } ?: phone.screen()
     if (s != null) {
         findAndPress(s, label)?.let { return it }
         if (!soft) {
@@ -122,8 +122,12 @@ internal fun Executor.tap(label: String, soft: Boolean): Outcome {
     return google(label)
 }
 
+/** What is called [label] on screen. "Messages" is often only a picture, called "Direct" or "Messenger". */
+private fun called(s: ScreenSnapshot, label: String): UiNode? =
+    Find.best(s, label, 0.75) { !it.password } ?: if (label.lowercase() == "messages") inboxButton(s) else null
+
 private fun Executor.findAndPress(s: ScreenSnapshot, label: String): Outcome? {
-    val n = Find.best(s, label, 0.75) { !it.password } ?: return null
+    val n = called(s, label) ?: return null
     if (Find.isMoneyButton(n)) return Outcome.fail("Not that button", "Jarvis never taps pay or buy buttons.")
     return if (press(s, n)) Outcome.done("Tapped ${Find.names(n).firstOrNull()?.take(40) ?: label}") else null
 }

@@ -120,6 +120,9 @@ class MindTest {
             wake me up every day at 6 => ALARM 13 06:00 days=1234567
             set a daily alarm for 7 am => ALARM 13 07:00 days=1234567
             set an alarm for 6 30 monday to friday => ALARM 13 06:30 days=12345
+            wake me up every weekday at 7 => ALARM 13 07:00 days=12345
+            set an alarm every weekday at 6 30 => ALARM 13 06:30 days=12345
+            wake me up every sunday at 9 => ALARM 13 09:00 days=7
             wake me up at 6 on weekdays and at 9 on weekends => ALARM 13 06:00 days=12345 | ALARM 13 09:00 days=67
             remind me tomorrow to call mom at 5 pm => REMINDER 13 17:00 call mom
             remind me at 5 pm to call mom tomorrow => REMINDER 13 17:00 call mom

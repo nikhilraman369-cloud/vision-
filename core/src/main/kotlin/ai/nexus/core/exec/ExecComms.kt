@@ -166,13 +166,16 @@ internal fun Executor.openWhatsAppChat(c: ContactInfo, wa: String, text: String?
     }.also { if (it != null) phone.landed(true) }
 }
 
+/** The way to the messages inside an app that is about something else, like Instagram. */
+internal fun inboxButton(s: ScreenSnapshot): UiNode? =
+    Find.byId(s, "action_bar_inbox_button", "direct_tab", "inbox_button") ?: Find.byLabels(s, listOf("Messenger", "Direct", "Messages", "Message", "Direct messages", "Messaging", "Inbox", "Chat", "Chats")) { !it.editable }
+
 /** Opens a chat in any messaging app the way you would: search the name, tap the right row. */
 internal fun Executor.chatInApp(pkg: String, name: String): ScreenSnapshot? {
     fun open(s: ScreenSnapshot) = isChatScreen(s) && chatWith(s)?.let { Find.norm(it) == Find.norm(name) } == true
     if ((phone.coming != null || phone.foreground() != pkg) && !phone.openApp(pkg)) return null
     if (needScreen() != null) return null
-    fun inbox(s: ScreenSnapshot) = Find.byId(s, "action_bar_inbox_button", "direct_tab", "inbox_button") ?: Find.byLabels(s, listOf("Messenger", "Direct", "Messages", "Message")) { !it.editable }
-    if (pkg == Intents.INSTAGRAM) look { open(it) || inbox(it) != null }?.let { s -> if (open(s)) return s; press(s, inbox(s)!!); still(900, quiet = 200) }
+    if (pkg == Intents.INSTAGRAM) look { open(it) || inboxButton(it) != null }?.let { s -> if (open(s)) return s; press(s, inboxButton(s)!!); still(900, quiet = 200) }
     // Someone else's chat is open: its list is one step back.
     phone.screen()?.let { s -> if (isChatScreen(s) && !open(s) && Find.searchBox(s) == null) { phone.global(Global.BACK); still(500) } }
     val s = look { open(it) || Find.searchBox(it) != null || Find.searchButton(it) != null } ?: return null
@@ -331,7 +334,7 @@ internal fun Executor.openChat(cmd: Command): Outcome {
 
 private fun sender(n: Notice): String = n.title.substringBefore(" (").substringAfterLast(": ").trim().ifEmpty { "them" }
 
-internal fun Executor.reply(raw: String, cmd: Command?): Outcome {
+internal fun Executor.reply(raw: String, cmd: Command?, onlyHere: Boolean = false): Outcome {
     if (raw.isBlank()) return Outcome.fail("Reply what?")
     val text = dictation(raw)
     val who = cmd?.let { person(it, Executor.Need.ANY) }
@@ -346,6 +349,7 @@ internal fun Executor.reply(raw: String, cmd: Command?): Outcome {
             return if (send()) Outcome.done("Replied" + (name?.let { " to $it" } ?: ""), text) else Outcome.fail("Couldn't press Send", "The message is typed: tap send.")
         }
     }
+    if (onlyHere) return Outcome.fail("Send it to whom?", "Say the name, or open the chat first.")
     // 2. The latest message notification that has a reply box: works with the phone in your pocket.
     val notes = phone.notices().filter { it.isMessage && it.canReply && !Privacy.sensitive(it.title, it.text) }
     val n = if (who != null) notes.firstOrNull { Find.textScore(Find.norm(who.name).split(' '), it.title) >= 0.7 || Find.textScore(Find.norm(who.name).split(' ').take(1), it.title) >= 0.9 } else notes.firstOrNull()

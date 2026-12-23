@@ -355,8 +355,8 @@ object When {
                 w in daily -> { days += 1..7; i++ }
                 w in each && (next == "day" || next == "din" || next == "roz") || w == "all" && next == "days" -> { days += 1..7; i += 2 }
                 w in each && next in parts -> { days += 1..7; i++ }
-                w in setOf("weekdays", "workdays") || w in each && next in setOf("weekday", "workday") || w in setOf("week", "working") && next == "days" -> { on(); days += 1..5; i += if (w in setOf("weekdays", "workdays")) 1 else 2 }
-                w == "weekends" || w in each && next == "weekend" -> { on(); days += 6..7; i += if (w == "weekends") 1 else 2 }
+                w in setOf("weekdays", "workdays", "weekday", "workday") || w in each && next in setOf("weekday", "workday") || w in setOf("week", "working") && next == "days" -> { on(); days += 1..5; i += if (w in each || next == "days") 2 else 1 }
+                w == "weekends" || w in each && next == "weekend" -> { on(); days += 6..7; i += if (w in each) 2 else 1 }
                 weekday(w) != null && next in setOf("to", "through", "till", "until", "se") && ws.getOrNull(i + 2)?.let { weekday(it) } != null -> {
                     on()
                     var d = weekday(w)!!

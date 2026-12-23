@@ -267,6 +267,8 @@ class Live(
     private fun sameAgain(r: Reading, i: Int, s: Step): Boolean {
         val d = did.lastOrNull()?.takeIf { it.at.isNotEmpty() } ?: return false
         if (s.command.act in repeats || sign(d.command) != sign(s.command) || s.part.from < d.to) return false
+        // "Find Rahul's number … and call him": one call, however it is put.
+        if (s.command.act in calls && s.command.has("contact")) return true
         if ((d.to until s.part.from).any { words[it] in links }) return false
         return range(s).none { words[it] in again || words[it].length > 3 && words[it] in d.words }
     }
@@ -440,6 +442,8 @@ class Live(
 
         /** Saying these in different words still means doing them again. */
         private val repeats = setOf(Act.SCROLL, Act.SWIPE, Act.BACK, Act.NEXT, Act.PREVIOUS, Act.NEXT_ITEM, Act.PREV_ITEM, Act.NEXT_TRACK, Act.PREV_TRACK, Act.TAP, Act.TAP_NTH, Act.TAP_NUMBER, Act.ENTER, Act.DELETE_WORD, Act.SEEK_FWD, Act.SEEK_BACK, Act.ZOOM, Act.TYPE)
+
+        private val calls = setOf(Act.CALL, Act.WA_CALL, Act.CALL_SPEAKER, Act.VIDEO_CALL)
 
         private val regret = Mind.regret
 

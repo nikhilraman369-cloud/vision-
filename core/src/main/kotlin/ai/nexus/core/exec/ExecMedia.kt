@@ -276,8 +276,12 @@ internal fun shutter(s: ScreenSnapshot): UiNode? =
         ?: Find.byLabels(s, listOf("Shutter", "Take photo", "Take picture", "Capture", "Shoot", "Photo shutter", "Camera shutter", "Take a photo", "Shutter button"))
         ?: Find.byIdPart(s, "shutter", "capture")
 
-internal fun Executor.photo(front: Boolean, shoot: Boolean): Outcome {
+internal fun Executor.photo(front: Boolean, shoot: Boolean, app: String? = null): Outcome {
     val locked = phone.locked()
+    // "Open Snapchat and take a photo": it is a camera itself, and its photos stay in there.
+    if (app != null && !locked) waitFor(4500) { it.packageName == app && shutter(it) != null }?.let { s ->
+        return if (press(s, shutter(s)!!)) Outcome.done("Photo taken") else Outcome.fail("Couldn't press the shutter")
+    }
     val spec = Intents.camera(front).let { if (locked) it.copy(action = "android.media.action.STILL_IMAGE_CAMERA_SECURE") else it }
     if (!phone.start(spec) && !phone.start(Intents.camera(front))) return Outcome.fail("Couldn't open the camera")
     val s = waitFor(4500) { sc -> sc.packageName != Intents.JARVIS && shutter(sc) != null } ?: return Outcome.done("Camera open", "Tap the shutter.")

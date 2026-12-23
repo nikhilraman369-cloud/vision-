@@ -107,6 +107,7 @@ class StoryTest {
         val want = """
             let's say open whatsapp open youtube open play store => OPEN_APP com.whatsapp | OPEN_APP com.google.android.youtube | OPEN_APP com.android.vending
             let's say open youtube and search for carryminati => OPEN_APP com.google.android.youtube | SEARCH com.google.android.youtube carryminati
+            whatsapp youtube play store youtube music => OPEN_APP com.whatsapp | OPEN_APP com.google.android.youtube | OPEN_APP com.android.vending | OPEN_APP com.google.android.apps.youtube.music
             make chrome go away => CLOSE_APP com.android.chrome
             pull the notification shade down => NOTIFICATIONS
             pull the notifications down => NOTIFICATIONS
@@ -124,6 +125,21 @@ class StoryTest {
             turn the internet off => TOGGLE data off
             increase the volume to max => VOLUME up | VOLUME max
             take that back => UNDO
+            open claude ask it to write an email to my boss asking for two days leave and send it => OPEN_APP com.anthropic.claude | ASK_AI write an email to my boss asking for two days leave | SEND_NOW
+            open whatsapp find rahul and send him i'm on my way => OPEN_APP com.whatsapp | SEARCH com.whatsapp rahul | MESSAGE Rahul Verma i'm on my way
+            call rahul and then send him a message saying i tried calling you => CALL Rahul Verma | MESSAGE Rahul Verma i tried calling you
+            call rahul and text him on whatsapp saying hi => CALL Rahul Verma | MESSAGE Rahul Verma hi
+            call rahul and send him the last photo => CALL Rahul Verma | SEND_PHOTO Rahul Verma
+            send him the last photo => SEND_PHOTO
+            send him i'm on my way => MESSAGE i'm on my way
+            open instagram and go to my messages and open rahul's chat => OPEN_APP com.instagram.android | TAP messages | OPEN_CHAT Rahul Verma
+            open snapchat take a photo and go back home => OPEN_APP com.snapchat.android | PHOTO com.snapchat.android | HOME
+            write a note saying call the bank tomorrow and set a reminder for it at 10 => NOTE call the bank tomorrow | REMINDER call the bank tomorrow
+            i want to listen to some music so open spotify and then play something nice => OPEN_APP com.spotify.music | RESUME
+            type hello and then go back => TYPE hello | BACK
+            find rahul's number and call him => CALL Rahul Verma
+            tell mom i'm late and then call him => MESSAGE Mummy i'm late | CALL
+            call dad and text him i'm outside => CALL Papa | MESSAGE Papa i'm outside
             tap the search button and type cats => TAP search | TYPE cats
         """.trimIndent().lines()
         for (word in listOf(240L, 330L)) {

@@ -39,7 +39,7 @@ object Bench {
 
     class Question(val said: String, val want: List<Pair<String, List<Pair<String, String>>>>)
 
-    /** "-Dbrain.exam=eval2.txt" sits the sealed exam instead: once, when everything is finished, never to choose by. */
+    /** "-Dbrain.exam=eval2.txt" takes other questions. A sealed exam is sat once, when everything is finished; eval2 has been. */
     fun exam(name: String = System.getProperty("brain.exam") ?: "eval.txt"): List<Question> = File("../tools/brain/$name").readLines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }.map { line ->
         val (u, want) = line.split("=>", limit = 2)
         Question(u.trim(), want.split("|").map { part ->

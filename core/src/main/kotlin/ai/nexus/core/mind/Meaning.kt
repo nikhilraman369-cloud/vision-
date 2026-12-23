@@ -60,7 +60,7 @@ data class Step(
 class Meaning(private val world: World, val directory: Directory) {
 
     /** The model's reading with what belongs together put together: one more person for a message, one more time for an alarm. */
-    fun whole(r: Reading): Reading = safely(r) { refused(again(errands(people(titles(halved(plainly(r))))))) }
+    fun whole(r: Reading): Reading = safely(r) { refused(again(errands(people(titles(halved(plainly(parted(r)))))))) }
 
     /** Tests want to see a rule that trips over a sentence; somebody talking to Jarvis only that this one step isn't understood. */
     internal var strict = false
@@ -204,13 +204,46 @@ class Meaning(private val world: World, val directory: Directory) {
         return if (parts == r.parts) r else Reading(r.text, r.words, parts)
     }
 
+    /** "Call Rahul and text him …" is two steps, even when the model sees one. */
+    private fun parted(r: Reading): Reading {
+        fun w(i: Int) = r.words.getOrNull(i)?.w ?: ""
+        val parts = r.parts.flatMap { p ->
+            val k = (p.from + 3 until p.to - 1).firstOrNull { k -> w(k - 1) in Mind.joins && w(k) in toThem && w(k + 1) in them && p.slots.none { k in it.from until it.to } } ?: return@flatMap listOf(p)
+            // "Find Rahul's number and call him" is one call.
+            if (p.intent == "call" && w(k) in dialling && w(p.from) !in dialling) return@flatMap listOf(p)
+            var end = k
+            while (end > p.from + 1 && w(end - 1) in Mind.links) end--
+            val begin = (p.from until end).firstOrNull { w(it) !in Mind.links } ?: return@flatMap listOf(p)
+            val first = when (w(begin)) { in dialling -> "call"; "text", "message", "msg", "tell", "send" -> "message"; "find", "search" -> "search"; "open", "launch" -> if (p.slots.any { it.slot == "CONTACT" && it.to <= end }) "open_chat" else "open"; else -> p.intent }
+            listOf(p.copy(intent = first, sure = maxOf(p.sure, 0.8f), more = 0f, slots = p.slots.filter { it.to <= end }, to = end),
+                p.copy(intent = if (w(k) in dialling) "call" else "message", sure = maxOf(p.sure, 0.8f), slots = p.slots.filter { it.from > k }, from = k))
+        }
+        return if (parts == r.parts) r else Reading(r.text, r.words, parts)
+    }
+
+    /** "I'm bored, so …", "it's too loud, so …". */
+    private fun because(r: Reading, p: Part): Boolean = r.words.getOrNull(p.to)?.w == "so" && r.words.getOrNull(p.to + 1)?.w !in setOf("that", "i", "we") &&
+        (p.from until p.to).firstOrNull { r.words[it].w !in Mind.links }?.let { r.words[it].w in reasons } == true
+
     /** "Turn the Wi-Fi off and on" is two steps, "pull the notification shade | down" is one. */
     private fun halved(r: Reading): Reading {
         fun w(i: Int) = r.words.getOrNull(i)?.w ?: ""
         val out = ArrayList<Part>()
         for (p in r.parts) {
             val last = out.lastOrNull()
-            if (last != null && last.to == p.from && p.to - p.from == 1 && w(p.from) in setOf("down", "open") && (last.intent == "notifications" || last.intent == "quick_settings")) { out[out.size - 1] = last.copy(to = p.to); continue }
+            if (last != null && last.to == p.from) {
+                if (p.to - p.from == 1 && w(p.from) in setOf("down", "open") && (last.intent == "notifications" || last.intent == "quick_settings")) { out[out.size - 1] = last.copy(to = p.to); continue }
+                // "Send him | I'm on my way", "send her | my location".
+                val to = last.slot("CONTACT")?.takeIf { last.intent == "message" && last.slot("TEXT") == null && last.more > 0.9f && w(it.from) in them }
+                if (to != null) {
+                    out[out.size - 1] = if (p.intent == "send_location" || p.intent == "send_photo") p.copy(from = last.from, slots = listOf(to) + p.slots.filter { it.slot != "CONTACT" })
+                    else last.copy(more = p.more, slots = last.slots.filter { it.slot == "APP" } + Span("TEXT", if (w(p.from) in setOf("that", "saying") && p.to - p.from > 1) p.from + 1 else p.from, p.to), to = p.to)
+                    continue
+                }
+                // "… asking for two days | leave": the last word of what is written, and not an order of its own.
+                val said = last.slots.lastOrNull()?.takeIf { it.to == last.to && (it.slot == "TEXT" || it.slot == "QUERY" && (last.intent == "ask_ai" || last.intent == "google")) }
+                if (said != null && p.to - p.from == 1 && w(p.from) in nounish) { out[out.size - 1] = last.copy(slots = last.slots.map { if (it === said) it.copy(to = p.to) else it }, to = p.to); continue }
+            }
             out += p
         }
         for (i in out.indices.reversed()) {
@@ -257,6 +290,18 @@ class Meaning(private val world: World, val directory: Directory) {
                 intent = if (verb == "video" || verb == "facetime") "video_call" else "call", sure = 0.97f, more = minOf(p.more, 0.2f),
                 slots = p.slots.filter { it.slot == "APP" } + (from + ws.indexOfFirst { it in them }).let { Span("CONTACT", it, it + 1) }, from = from)
             val all = ws.joinToString(" ")
+            // "Send him …": a message whose words are still to come, and no press on Send.
+            (ws.size downTo 2).firstOrNull { sendThem.matches(ws.take(it).joinToString(" ")) }?.let { head ->
+                val whom = Span("CONTACT", from + 1, from + 2)
+                if (head == ws.size) return p.copy(intent = "message", sure = 0.97f, more = 0.95f, slots = listOf(whom) + p.slots.filter { it.slot == "APP" }, from = from)
+                // "Send him the last photo", "send her that screenshot".
+                if (aPicture.matches(ws.drop(head).joinToString(" "))) return p.copy(intent = "send_photo", sure = 0.97f, more = minOf(p.more, 0.2f), slots = listOf(whom), from = from)
+                // "Send him a message saying I tried calling you" is no way to decline a call. Whom it means, the scene knows.
+                if (p.intent !in written || p.intent == "send" && ws[head] in vaguely) return@let
+                val start = from + head + if (ws[head] == "that" && head + 1 < ws.size) 1 else 0
+                val text = p.slot("TEXT")?.let { it.copy(from = maxOf(it.from, start)) }?.takeIf { it.from < it.to } ?: Span("TEXT", start, p.to)
+                return p.copy(intent = if (p.intent == "reply") "reply" else "message", sure = 0.97f, more = minOf(p.more, 0.2f), slots = p.slots.filter { it.slot == "APP" } + text, from = from)
+            }
             fun means(intent: String) = p.copy(intent = intent, sure = 0.97f, more = minOf(p.more, 0.2f), slots = p.slots.filter { it.slot == "CONTACT" || it.slot == "APP" })
             // "Pull the notification shade down" has nothing to do with brightness, nor "pull the notifications down" with volume.
             if (verb in pulling && "down" in ws && ws.any { it.startsWith("notification") } && ws.none { it in shutting }) return means("notifications")
@@ -277,6 +322,9 @@ class Meaning(private val world: World, val directory: Directory) {
                 val app = p.slot("APP")
                 return p.copy(intent = "play", sure = 0.97f, more = minOf(p.more, 0.2f), slots = listOf(Span("QUERY", from + 1, app?.from?.coerceAtLeast(from + 2) ?: p.to)) + listOfNotNull(app), from = from)
             }
+            // "WhatsApp, YouTube, Play Store, YouTube Music": the names of apps, word for word, are enough.
+            if (p.intent == "open" && p.sure < 0.9f && p.slot("APP")?.let { it.from == from && it.to == p.to } == true && (directory.findApp(names(ws))?.second ?: 0.0) >= 0.97)
+                return p.copy(sure = maxOf(p.sure, 0.8f), more = minOf(p.more, if (p.from > 0) 0.2f else 0.9f))
             if (p.sure >= 0.9f && (verb !in opens || p.intent == "open")) return p
             if (verb == "play" && from + 1 < p.to && whatever.matches(r.said(from + 1, p.to)))
                 return p.copy(intent = "play", sure = 0.97f, more = minOf(p.more, 0.2f), slots = listOf(Span("QUERY", from + 1, p.to)), from = from)
@@ -299,8 +347,10 @@ class Meaning(private val world: World, val directory: Directory) {
         val parts = each.filterIndexed { i, p ->
             !(p.intent == "next" && r.words[p.from].w == "not" && each.getOrNull(i + 1)?.intent.let { it == "next" || it == "previous" }) &&
                 // "I want to sleep, set an alarm for 8": why, and not what.
-                !(p.intent == "lock" && each.size > 1 && (p.from until p.to).none { r.words[it].w in locking })
-        }
+                !(p.intent == "lock" && each.size > 1 && (p.from until p.to).none { r.words[it].w in locking }) &&
+                // "I want to listen to some music, so open Spotify": the same.
+                !(because(r, p) && i < each.lastIndex)
+        }.map { p -> if (because(r, p)) p.copy(more = 0.95f) else p }
         return if (parts == r.parts) r else Reading(r.text, r.words, parts)
     }
 
@@ -336,7 +386,7 @@ class Meaning(private val world: World, val directory: Directory) {
             // "Reject the call and text him …": the caller.
             if (scene.who == null && scene.last?.act == Act.REJECT) return p.copy(intent = "reject", sure = maxOf(p.sure, 0.9f), slots = listOfNotNull(p.slot("TEXT")))
             // In an open chat it goes to whoever is there.
-            if (scene.who == null && p.intent == "reply" && scene.app?.let { keyOf(Kind.MSGAPP, it) } != null) return p
+            if (scene.who == null && (p.intent == "reply" || ws[0] == "send") && scene.app?.let { keyOf(Kind.MSGAPP, it) } != null) return p.copy(intent = "reply")
             val at = p.to - ws.size + 1
             val text = p.slot("TEXT")?.let { it.copy(from = maxOf(it.from, at + 1)) } ?: Span("TEXT", if (ws.getOrNull(2) == "that") at + 2 else at + 1, p.to)
             return p.copy(intent = "message", sure = if (telling) maxOf(p.sure, 0.9f) else p.sure, slots = p.slots.filter { it.slot == "APP" } + Span("CONTACT", at, at + 1) + listOf(text).filter { it.from < it.to })
@@ -364,7 +414,11 @@ class Meaning(private val world: World, val directory: Directory) {
             else -> scene
         }
         val shot = when (c.act) { Act.SCREENSHOT -> "screenshot"; Act.PHOTO, Act.SELFIE -> "photo"; Act.VIDEO -> "video"; else -> scene.shot }
-        return here.copy(last = c, who = c.value("contact") ?: scene.who, shot = shot)
+        // "Find Rahul and send him …", in an app with people in it.
+        val found = c.value("query")?.takeIf { c.act == Act.SEARCH && here.app?.let { a -> keyOf(Kind.MSGAPP, a) } != null }?.let { q ->
+            directory.findContacts(q.words).firstOrNull()?.takeIf { it.second >= 0.88 }?.let { (p, conf) -> Value(Kind.CONTACT, q.raw, q.words, 1.0, contact = p, contactConf = conf, key = p.name) }
+        }
+        return here.copy(last = c, who = c.value("contact") ?: found ?: scene.who, shot = shot)
     }
 
     /** [next] carries on the name in [c]: "YouTube" + "Music". */
@@ -497,6 +551,8 @@ class Meaning(private val world: World, val directory: Directory) {
                 // A lone "haan" is talk, not something to send to whoever wrote last.
                 if (loose.isEmpty()) return done(Act.NOTHING, Haste.END)
                 free("text", "TEXT", Kind.TEXT)
+                // "Send him …" is for the chat that is open. Only "reply …" may go to whoever wrote last.
+                if (loose.any { it in them } && !said("reply", "answer", "respond", "back") || loose.none { it in replying }) set("here", "1")
                 if (p.slot("CONTACT") != null) { person(); set("msgapp", appKey(Kind.MSGAPP)); done(Act.REPLY_TO, Haste.END) } else done(Act.REPLY, Haste.END)
             }
             "send_photo" -> sendIt(Haste.LONG)
@@ -504,7 +560,8 @@ class Meaning(private val world: World, val directory: Directory) {
             "email" -> {
                 person(); free("text", "TEXT", Kind.TEXT)
                 p.slot("TEXT")?.let { t -> if (t.from > 0 && r.words[t.from - 1].w in setOf("about", "regarding", "re", "subject", "titled")) set("field", "subject") }
-                done(Act.EMAIL, Haste.END)
+                // "Compose a new email" is a whole wish; an email to somebody still needs its words.
+                done(Act.EMAIL, if (p.slots.none { it.slot == "TEXT" || it.slot == "CONTACT" }) Haste.PAUSE else Haste.END)
             }
             "show_messages" -> {
                 person(); set("msgapp", appKey(Kind.MSGAPP))
@@ -530,7 +587,7 @@ class Meaning(private val world: World, val directory: Directory) {
             "unmute" -> done(Act.UNMUTE)
 
             // ------------------------------------------------ camera
-            "photo" -> done(Act.PHOTO, Haste.WORD)
+            "photo" -> { if (scene.opened) scene.app?.takeIf { it.pkg == SNAPCHAT }?.let { put("app", Value(Kind.APP, it.label, listOf(it.label.lowercase()), 1.0, app = it, key = it.pkg)) }; done(Act.PHOTO, Haste.WORD) }
             "selfie" -> done(Act.SELFIE, Haste.WORD)
             "front_camera" -> { set("shoot", "0"); done(Act.SELFIE, Haste.WORD) }
             "video_record" -> done(Act.VIDEO, Haste.WORD)
@@ -567,7 +624,12 @@ class Meaning(private val world: World, val directory: Directory) {
             }
             "snooze" -> { duration("dur"); done(Act.SNOOZE, Haste.WORD) }
             "cancel_timer" -> done(Act.CANCEL_TIMER)
-            "remind" -> { moment(); free("text", "TEXT", Kind.TEXT); done(Act.REMINDER, whole("when", "text", then = Haste.LONG)) }
+            "remind" -> {
+                moment()
+                // "Write a note saying call the bank and set a reminder for it at 10."
+                if (!free("text", "TEXT", Kind.TEXT) && said("it", "that", "this")) scene.last?.takeIf { it.act == Act.NOTE || it.act == Act.EVENT || it.act == Act.TYPE }?.value("text")?.let { put("text", it) }
+                done(Act.REMINDER, whole("when", "text", then = Haste.LONG))
+            }
             "event" -> { moment(); free("text", "TEXT", Kind.TEXT); done(Act.EVENT, whole("when", "text", then = Haste.LONG)) }
             "calendar" -> { moment(); if (said("tomorrow", "tomorrow's", "kal")) set("day", "1"); done(Act.CALENDAR, Haste.WORD) }
 
@@ -646,6 +708,8 @@ class Meaning(private val world: World, val directory: Directory) {
         val said = raw("APP") ?: return done(Act.NOTHING, Haste.END)
         val url = said.lowercase().replace(" ", "").removeSuffix("/")
         if (looksUrl(url)) { slots["url"] = Value(Kind.URL, url, listOf(url), 1.0, key = url); return done(Act.OPEN_URL, Haste.WORD) }
+        // "Open Instagram and go to my messages": the ones in there.
+        if (scene.opened && scene.app?.pkg in sociable && names(words("APP")).joinToString(" ") in inboxes) { slots["label"] = Value(Kind.LABEL, "messages", listOf("messages"), 1.0); return done(Act.TAP, Haste.WORD) }
         app()?.let { put("app", it); return done(Act.OPEN_APP, if (exact) Haste.NOW else Haste.PAUSE) }
         // Not an app: a person's chat, else whatever is called that on screen, else the web.
         val ws = names(words("APP"))
@@ -813,7 +877,8 @@ class Meaning(private val world: World, val directory: Directory) {
         val named = raw("CONTACT")?.removeSuffix("'s")?.removeSuffix("’s")?.let { it.replace(article, "").ifBlank { it } }
         // "Text Mom I'm late and then call her."
         // Nobody was mentioned before: it stays open who is meant, and nothing goes to the wrong one.
-        if (named == null && loose.any { it in them } || named?.trim()?.lowercase()?.let { it in them } == true) { scene.who?.let { slots["contact"] = it }; return }
+        val whom = if (named == null) loose.firstOrNull { it in them } else named.trim().lowercase().takeIf { it in them }
+        if (whom != null) { scene.who?.takeIf { suits(whom, it) }?.let { slots["contact"] = it }; return }
         val said = named ?: return
         var ws = names(plain(said).map { it.removeSuffix("'s") })
         val at = said.trim()
@@ -824,6 +889,12 @@ class Meaning(private val world: World, val directory: Directory) {
         exact = exact && top != null && top.second >= 0.93
         slots["contact"] = if (top != null) Value(Kind.CONTACT, said, ws, 1.0, contact = top.first, contactConf = top.second, key = top.first.name)
         else Value(Kind.CONTACT, said, ws, 0.5, key = said)
+    }
+
+    /** "Tell Mom … and text him …" can't mean Mom. Names say nothing about it, only words like "Mom" do. */
+    private fun suits(whom: String, who: Value): Boolean {
+        val called = who.words + Speech.words(who.contact?.name ?: "").map { it.w }
+        return when (whom) { "him", "he" -> called.none { it in women }; "her", "she" -> called.none { it in men }; else -> true }
     }
 
     // ---------------------------------------------------------------- numbers and times
@@ -878,7 +949,10 @@ class Meaning(private val world: World, val directory: Directory) {
                 if (between.any { w -> w !in more && w !in aside && nouns.values.none { it == w.removeSuffix("s") } }) break
                 if (between.any { it in setOf("and", "aur", "another", "again", "also", "one") }) out += "and"
             }
-            out += time(plain(r.said(s.from, s.to)))
+            // "Every | weekday at 7": what makes it repeat belongs to the time, whichever words the model marked.
+            var from = s.from
+            while (k == 0 && from > p.from && r.words[from - 1].w in repeating && p.slots.none { from - 1 in it.from until it.to }) from--
+            out += time(plain(r.said(from, s.to)))
         }
         return out
     }
@@ -1062,6 +1136,22 @@ class Meaning(private val world: World, val directory: Directory) {
         private val most = setOf("max", "maximum", "full", "highest", "fullest")
         private val least = setOf("min", "minimum", "lowest")
         private val locking = setOf("lock", "screen", "phone", "display", "off", "band", "bandh")
+        private val sendThem = Regex("(send|text|message|msg|write|write to) (him|her|them)( (a|another)( quick| short)? (message|text|msg|note))?( (on|in|over|via) (whatsapp|telegram|instagram|insta|sms))?( (saying|that says|to say))?")
+        private val aPicture = Regex("((the|my|this|that|a|your) )?((last|latest|newest|new|recent) )?(photo|picture|pic|selfie|screenshot|video|image)( i( just)? took)?( please)?")
+        private val replying = setOf("reply", "answer", "respond", "back", "say", "send", "tell", "write", "text", "message", "msg", "bolo", "bol", "keh", "kehna", "kaho", "likho", "likh", "bhejo", "bhej", "jawab")
+        private val dialling = setOf("call", "ring", "phone", "dial")
+        private val women = setOf("mom", "mum", "mummy", "mumma", "mama", "maa", "ma", "mother", "mommy", "ammi", "amma", "sis", "sister", "didi", "behen", "wife", "biwi", "grandma", "nani", "dadi", "granny", "aunt", "aunty", "chachi", "mausi", "bua", "girlfriend", "daughter")
+        private val men = setOf("dad", "papa", "daddy", "father", "pappa", "pa", "abbu", "baba", "pitaji", "bro", "brother", "bhai", "bhaiya", "husband", "hubby", "pati", "grandpa", "dadaji", "grandfather", "uncle", "chacha", "mamu", "boyfriend", "son")
+        private val toThem = setOf("send", "text", "message", "msg", "write", "tell", "call", "ring", "phone", "dial")
+        private val written = setOf("message", "reply", "reject", "email", "send")
+        private val vaguely = setOf("all", "it", "this", "that", "the", "my", "now", "please")
+        private val reasons = setOf("i", "i'm", "im", "it's", "its", "it", "my", "we", "we're", "this", "there's")
+        /** Orders of one word that are just as often the last word of a text. */
+        private val nounish = setOf("leave", "home", "back", "off", "on", "up", "down", "out", "over", "call", "lock", "rest", "break", "more", "later", "now", "alarm", "photo", "screenshot")
+        private const val SNAPCHAT = "com.snapchat.android"
+        private val sociable = setOf("com.instagram.android", "com.facebook.katana", "com.twitter.android", "com.linkedin.android", SNAPCHAT, "com.reddit.frontpage")
+        internal val inboxes = setOf("messages", "message", "dms", "dm", "inbox", "direct messages", "chats", "message requests")
+        private val repeating = setOf("every", "each", "har")
         private val pulling = setOf("pull", "drag", "slide", "swipe", "bring", "drop", "roll")
         private val shutting = setOf("close", "hide", "away", "up", "clear", "dismiss", "volume", "sound")
         private val shades = setOf("shade", "panel", "bar", "drawer", "tray", "center", "centre")

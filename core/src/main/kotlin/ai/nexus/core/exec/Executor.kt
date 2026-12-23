@@ -269,7 +269,7 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
         // Messages
         Act.MESSAGE -> message(cmd)
         Act.OPEN_CHAT -> openChat(cmd)
-        Act.REPLY -> reply(cmd.text("text") ?: "", null)
+        Act.REPLY -> reply(cmd.text("text") ?: "", null, onlyHere = cmd.flag("here"))
         Act.REPLY_TO -> reply(cmd.text("text") ?: "", cmd)
         Act.SEND_PHOTO -> sendPhoto(cmd)
         Act.SEND_LOCATION -> sendLocation(cmd)
@@ -297,7 +297,7 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
         Act.UNMUTE -> mute(false)
 
         // Camera & photos
-        Act.PHOTO -> photo(front = false, shoot = true)
+        Act.PHOTO -> photo(front = false, shoot = true, app = cmd.value("app")?.app?.pkg)
         Act.SELFIE -> photo(front = true, shoot = cmd.text("shoot") != "0")
         Act.VIDEO -> video()
         Act.SCREEN_RECORD -> screenRecord(cmd.key("onoff") != "off")
