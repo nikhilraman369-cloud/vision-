@@ -14,51 +14,72 @@ internal fun Executor.defaultMusic(): String? {
     val music = Intents.musicPreference
     // The music app you used last, then the phone's own default, then the usual favourites.
     phone.media()?.pkg?.takeIf { it in music && phone.installed(it) }?.let { return it }
-    brain.world.defaultApp("music")?.takeIf { it in music && phone.installed(it) }?.let { return it }
+    world.defaultApp("music")?.takeIf { it in music && phone.installed(it) }?.let { return it }
     return music.firstOrNull { phone.installed(it) }
 }
 
-/** Waits until [pkg] (any app when null) is playing something new. */
-internal fun Executor.startedPlaying(pkg: String?, before: MediaInfo?, ms: Long): Boolean {
-    var waited = 0L
-    while (waited <= ms) {
-        if (phone.cancelled()) return false
-        val m = phone.media()
-        if (m != null && m.playing && (pkg == null || m.pkg == pkg) &&
-            (before == null || !before.playing || before.pkg != m.pkg || before.title != m.title)) return true
-        phone.sleep(250); waited += 250
+/** Waits until [pkg] (any app when null) is playing something new. Null when another step came in meanwhile and can't wait. */
+internal fun Executor.startedPlaying(pkg: String?, before: MediaInfo?, ms: Long): Boolean? {
+    fun playing() = phone.media().let { m ->
+        m != null && m.playing && (pkg == null || m.pkg == pkg) && (before == null || !before.playing || before.pkg != m.pkg || before.title != m.title)
     }
-    return false
+    until(ms) { playing() || waiting() }
+    return if (playing()) true else if (waiting()) null else false
 }
+
+internal fun Executor.playsOnYoutube(cmd: Command): Boolean =
+    cmd.key("musicapp").let { key -> key == "youtube" || key == null && defaultMusic().let { it == null || it == Intents.YOUTUBE } }
 
 internal fun Executor.play(cmd: Command): Outcome {
     val q = cmd.text("song")?.trim()?.takeIf { it.isNotEmpty() } ?: return resume()
+    if (playsOnYoutube(cmd)) return playYoutube(q)
     val key = cmd.key("musicapp")
-    if (key == "youtube") return playYoutube(q)
-    val pkg = if (key != null) installedFirst(Intents.musicApps[key] ?: emptyList()) ?: return Outcome.fail("${cap(key)} isn't installed") else defaultMusic()
-    if (pkg == null || pkg == Intents.YOUTUBE) return playYoutube(q)
+    val pkg = if (key != null) installedFirst(Intents.musicApps[key] ?: emptyList()) ?: return Outcome.fail("${cap(key)} isn't installed") else defaultMusic()!!
     return playMusic(pkg, q, Intents.musicApps.entries.firstOrNull { pkg in it.value }?.key)
 }
 
 private fun Executor.playMusic(pkg: String, q: String, key: String?): Outcome {
-    val name = appLabel(pkg)
     val before = phone.media()
-    // 1. Ask the app's player directly: works even with the phone in your pocket.
-    if (phone.playFromSearch(pkg, q) && startedPlaying(pkg, before, 4500)) return Outcome.done("Playing $q", line(phone.media()) ?: name)
-    // 2. The standard "play from search" request.
-    if (phone.start(Intents.playFromSearch(pkg, q)) && startedPlaying(pkg, before, 7000)) {
-        backToStart()
-        return Outcome.done("Playing $q", line(phone.media()) ?: name)
+    // Ask the app's player directly: works even with the phone in your pocket, and nothing has to open.
+    if (!phone.playFromSearch(pkg, q)) return playInApp(pkg, q, key, before)
+    return when (startedPlaying(pkg, before, 4500)) {
+        true -> Outcome.done("Playing $q", line(phone.media()) ?: appLabel(pkg))
+        false -> playInApp(pkg, q, key, before)
+        null -> { checkMusic(pkg, q, key, before); Outcome.done("Playing $q", appLabel(pkg)) }
     }
-    // 3. Search in the app and tap the first result, like you would.
-    needScreen()?.let { return Outcome.fail("Couldn't start $q", it.detail ?: it.text) }
+}
+
+/** Another step is waiting: look whether the music really started once there is time, and if not, start it the long way. */
+private fun Executor.checkMusic(pkg: String, q: String, key: String?, before: MediaInfo?) {
+    later += {
+        when (startedPlaying(pkg, before, 3500)) {
+            true -> {}
+            null -> checkMusic(pkg, q, key, before)
+            false -> { val front = here(); playInApp(pkg, q, key, before); if (front != null && front != pkg && !phone.isLauncher(front)) phone.openApp(front) }
+        }
+    }
+}
+
+private fun Executor.playInApp(pkg: String, q: String, key: String?, before: MediaInfo?): Outcome {
+    val name = appLabel(pkg)
+    // 1. The standard "play from search" request.
+    if (phone.start(Intents.playFromSearch(pkg, q))) when (startedPlaying(pkg, before, 7000)) {
+        true -> { backToStart(); return Outcome.done("Playing $q", line(phone.media()) ?: name) }
+        null -> return Outcome.done("Playing $q", name)
+        false -> {}
+    }
+    // 2. Search in the app and tap the first result, like you would.
     val link = key?.let { Intents.siteSearch(it, q) }?.copy(pkg = pkg)
-    if (link == null || !phone.start(link)) { phone.openApp(pkg); waitApp(pkg, 5000); settle(800); inAppSearch(q) }
+    if (link == null || !phone.start(link)) { phone.openApp(pkg); needScreen()?.let { return Outcome.fail("Couldn't start $q", it.detail ?: it.text) }; inAppSearch(q) }
+    needScreen()?.let { return Outcome.fail("Couldn't start $q", it.detail ?: it.text) }
     waitApp(pkg, 6000) { Find.items(it).isNotEmpty() } ?: return Outcome.done("Searched $q in $name", "Tap a song to play.")
-    settle(900)
+    still(900, quiet = 200)
     tapNth(1)
-    if (startedPlaying(pkg, before, 5000)) { backToStart(); return Outcome.done("Playing $q", line(phone.media()) ?: name) }
-    return Outcome.done("Opened $q in $name", "Tap play if it didn't start.")
+    return when (startedPlaying(pkg, before, 5000)) {
+        true -> { backToStart(); Outcome.done("Playing $q", line(phone.media()) ?: name) }
+        null -> Outcome.done("Playing $q", name)
+        false -> Outcome.done("Opened $q in $name", "Tap play if it didn't start.")
+    }
 }
 
 private fun Executor.playYoutube(q: String): Outcome {
@@ -67,21 +88,24 @@ private fun Executor.playYoutube(q: String): Outcome {
     if (id != null && (phone.start(Intents.view("vnd.youtube:$id", yt)) || phone.start(Intents.view("https://www.youtube.com/watch?v=$id")))) return Outcome.done("Playing $q", "YouTube")
     needScreen()?.let { return it }
     if (!phone.start(Intents.siteSearch("youtube", q)!!.copy(pkg = yt))) return google("$q youtube")
-    if (yt != null) { waitApp(yt, 6000) { Find.items(it).isNotEmpty() } ?: return Outcome.done("Searched $q on YouTube"); settle(1200); tapNth(1) }
+    if (yt != null) {
+        needScreen()?.let { return it }
+        waitApp(yt, 6000) { Find.items(it).isNotEmpty() } ?: return Outcome.done("Searched $q on YouTube")
+        still(1200, quiet = 250)
+        tapNth(1)
+    }
     return Outcome.done("Playing $q", "YouTube")
 }
 
 /** Types [q] into the search box of the app in front, opening its search first if needed. */
 internal fun Executor.inAppSearch(q: String): Boolean {
-    val s = phone.screen() ?: return false
+    val s = look { Find.searchBox(it) != null || Find.searchButton(it) != null } ?: return false
     var box = Find.searchBox(s)
     if (box == null) {
-        val btn = Find.searchButton(s) ?: return false
-        press(s, btn)
+        press(s, Find.searchButton(s)!!)
         box = waitFor(2500) { Find.input(it) != null }?.let { Find.input(it) } ?: return false
-    } else phone.click(box)
-    if (!phone.setText(box, q)) return false
-    settle(300)
+    } else if (!box.focused) phone.click(box)
+    if (!fill(box, q)) return false
     if (!phone.textOp(box, TextOp.ENTER)) {
         // No enter key: tap the first suggestion that matches.
         val r = waitFor(1500) { sc -> Find.best(sc, q, 0.8) { !it.editable } != null } ?: return true
@@ -98,10 +122,14 @@ internal fun Executor.resume(): Outcome {
         return Outcome.done("Playing", line(m) ?: appLabel(m.pkg))
     }
     phone.media(MediaCmd.PLAY) // the last app that played music picks this up
-    if (startedPlaying(null, null, 2500)) return Outcome.done("Playing", line(phone.media()))
+    if (startedPlaying(null, null, 2500) != false) return Outcome.done("Playing", line(phone.media()))
     val pkg = defaultMusic() ?: return Outcome.fail("Nothing to play", "Say \"play\" and a song.")
     phone.start(Intents.playFromSearch(pkg, ""))
-    if (startedPlaying(pkg, null, 6000)) { backToStart(); return Outcome.done("Playing", line(phone.media()) ?: appLabel(pkg)) }
+    when (startedPlaying(pkg, null, 6000)) {
+        true -> { backToStart(); return Outcome.done("Playing", line(phone.media()) ?: appLabel(pkg)) }
+        null -> return Outcome.done("Playing", appLabel(pkg))
+        false -> {}
+    }
     phone.openApp(pkg)
     return Outcome.done("Opened ${appLabel(pkg)}", "Pick something to play.")
 }
@@ -130,11 +158,11 @@ internal fun isCameraApp(pkg: String) = pkg.contains("camera") || pkg == "com.go
 
 /** Plain "next"/"previous": the next song, unless you're flicking through reels or photos. */
 internal fun Executor.nextContext(next: Boolean): Outcome {
-    val fg = startApp ?: phone.foreground()
+    val fg = here()
     val m = phone.media()
     val visual = fg != null && (fg in verticalVideoApps || isGallery(fg))
     if (!visual && m != null) return track(next)
-    if (fg != null && !phone.isLauncher(fg) && !phone.locked() && phone.screen() != null) {
+    if (fg != null && !phone.isLauncher(fg) && !phone.locked() && needScreen() == null) {
         if (visual) return nextItem(if (fg in verticalVideoApps) "reel" else "photo", next)
         if (pressLabel(if (next) listOf("Next", "Continue", "Next page") else listOf("Previous", "Back", "Prev"), 300) { !it.editable && !Find.isMoneyButton(it) }) return Outcome.done(if (next) "Next" else "Previous")
         return nextItem("item", next)
@@ -144,10 +172,10 @@ internal fun Executor.nextContext(next: Boolean): Outcome {
 
 internal fun Executor.track(next: Boolean): Outcome {
     val m = phone.media()
-    if (!next && m != null && m.positionMs > 4000) { phone.seekTo(0); settle(250) }
+    // Players take "previous" as "from the start" once a song has played for a few seconds.
+    if (!next && m != null && m.positionMs > 3000 && phone.seekTo(0)) until(250) { (phone.media()?.positionMs ?: 0) < 3000 }
     phone.media(if (next) MediaCmd.NEXT else MediaCmd.PREVIOUS)
-    settle(900)
-    return Outcome.done(if (next) "Next song" else "Previous song", line(phone.media()))
+    return Outcome.done(if (next) "Next song" else "Previous song")
 }
 
 internal fun Executor.restartTrack(): Outcome {
@@ -165,12 +193,14 @@ internal fun Executor.seek(cmd: Command, forward: Boolean): Outcome {
         if (m.durationMs > 0) target = target.coerceAtMost(m.durationMs - 1000)
         if (phone.seekTo(target.coerceAtLeast(0))) return Outcome.done(what)
     }
-    // Video players: double-tap the side, 10 seconds a time.
+    // Video players: double-tap the side for 10 seconds, and once more for every 10 after that.
+    needScreen()?.let { return it }
     val s = phone.screen() ?: return Outcome.fail("Couldn't skip")
     val landscape = s.screenWidth > s.screenHeight
     val y = if (landscape) s.screenHeight / 2 else s.screenHeight * 15 / 100
     val x = if (forward) s.screenWidth * 80 / 100 else s.screenWidth * 20 / 100
-    repeat((secs / 10).toInt().coerceIn(1, 6)) { phone.doubleTap(x, y); settle(380) }
+    phone.doubleTap(x, y)
+    repeat((secs / 10).toInt().coerceIn(1, 6) - 1) { phone.sleep(120); phone.tap(x, y) }
     return Outcome.done(what)
 }
 
@@ -232,9 +262,9 @@ internal fun Executor.photo(front: Boolean, shoot: Boolean): Outcome {
     val spec = Intents.camera(front).let { if (locked) it.copy(action = "android.media.action.STILL_IMAGE_CAMERA_SECURE") else it }
     if (!phone.start(spec) && !phone.start(Intents.camera(front))) return Outcome.fail("Couldn't open the camera")
     val s = waitFor(4500) { sc -> sc.packageName != Intents.JARVIS && shutter(sc) != null } ?: return Outcome.done("Camera open", "Tap the shutter.")
-    if (front) Find.byLabels(s, listOf("Switch to front camera", "Switch to selfie camera", "Front camera", "Selfie camera"))?.let { press(s, it); settle(900) }
+    if (front) Find.byLabels(s, listOf("Switch to front camera", "Switch to selfie camera", "Front camera", "Selfie camera"))?.let { press(s, it); still(900, quiet = 200) }
     if (!shoot) return Outcome.done("Front camera")
-    settle(1100) // let it focus
+    phone.sleep(400) // the lens needs a moment to focus
     val s2 = phone.screen()?.takeIf { shutter(it) != null } ?: s
     press(s2, shutter(s2)!!)
     return Outcome.done(if (front) "Selfie taken" else "Photo taken")
@@ -243,8 +273,9 @@ internal fun Executor.photo(front: Boolean, shoot: Boolean): Outcome {
 internal fun Executor.video(): Outcome {
     if (!phone.start(Intents.camera(front = false, video = true))) return Outcome.fail("Couldn't open the camera")
     val find = { s: ScreenSnapshot -> Find.byId(s, "video_button", "record_button", "btn_record", "shutter_button", "video_shutter") ?: Find.byLabels(s, listOf("Record", "Start recording", "Record video", "Video shutter", "Shutter")) }
+    needScreen()?.let { return it }
     val s = waitFor(4500) { find(it) != null } ?: return Outcome.done("Camera open", "Tap record.")
-    settle(900)
+    phone.sleep(300) // the camera is ready a moment after its button shows
     press(s, find(s)!!)
     return Outcome.done("Recording", "Say \"stop\" to finish.")
 }
@@ -256,7 +287,7 @@ internal fun Executor.screenRecord(on: Boolean): Outcome {
         return Outcome.done("Recording the screen", "Say \"stop screen recording\" to save it.")
     }
     phone.global(Global.NOTIFICATIONS)
-    if (pressLabel(listOf("Stop", "Stop recording", "Tap to stop", "End"), 2500) { !it.editable }) { settle(300); phone.global(Global.DISMISS_SHADE); return Outcome.done("Screen recording saved") }
+    if (pressLabel(listOf("Stop", "Stop recording", "Tap to stop", "End"), 2500) { !it.editable }) { phone.global(Global.DISMISS_SHADE); return Outcome.done("Screen recording saved") }
     phone.global(Global.DISMISS_SHADE)
     return if (qsTap(listOf("Screen record", "Screen recorder", "Screen recording", "Record screen"))) Outcome.done("Screen recording saved") else Outcome.fail("No screen recording running")
 }

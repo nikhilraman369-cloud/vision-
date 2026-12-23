@@ -52,7 +52,9 @@ object Ui {
 
 /**
  * A phone that does what it's told and remembers everything. Tests script how screens change when Jarvis acts
- * ([onStart], [onClick], [onGlobal]) and then check [log].
+ * ([onStart], [onClick], [onGlobal], at once or [after] a while) and then check [log].
+ *
+ * Its clock only moves when Jarvis waits, so [t] at the end is exactly how long Jarvis made its owner wait.
  */
 class FakePhone(val world: FakeWorld = FakeWorld()) : Phone {
     val log = ArrayList<String>()
@@ -60,6 +62,30 @@ class FakePhone(val world: FakeWorld = FakeWorld()) : Phone {
     private val back = ArrayDeque<ScreenSnapshot?>()
 
     var screenNow: ScreenSnapshot? = Ui.home()
+        set(s) { field = s; changed = true }
+    private var changed = false
+    var t = 0L
+    private val due = ArrayList<Pair<Long, () -> Unit>>()
+    /** How long an app takes to appear after it was opened. */
+    var openDelay = 0L
+
+    /** Something the phone does by itself [ms] from now. */
+    fun after(ms: Long, f: () -> Unit) { due += t + ms to f }
+
+    private fun pass(until: Long, stopAtChange: Boolean): Boolean {
+        while (true) {
+            if (stopAtChange && changed) return true
+            val next = due.filter { it.first <= until }.minByOrNull { it.first }
+            if (next == null) { t = maxOf(t, until); return stopAtChange && changed }
+            due.remove(next)
+            t = maxOf(t, next.first)
+            next.second()
+        }
+    }
+
+    override fun clock(): Long = t
+    override fun awaitChange(ms: Long): Boolean = pass(t + ms, stopAtChange = true).also { changed = false }
+
     var locked = false
     var unlockable = true
     var callStateNow = CallState.IDLE
@@ -162,11 +188,20 @@ class FakePhone(val world: FakeWorld = FakeWorld()) : Phone {
     override fun openApp(pkg: String): Boolean {
         log += "open $pkg"
         if (pkg !in installedPkgs) return false
-        show(onOpen(pkg))
+        if (openDelay == 0L) show(onOpen(pkg)) else after(openDelay) { show(onOpen(pkg)) }
         return true
     }
 
-    override fun click(node: UiNode): Boolean { log += "click ${node.label}"; onClick(node); return true }
+    override fun click(node: UiNode): Boolean {
+        log += "click ${node.label}"
+        // Send empties the box, unless the test says something else happens.
+        val was = screenNow
+        onClick(node)
+        if (screenNow === was && node.label == "Send") was?.nodes?.firstOrNull { it.editable && !it.text.isNullOrEmpty() }?.let { box -> sent += box.text!!; edit(box.id) { it.copy(text = null) } }
+        return true
+    }
+    /** What left the phone through a Send button. */
+    val sent = ArrayList<String>()
     override fun longClick(node: UiNode): Boolean { log += "longclick ${node.label}"; return true }
     override fun tap(x: Int, y: Int): Boolean { log += "tap $x,$y"; return true }
     override fun doubleTap(x: Int, y: Int): Boolean { log += "doubletap $x,$y"; return true }
@@ -186,7 +221,7 @@ class FakePhone(val world: FakeWorld = FakeWorld()) : Phone {
     override fun endCall(): Boolean { log += "endcall"; callStateNow = CallState.IDLE; return true }
     override fun speakerphone(on: Boolean): Boolean { log += "speaker $on"; return true }
     override fun micMute(mute: Boolean): Boolean { log += "micmute $mute"; return true }
-    override fun lastCallNumber(incoming: Boolean): String? = if (incoming) lastIncoming else lastOutgoing
+    override fun lastCallNumber(incoming: Boolean, within: Long): String? = if (incoming) lastIncoming else lastOutgoing
     override fun whatsappCall(name: String, numbers: List<String>, video: Boolean): Boolean { log += "wacall $name ${if (video) "video" else "voice"}"; return waCallOk }
     override fun affinity(numbers: List<String>): Int = numbers.sumOf { affinities[it] ?: 0 }
 
@@ -219,6 +254,8 @@ class FakePhone(val world: FakeWorld = FakeWorld()) : Phone {
     override fun ringer(): String = ringerNow
     override fun setRinger(mode: String): Boolean { log += "ringer $mode"; ringerNow = mode; return true }
     override fun youtubeVideoId(query: String): String? = "dQw4w9WgXcQ".takeIf { query.isNotBlank() }
+    val lookedUp = ArrayList<String>()
+    override fun findVideo(query: String) { lookedUp += query }
 
     override fun settingState(key: String): Boolean? = settingsNow[key]
     override fun setSetting(key: String, on: Boolean): Boolean {
@@ -243,5 +280,5 @@ class FakePhone(val world: FakeWorld = FakeWorld()) : Phone {
     override fun confirm(title: String, detail: String?, seconds: Int): Boolean { confirms += title + (detail?.let { " | $it" } ?: ""); return confirmAnswer }
     override fun choose(title: String, options: List<String>): Int? { asked += title to options; return chooseAnswer }
     override fun cancelled(): Boolean = cancelledNow
-    override fun sleep(ms: Long) { slept += ms }
+    override fun sleep(ms: Long) { slept += ms; pass(t + ms, stopAtChange = false) }
 }

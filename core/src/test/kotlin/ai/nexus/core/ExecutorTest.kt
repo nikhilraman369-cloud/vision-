@@ -1,14 +1,11 @@
 package ai.nexus.core
 
-import ai.nexus.core.command.Brain
 import ai.nexus.core.exec.CallState
 import ai.nexus.core.exec.ExecSettings
-import ai.nexus.core.exec.Executor
 import ai.nexus.core.exec.Global
 import ai.nexus.core.exec.MediaInfo
 import ai.nexus.core.exec.Notice
 import ai.nexus.core.exec.Perm
-import ai.nexus.core.exec.Report
 import ai.nexus.core.screen.Bounds
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -17,10 +14,9 @@ import kotlin.test.assertTrue
 
 /** The flows, end to end, on a scripted phone: what Jarvis presses, starts and sends for each command. */
 class ExecutorTest {
-    private fun rig(f: FakePhone.() -> Unit = {}): Pair<FakePhone, Executor> {
-        val world = FakeWorld()
-        val p = FakePhone(world).apply(f)
-        return p to Executor(p, Brain(world), ExecSettings())
+    private fun rig(settings: ExecSettings = ExecSettings(), f: FakePhone.() -> Unit = {}): Pair<FakePhone, Rig> {
+        val p = FakePhone(FakeWorld()).apply(f)
+        return p to Rig(p, settings)
     }
 
     private fun why(p: FakePhone, r: Report) = "\n" + r.steps.joinToString("\n") { "${it.command} → ${it.outcome.ok} ${it.outcome.text} / ${it.outcome.detail}" } + "\n--- log\n" + p.log.joinToString("\n")
@@ -31,7 +27,7 @@ class ExecutorTest {
 
     @Test
     fun whatsappMessageIsSentAndJarvisGoesBack() {
-        val (p, x) = rig()
+        val (p, x) = rig(ExecSettings(confirmSeconds = 3))
         p.onStart = { s -> if (s.data.orEmpty().startsWith("https://api.whatsapp.com/send")) p.show(Ui.waChat("Priya", "I'm coming")); true }
         val r = x.run("message Priya on WhatsApp saying I'm coming")
         ok(p, r)
@@ -43,7 +39,7 @@ class ExecutorTest {
 
     @Test
     fun cancelledConfirmSendsNothing() {
-        val (p, x) = rig { confirmAnswer = false }
+        val (p, x) = rig(ExecSettings(confirmSeconds = 3)) { confirmAnswer = false }
         val r = x.run("text Priya see you soon")
         assertEquals("Cancelled", r.last!!.text, why(p, r))
         assertFalse(p.did("start"), why(p, r))

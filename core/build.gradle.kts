@@ -19,11 +19,17 @@ dependencies {
     // Double Metaphone: matches app and contact names that were heard slightly wrong (free, offline).
     api("commons-codec:commons-codec:1.17.0")
 
+    // Runs the language model. The app brings the Android build of the same library.
+    compileOnly("com.microsoft.onnxruntime:onnxruntime:1.32.0")
+
     testImplementation(kotlin("test"))
+    testImplementation("com.microsoft.onnxruntime:onnxruntime:1.32.0")
 }
 
 tasks.test {
     useJUnitPlatform()
     // Optional: write the phrasebook as JSON for the PDF generator (see PhrasebookExportTest).
     System.getProperty("phrasebook.out")?.let { systemProperty("phrasebook.out", it) }
+    // Another copy of the language model to test ("-Dbrain.dir=…"); normally the one the app ships.
+    System.getProperty("brain.dir")?.let { systemProperty("brain.dir", it) }
 }

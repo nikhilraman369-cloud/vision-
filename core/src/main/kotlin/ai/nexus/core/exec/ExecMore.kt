@@ -124,7 +124,7 @@ internal fun Executor.store(cmd: Command): Outcome {
     }
     val name = (cmd.text("query") ?: cmd.value("app")?.app?.label ?: return started(Intents.view("market://search?q=&c=apps", STORE), "Play Store"))
         .lowercase().removeSuffix(" app").trim()
-    brain.directory.findApp(name.split(' '))?.takeIf { it.second >= 0.95 }?.let { (app, _) ->
+    directory.findApp(name.split(' '))?.takeIf { it.second >= 0.95 }?.let { (app, _) ->
         return Outcome.done("${app.label} is already installed", "Say \"open ${app.label}\".")
     }
     val id = storeIds[name]
@@ -142,12 +142,9 @@ private const val STORE = "com.android.vending"
 
 /** Opens [app] (if named and not already in front) so what follows happens inside it. */
 private fun Executor.into(app: ai.nexus.core.command.AppInfo?): Outcome? {
-    if (app == null || phone.foreground() == app.pkg) return null
-    needScreen()?.let { return it }
+    if (app == null || phone.coming == null && phone.foreground() == app.pkg) return null
     if (!phone.openApp(app.pkg)) return Outcome.fail("Couldn't open ${app.label}")
-    waitApp(app.pkg, 6000)
-    settle(900)
-    return null
+    return needScreen()
 }
 
 /** "Tap Login", and with an app named, "open Reels on Instagram" / "check WhatsApp status": opens the app, then taps. */
@@ -195,8 +192,9 @@ internal fun Executor.rejectAndText(cmd: Command): Outcome {
     val r = reject()
     if (!r.ok || !cmd.flag("sms")) return r
     val text = cmd.text("text")?.takeIf { it.isNotBlank() }?.let { dictation(it) } ?: "Can't talk right now. I'll call you back."
-    settle(1500)
-    val number = phone.lastCallNumber(incoming = true) ?: return Outcome.done("Declined", "Couldn't find their number to text.")
+    // Their number reaches the call log a moment after the call ends.
+    until(3000) { phone.lastCallNumber(incoming = true, within = 120_000) != null }
+    val number = phone.lastCallNumber(incoming = true, within = 120_000) ?: return Outcome.done("Declined", "Couldn't find their number to text.")
     if (phone.has(Perm.SMS) && phone.sendSms(number, text)) return Outcome.done("Declined and texted", text)
     return if (phone.start(Intents.sms(number, text))) Outcome.done("Declined", "Message ready: tap send.") else Outcome.done("Declined")
 }

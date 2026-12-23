@@ -15,7 +15,7 @@ internal fun Executor.scroll(cmd: ai.nexus.core.command.Command): Outcome {
     val h = cmd.heard.lowercase()
     if (h.contains("keep") || h.contains("continue")) return autoScroll(dir)
     repeat(n) { i ->
-        if (i > 0) settle(450)
+        if (i > 0) still(450)
         if (!scrollOnce(dir)) return if (i == 0) Outcome.fail("Nothing to scroll here") else Outcome.done("Scrolled $dir")
     }
     return Outcome.done(if (n == 1) "Scrolled $dir" else "Scrolled $dir ×$n")
@@ -23,7 +23,7 @@ internal fun Executor.scroll(cmd: ai.nexus.core.command.Command): Outcome {
 
 /** One page in [dir] ("down" shows what's below). Uses the list's own scroll, else a finger swipe. */
 internal fun Executor.scrollOnce(dir: String): Boolean {
-    val s = phone.screen() ?: return false
+    val s = look { Find.mainList(it) != null } ?: phone.screen() ?: return false
     val forward = dir == "down" || dir == "right"
     val horizontal = dir == "left" || dir == "right"
     val list = if (horizontal) s.nodes.filter { it.scrollable && Find.onScreen(s, it) && it.bounds.width > it.bounds.height * 2 }.maxByOrNull { it.bounds.area } else Find.mainList(s)
@@ -67,7 +67,7 @@ internal fun Executor.scrollEdge(top: Boolean): Outcome {
             if (top) phone.swipe(w / 2, h / 4, w / 2, h * 9 / 10, 120) else phone.swipe(w / 2, h * 9 / 10, w / 2, h / 4, 120)
         }
         if (!moved) break
-        settle(160)
+        phone.awaitChange(160)
         val fp = phone.screen()?.fingerprint
         same = if (fp == last) same + 1 else 0
         last = fp
@@ -81,7 +81,7 @@ internal fun Executor.swipe(dir: String, n: Int): Outcome {
     val s = phone.screen()!!
     val w = s.screenWidth; val h = s.screenHeight
     repeat(n.coerceIn(1, 15)) { i ->
-        if (i > 0) settle(550)
+        if (i > 0) still(550)
         val ok = when (dir) {
             "left" -> phone.swipe(w * 85 / 100, h / 2, w * 15 / 100, h / 2, 260)
             "right" -> phone.swipe(w * 15 / 100, h / 2, w * 85 / 100, h / 2, 260)
@@ -100,23 +100,23 @@ internal fun Executor.tap(label: String, soft: Boolean): Outcome {
         needScreen()?.let { if (!soft) return it }
     }
     val unsafe = safeHere()
-    val s = phone.screen()
-    if (s != null && unsafe == null) {
+    val s = if (unsafe != null) null else look { Find.best(it, label, 0.75) { n -> !n.password } != null } ?: phone.screen()
+    if (s != null) {
         findAndPress(s, label)?.let { return it }
         if (!soft) {
             // Maybe it's further down (settings pages, long lists): look a few pages, then come back.
             var pages = 0
             while (pages < 3 && scrollOnce("down")) {
                 pages++
-                settle(450)
+                still(450)
                 phone.screen()?.let { sc -> findAndPress(sc, label)?.let { return it } }
             }
-            repeat(pages) { scrollOnce("up"); settle(250) }
+            repeat(pages) { scrollOnce("up"); still(250) }
         }
     }
     if (!soft) return unsafe ?: Outcome.fail("Couldn't find \"$label\" on screen", "Say the words written on it, or \"show numbers\".")
     val words = ai.nexus.core.text.Words.normalize(label).map { it.w }
-    brain.directory.findApp(words)?.let { (app, conf) -> if (conf >= 0.8 && phone.openApp(app.pkg)) return Outcome.done("Opened ${app.label}") }
+    directory.findApp(words)?.let { (app, conf) -> if (conf >= 0.8 && phone.openApp(app.pkg)) return Outcome.done("Opened ${app.label}") }
     ai.nexus.core.command.Vocab.lookup(ai.nexus.core.command.Kind.PAGE, words)?.let { return settingsPage(it) }
     return google(label)
 }
@@ -130,7 +130,7 @@ private fun Executor.findAndPress(s: ScreenSnapshot, label: String): Outcome? {
 internal fun Executor.tapNth(ord: Int): Outcome {
     needScreen()?.let { return it }
     safeHere()?.let { return it }
-    val s = phone.screen()!!
+    val s = look { Find.items(it).size >= maxOf(ord, 1) } ?: phone.screen()!!
     val items = Find.items(s)
     if (items.isEmpty()) return Outcome.fail("No list on screen")
     val idx = if (ord > 0) ord - 1 else items.size + ord
@@ -157,7 +157,6 @@ internal fun Executor.tapNumber(n: Int): Outcome {
     val node = list.getOrNull(n - 1) ?: return Outcome.fail("No number $n on screen", "Say \"show numbers\" first.")
     phone.hideNumbers()
     numbered = emptyList()
-    settle(120)
     if (Find.isMoneyButton(node)) return Outcome.fail("Not that button", "Jarvis never taps pay or buy buttons.")
     val ok = if (node.editable) phone.click(node) else phone.tap(node.bounds.centerX, node.bounds.centerY)
     return if (ok) Outcome.done("Tapped $n") else Outcome.fail("Couldn't tap $n")
@@ -166,7 +165,7 @@ internal fun Executor.tapNumber(n: Int): Outcome {
 internal fun Executor.longPress(label: String?): Outcome {
     needScreen()?.let { return it }
     safeHere()?.let { return it }
-    val s = phone.screen()!!
+    val s = look { label.isNullOrBlank() || Find.best(it, label, 0.7) != null } ?: phone.screen()!!
     if (label.isNullOrBlank()) return if (phone.longTap(s.screenWidth / 2, s.screenHeight / 2)) Outcome.done("Long-pressed") else Outcome.fail("Couldn't press")
     val n = Find.best(s, label, 0.7) ?: return Outcome.fail("Couldn't find \"$label\" on screen")
     val t = Find.target(s, n)
@@ -188,12 +187,40 @@ internal fun Executor.doubleTap(label: String?): Outcome {
 
 /** The box to type into, tapping a search icon first when there's no box yet. */
 internal fun Executor.field(openSearch: Boolean = false): UiNode? {
+    look { Find.input(it) != null || openSearch && Find.searchButton(it) != null }?.let { s -> Find.input(s)?.let { return it } } ?: return null
+    // Only a search icon so far: the box may be right behind it.
+    if (phone.clock() - phone.movedAt < Executor.FILLING) waitFor(250) { Find.input(it) != null }?.let { return Find.input(it) }
     val s = phone.screen() ?: return null
-    Find.input(s)?.let { return it }
-    if (!openSearch) return null
-    val btn = Find.searchButton(s) ?: return null
+    val btn = Find.searchButton(s) ?: return Find.input(s)
     press(s, btn)
     return waitFor(2500) { Find.input(it) != null }?.let { Find.input(it) }
+}
+
+/** A box one step writes in: what it held before, what it holds now, and whose chat it is. */
+internal class Writing(val before: String, var now: String = before, val to: String? = null, val opened: Boolean = false)
+
+/** What a box really holds, without its hint. */
+internal fun shown(f: UiNode): String = f.text?.takeIf { it != f.hintText }.orEmpty()
+
+/** Puts [text] into [f]. Most boxes take it as they are; some want to be tapped first. */
+internal fun Executor.fill(f: UiNode, text: String): Boolean = phone.setText(f, text) || phone.click(f) && phone.setText(f, text)
+
+/**
+ * Writes [text] into the box on screen, after whatever was there before this step. While the owner is still talking
+ * this runs again and again, and each time the longer text takes the place of the shorter one.
+ */
+internal fun Executor.write(text: String): Outcome? {
+    needScreen()?.let { return it }
+    safeHere()?.let { return it }
+    val f = field(openSearch = true) ?: return Outcome.fail("No text box on screen", "Tap a box first, or say \"search for …\".")
+    if (f.password) return Outcome.fail("Not in password boxes", "Jarvis never types passwords or codes.")
+    val w = writing.getOrPut(step) { Writing(shown(f)) }
+    val add = dictation(text)
+    val full = if (w.before.isBlank()) add else w.before + (if (w.before.endsWith(" ") || w.before.endsWith("\n")) "" else " ") + add
+    if (shown(f) == full) return null
+    if (!fill(f, full)) return Outcome.fail("Couldn't type here")
+    w.now = full
+    return null
 }
 
 /** Spoken punctuation ("comma", "question mark", "new line") becomes the mark itself. */
@@ -217,15 +244,7 @@ internal fun dictation(text: String): String {
 
 internal fun Executor.type(text: String): Outcome {
     if (text.isBlank()) return Outcome.fail("Type what?")
-    needScreen()?.let { return it }
-    safeHere()?.let { return it }
-    val f = field(openSearch = true) ?: return Outcome.fail("No text box on screen", "Tap a box first, or say \"search for …\".")
-    if (f.password) return Outcome.fail("Not in password boxes", "Jarvis never types passwords or codes.")
-    val existing = f.text?.takeIf { it.isNotBlank() && it != f.hintText }
-    val add = dictation(text)
-    val full = if (existing == null) add else existing + (if (existing.endsWith(" ") || existing.endsWith("\n")) "" else " ") + add
-    if (!f.focused) phone.click(f)
-    return if (phone.setText(f, full)) Outcome.done("Typed", add.take(60)) else Outcome.fail("Couldn't type here")
+    return write(text) ?: Outcome.done("Typed", dictation(text).take(60))
 }
 
 internal fun Executor.clearText(): Outcome {
@@ -295,11 +314,14 @@ internal fun Executor.enter(): Outcome {
 internal fun Executor.sendNow(): Outcome {
     needScreen()?.let { return it }
     safeHere()?.let { return it }
-    val s = phone.screen()!!
-    Find.sendButton(s)?.let { if (press(s, it)) return Outcome.done("Sent") }
+    // Send buttons often appear, or wake up, only once there is text in the box.
+    val s = look { sendable(it) != null }
+    if (s != null && press(s, sendable(s)!!)) return Outcome.done("Sent")
     field()?.let { f -> if (phone.textOp(f, TextOp.ENTER)) return Outcome.done("Sent") }
     return Outcome.fail("No send button here")
 }
+
+internal fun sendable(s: ScreenSnapshot): UiNode? = Find.sendButton(s)?.takeIf { it.enabled && !Find.isMoneyButton(it) }
 
 internal fun Executor.zoom(zoomIn: Boolean): Outcome {
     needScreen()?.let { return it }
@@ -309,10 +331,10 @@ internal fun Executor.zoom(zoomIn: Boolean): Outcome {
 internal fun Executor.toggleLabel(label: String, onoff: String?): Outcome {
     needScreen()?.let { return it }
     safeHere()?.let { return it }
-    var s = phone.screen()!!
+    var s = look { Find.best(it, label, 0.72) != null } ?: phone.screen()!!
     var n = Find.best(s, label, 0.72)
     var pages = 0
-    while (n == null && pages < 3 && scrollOnce("down")) { pages++; settle(450); s = phone.screen() ?: break; n = Find.best(s, label, 0.72) }
+    while (n == null && pages < 3 && scrollOnce("down")) { pages++; still(450); s = phone.screen() ?: break; n = Find.best(s, label, 0.72) }
     if (n == null) return Outcome.fail("Couldn't find \"$label\" on screen")
     val sw = Find.switchFor(s, listOf(Find.names(n).firstOrNull() ?: label)) ?: Find.target(s, n)
     val cur = Find.stateOf(s, sw) ?: Find.stateOf(s, n)
@@ -400,7 +422,7 @@ internal fun Executor.button(key: String, onoff: String?): Outcome {
     safeHere()?.let { return it }
     fun find(s: ScreenSnapshot): UiNode? = Find.byId(s, *b.ids.toTypedArray())?.takeIf { n -> b.already.none { a -> Find.names(n).any { Find.norm(it).startsWith(Find.norm(a)) } } }
         ?: Find.byLabels(s, b.labels) { !it.editable }
-    var s = phone.screen()!!
+    var s = look { sc -> find(sc) != null || b.already.isNotEmpty() && Find.byLabels(sc, b.already) != null } ?: phone.screen()!!
     if (b.already.isNotEmpty() && onoff != "off") {
         val done = Find.byLabels(s, b.already)
         val likeNode = Find.byId(s, *b.ids.toTypedArray())
@@ -421,7 +443,7 @@ internal fun Executor.button(key: String, onoff: String?): Outcome {
     press(s, n)
     if (key == "unsubscribe" || key == "unfollow") pressLabel(listOf("Unsubscribe", "Unfollow"), 1500)
     // Some buttons ask once more: "Move to trash?", "Set wallpaper on…".
-    if (b.then.isNotEmpty() && !pressLabel(b.then, 2500) { !it.editable } && key == "wallpaper") return Outcome.done("Pick where to set it")
+    if (b.then.isNotEmpty() && !pressLabel(b.then, 1500) { !it.editable } && key == "wallpaper") return Outcome.done("Pick where to set it")
     return Outcome.done(b.done)
 }
 
@@ -442,8 +464,7 @@ internal fun Executor.comment(text: String): Outcome {
         }
     }
     val box = Find.input(s)!!
-    phone.click(box)
-    phone.setText(box, dictation(text))
+    fill(box, dictation(text))
     if (!confirm("Posting your comment", text)) { phone.setText(box, ""); return Outcome.done("Cancelled") }
     val post = waitFor(1500) { Find.byLabels(it, listOf("Post", "Send", "Comment", "Reply", "Publish")) { n -> !n.editable } != null || Find.sendButton(it) != null }
         ?: return Outcome.fail("Couldn't find Post")

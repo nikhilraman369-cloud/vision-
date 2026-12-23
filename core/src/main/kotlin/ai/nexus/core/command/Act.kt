@@ -76,6 +76,9 @@ enum class Act(val cat: Cat) {
     /** Money, banking, passwords and codes: understood on purpose, then refused. */
     REFUSE(Cat.META),
 
+    /** Small talk, or half a sentence: there is nothing to do. */
+    NOTHING(Cat.META),
+
     /** Nothing in the phrasebook fit: tap it on screen if it is there, open it if it is an app, else search it. */
     ANYTHING(Cat.META),
 }

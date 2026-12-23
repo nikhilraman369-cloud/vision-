@@ -1,0 +1,692 @@
+open YouTube => OPEN_APP[app=com.google.android.youtube]{}
+launch WhatsApp => OPEN_APP[app=com.whatsapp]{}
+start Spotify => OPEN_APP[app=com.spotify.music]{}
+go to Instagram => OPEN_APP[app=com.instagram.android]{}
+open the camera => OPEN_APP[app=com.android.camera]{}
+open Google Maps => OPEN_APP[app=com.google.android.apps.maps]{}
+switch to Chrome => OPEN_APP[app=com.android.chrome]{}
+open settings => OPEN_APP[app=com.android.settings]{}
+Instagram kholo => OPEN_APP[app=com.instagram.android]{}
+YouTube open karo => OPEN_APP[app=com.google.android.youtube]{}
+Gmail => OPEN_APP[app=com.google.android.gm]{}
+open the calculator => OPEN_APP[app=com.android.bbkcalculator]{}
+go back to WhatsApp => OPEN_APP[app=com.whatsapp]{}
+open Play Store => OPEN_APP[app=com.android.vending]{}
+open Zomato => OPEN_APP[app=com.application.zomato]{}
+bring up Telegram => OPEN_APP[app=org.telegram.messenger]{}
+close YouTube => CLOSE_APP[app=com.google.android.youtube]{}
+kill Instagram => CLOSE_APP[app=com.instagram.android]{}
+force stop Chrome => CLOSE_APP[app=com.android.chrome]{}
+quit Spotify => CLOSE_APP[app=com.spotify.music]{}
+WhatsApp band karo => CLOSE_APP[app=com.whatsapp]{}
+exit Snapchat => CLOSE_APP[app=com.snapchat.android]{}
+close this app => CLOSE_CURRENT[]{}
+exit this app => CLOSE_CURRENT[]{}
+close it => CLOSE_CURRENT[]{}
+quit => CLOSE_CURRENT[]{}
+close all apps => CLOSE_ALL[]{}
+clear recent apps => CLOSE_ALL[]{}
+kill all background apps => CLOSE_ALL[]{}
+clear RAM => CLOSE_ALL[]{}
+close everything => CLOSE_ALL[]{}
+sab apps band karo => CLOSE_ALL[]{}
+go home => HOME[]{}
+home screen => HOME[]{}
+go to the home screen => HOME[]{}
+minimize this => HOME[]{}
+press home => HOME[]{}
+go back => BACK[]{}
+back => BACK[]{}
+go back 3 times => BACK[n=3.0]{}
+previous screen => BACK[]{}
+press back => BACK[]{}
+wapas jao => BACK[]{}
+show recent apps => RECENTS[]{}
+recents => RECENTS[]{}
+open the app switcher => RECENTS[]{}
+switch to the last app => LAST_APP[]{}
+previous app => LAST_APP[]{}
+switch apps => LAST_APP[]{}
+go back to the previous app => LAST_APP[]{}
+show notifications => NOTIFICATIONS[]{}
+pull down notifications => NOTIFICATIONS[]{}
+check my notifications => NOTIFICATIONS[]{}
+notifications => NOTIFICATIONS[]{}
+pull down the notification bar => NOTIFICATIONS[]{}
+open quick settings => QUICK_SETTINGS[]{}
+control center => QUICK_SETTINGS[]{}
+show quick toggles => QUICK_SETTINGS[]{}
+close notifications => CLOSE_PANEL[]{}
+hide quick settings => CLOSE_PANEL[]{}
+close the panel => CLOSE_PANEL[]{}
+clear all notifications => CLEAR_NOTIFICATIONS[]{}
+dismiss notifications => CLEAR_NOTIFICATIONS[]{}
+clear all => CLEAR_NOTIFICATIONS[]{}
+lock the phone => LOCK[]{}
+turn off the screen => LOCK[]{}
+screen off => LOCK[]{}
+lock => LOCK[]{}
+take a screenshot => SCREENSHOT[]{}
+screenshot => SCREENSHOT[]{}
+capture the screen => SCREENSHOT[]{}
+screenshot lo => SCREENSHOT[]{}
+power menu => POWER_MENU[]{}
+restart the phone => POWER_MENU[]{power=restart}
+switch off the phone => POWER_MENU[]{power=off}
+split screen => SPLIT_SCREEN[]{}
+enter split screen mode => SPLIT_SCREEN[]{}
+app info for WhatsApp => APP_INFO[app=com.whatsapp]{}
+Instagram app settings => APP_INFO[app=com.instagram.android]{}
+open Chrome permissions => APP_INFO[app=com.android.chrome]{}
+clear the cache of Instagram => APP_INFO[app=com.instagram.android]{}
+uninstall Snapchat => UNINSTALL[app=com.snapchat.android]{}
+delete the Facebook app => UNINSTALL[app=com.facebook.katana]{}
+install Telegram => STORE[query=telegram]{op=install}
+download Spotify => STORE[query=spotify]{op=install}
+get Zomato from the Play Store => STORE[query=zomato]{op=install}
+update all apps => STORE[]{op=update}
+check for app updates => STORE[]{op=update}
+update WhatsApp => STORE[app=com.whatsapp]{op=update}
+Telegram install karo => STORE[query=telegram]{op=install}
+scroll down => SCROLL[dir=down]{}
+scroll up => SCROLL[dir=up]{}
+scroll down 3 times => SCROLL[dir=down, n=3.0]{}
+page down => SCROLL[dir=down]{}
+scroll right => SCROLL[dir=right]{}
+scroll => SCROLL[]{}
+keep scrolling => SCROLL[]{dir=down}
+scroll to the top => SCROLL_EDGE[]{edge=top}
+go to the bottom => SCROLL_EDGE[]{edge=bottom}
+jump to the top of the chat => SCROLL_EDGE[]{edge=top}
+swipe left => SWIPE[dir=left]{}
+swipe up => SWIPE[dir=up]{}
+swipe right 2 times => SWIPE[dir=right, n=2.0]{}
+swipe to the left => SWIPE[dir=left]{}
+open Reels on Instagram => TAP[app=com.instagram.android, label=reels]{}
+check WhatsApp status => TAP[app=com.whatsapp, label=status]{}
+open a new tab in Chrome => TAP[app=com.android.chrome, label=a new tab]{}
+tap Settings => TAP[label=settings]{}
+click on the send button => TAP[label=send]{}
+press OK => TAP[label=ok]{}
+select Downloads => TAP[label=downloads]{}
+tap on Allow => TAP[label=allow]{}
+Subscribe pe click karo => TAP[label=subscribe]{}
+tap Next => TAP[label=next]{}
+click Login => TAP[label=login]{}
+open my profile => TAP[label=profile]{soft=1}
+tap the first one => TAP_NTH[ord=1.0]{}
+open the second video => TAP_NTH[ord=2.0]{}
+play the third song => TAP_NTH[ord=3.0]{}
+select the last option => TAP_NTH[ord=-1.0]{}
+click the 2nd link => TAP_NTH[ord=2.0]{}
+open the first result => TAP_NTH[ord=1.0]{}
+tap 5 => TAP_NUMBER[n=5.0]{}
+number 12 => TAP_NUMBER[n=12.0]{}
+click 3 => TAP_NUMBER[n=3.0]{}
+long press the message => LONG_PRESS[label=message]{}
+press and hold Rahul => LONG_PRESS[label=rahul]{}
+long press => LONG_PRESS[]{}
+double tap => DOUBLE_TAP[]{}
+double tap the photo => DOUBLE_TAP[]{}
+show numbers => SHOW_NUMBERS[]{}
+numbers => SHOW_NUMBERS[]{}
+hide numbers => HIDE_NUMBERS[]{}
+type hello how are you => TYPE[text=hello how are you]{}
+write I'll call you later => TYPE[text=i'll call you later]{}
+type good morning => TYPE[text=good morning]{}
+enter rahul.sharma@gmail.com => TYPE[text=rahul.sharma@gmail.com]{}
+clear the text => CLEAR_TEXT[]{}
+erase everything => CLEAR_TEXT[]{}
+clear it => CLEAR_TEXT[]{}
+delete the last word => DELETE_WORD[]{unit=word}
+backspace => DELETE_WORD[]{unit=char}
+delete the last letter => DELETE_WORD[]{unit=char}
+select all => SELECT_ALL[]{}
+copy => COPY[]{}
+copy this => COPY[]{}
+copy the link => COPY[]{}
+paste => PASTE[]{}
+paste it => PASTE[]{}
+cut => CUT[]{}
+cut the text => CUT[]{}
+press enter => ENTER[]{}
+submit => ENTER[]{}
+hit search => ENTER[]{}
+send it => SEND_NOW[]{}
+send => SEND_NOW[]{}
+hit send => SEND_NOW[]{}
+bhej do => SEND_NOW[]{}
+zoom in => ZOOM[]{dir=in}
+zoom out => ZOOM[]{dir=out}
+refresh => REFRESH[]{}
+reload this page => REFRESH[]{}
+refresh the feed => REFRESH[]{}
+pull to refresh => REFRESH[]{}
+turn off autoplay => TOGGLE_LABEL[label=autoplay, onoff=off]{}
+enable HD => TOGGLE_LABEL[label=hd]{onoff=on}
+untick remember me => TOGGLE_LABEL[label=remember me]{onoff=off}
+turn on notifications => TOGGLE_LABEL[label=notifications, onoff=on]{}
+next reel => NEXT_ITEM[]{}
+next photo => NEXT_ITEM[]{}
+next story => NEXT_ITEM[]{}
+next video => NEXT_ITEM[]{}
+show the next picture => NEXT_ITEM[]{}
+previous photo => PREV_ITEM[]{}
+previous reel => PREV_ITEM[]{}
+go back to the previous story => PREV_ITEM[]{}
+like this video => BUTTON[btn=like]{}
+subscribe => BUTTON[btn=subscribe]{}
+follow this account => BUTTON[btn=follow]{}
+save this post => BUTTON[btn=save]{}
+skip ad => BUTTON[btn=skipad]{}
+full screen => BUTTON[btn=fullscreen]{}
+download this video => BUTTON[btn=download]{}
+turn on captions => BUTTON[btn=captions, onoff=on]{}
+like => BUTTON[btn=like]{}
+subscribe to this channel => BUTTON[btn=subscribe]{}
+comment great video => COMMENT[text=great video]{}
+write a comment saying awesome work => COMMENT[text=awesome work]{}
+call Mom => CALL[contact=Mummy]{}
+call Rahul Sharma => CALL[contact=Rahul Sharma]{}
+dial 9876543210 => CALL[contact=Rahul Sharma]{}
+phone Priya => CALL[contact=Priya]{}
+give Amit a call => CALL[contact=Amit Kumar]{}
+Papa ko call karo => CALL[contact=Papa]{}
+ring Neha => CALL[contact=Neha Singh]{}
+call Dr Mehta => CALL[contact=Dr Mehta]{}
+call Mom on speaker => CALL_SPEAKER[contact=Mummy]{}
+dial Rahul Sharma on loudspeaker => CALL_SPEAKER[contact=Rahul Sharma]{}
+WhatsApp call Rahul => WA_CALL[contact=Rahul Verma]{}
+call Priya on WhatsApp => WA_CALL[contact=Priya]{}
+make a WhatsApp call to Mom => WA_CALL[contact=Mummy]{}
+video call Mom => VIDEO_CALL[contact=Mummy]{}
+make a video call to Rahul => VIDEO_CALL[contact=Rahul Verma]{}
+video call Priya on WhatsApp => VIDEO_CALL[contact=Priya]{}
+Papa ko video call karo => VIDEO_CALL[contact=Papa]{}
+redial => REDIAL[]{}
+call again => REDIAL[]{}
+call the last number => REDIAL[]{}
+call back => CALL_BACK[]{}
+return the missed call => CALL_BACK[]{}
+call the last caller => CALL_BACK[]{}
+call him back => CALL_BACK[]{}
+answer the call => ANSWER[]{}
+pick up => ANSWER[]{}
+accept call => ANSWER[]{}
+answer => ANSWER[]{}
+call uthao => ANSWER[]{}
+reject the call => REJECT[]{}
+decline => REJECT[]{}
+don't answer => REJECT[]{}
+decline and text I'm driving => REJECT[text=i'm driving]{sms=1}
+reject the call and send a message => REJECT[]{sms=1}
+hang up => HANG_UP[]{}
+end the call => HANG_UP[]{}
+disconnect the call => HANG_UP[]{}
+cut the call => HANG_UP[]{}
+put the call on hold => TAP[]{label=hold}
+turn on speaker => SPEAKER[onoff=on]{}
+speaker off => SPEAKER[onoff=off]{}
+put it on speaker => SPEAKER[]{onoff=on}
+put the call on loudspeaker => SPEAKER[]{onoff=on}
+mute my mic => MIC[]{onoff=off}
+unmute microphone => MIC[]{onoff=on}
+mute myself => MIC[]{onoff=off}
+open the dial pad => DIALER[]{}
+show keypad => DIALER[]{}
+show call history => CALL_LOG[]{}
+missed calls => CALL_LOG[]{}
+who called me => CALL_LOG[]{}
+open recent calls => CALL_LOG[]{}
+message Rahul I'm on my way => MESSAGE[contact=Rahul Verma, text=i'm on my way]{}
+text Mom saying I'll be late => MESSAGE[contact=Mummy, text=i'll be late]{}
+send hi to Priya => MESSAGE[contact=Priya, text=hi]{}
+tell Amit that the meeting is at 5 => MESSAGE[contact=Amit Kumar, text=the meeting is at 5]{}
+WhatsApp Neha good morning => MESSAGE[contact=Neha Singh, text=good morning]{msgapp=whatsapp}
+send a message to Dad on WhatsApp saying call me => MESSAGE[contact=Papa, msgapp=whatsapp, text=call me]{}
+SMS Rohan running late => MESSAGE[contact=Rohan, text=running late]{msgapp=sms}
+Rahul ko message karo ki main aa raha hoon => MESSAGE[contact=Rahul Verma, text=main aa raha hoon]{}
+ping Sneha are you free => MESSAGE[contact=Sneha, text=are you free]{}
+message Mom on Telegram hello => MESSAGE[contact=Mummy, msgapp=telegram, text=hello]{}
+let Vikram know I reached home => MESSAGE[contact=Vikram, text=i reached home]{}
+send a text to 9876543210 saying hello => MESSAGE[contact=Rahul Sharma, text=hello]{}
+Papa ko bolo ki khana kha liya => MESSAGE[contact=Papa, text=khana kha liya]{}
+send an SMS to Papa saying call me when free => MESSAGE[contact=Papa, text=call me when free]{msgapp=sms}
+send a WhatsApp to Rohan saying I'll be late => MESSAGE[contact=Rohan, text=i'll be late]{msgapp=whatsapp}
+open chat with Rahul => OPEN_CHAT[contact=Rahul Verma]{}
+open Priya's chat => OPEN_CHAT[contact=Priya]{}
+message Mom => OPEN_CHAT[contact=Mummy]{}
+WhatsApp Amit => OPEN_CHAT[contact=Amit Kumar]{msgapp=whatsapp}
+open Neha on Telegram => OPEN_CHAT[contact=Neha Singh, msgapp=telegram]{}
+send Rahul a text => OPEN_CHAT[contact=Rahul Verma]{}
+send a message to Papa => OPEN_CHAT[contact=Papa]{}
+reply I'm busy => REPLY[text=i'm busy]{}
+reply with OK => REPLY[text=ok]{}
+respond saying sounds good => REPLY[text=sounds good]{}
+say on my way => REPLY[text=on my way]{}
+send see you soon => REPLY[text=see you soon]{}
+reply to this saying thank you => REPLY[text=thank you]{}
+reply to Rahul saying I'll call you back => REPLY_TO[contact=Rahul Verma, text=i'll call you back]{}
+respond to Priya with yes => REPLY_TO[contact=Priya, text=yes]{}
+send the last photo to Mom => SEND_PHOTO[contact=Mummy]{media=photo}
+send my latest screenshot to Rahul => SEND_PHOTO[contact=Rahul Verma]{media=screenshot}
+share the last picture with Priya => SEND_PHOTO[contact=Priya]{media=photo}
+send this screenshot to Amit => SEND_PHOTO[contact=Amit Kumar]{media=screenshot}
+send the last video to Dad on WhatsApp => SEND_PHOTO[contact=Papa, msgapp=whatsapp]{media=video}
+send my location to Dad => SEND_LOCATION[contact=Papa]{}
+share my location with Priya => SEND_LOCATION[contact=Priya]{}
+send Rahul my current location => SEND_LOCATION[contact=Rahul Verma]{}
+email Rahul about the project update => EMAIL[contact=Rahul Verma, text=the project update]{field=subject}
+send an email to Priya saying see you tomorrow => EMAIL[contact=Priya, text=see you tomorrow]{}
+compose an email => EMAIL[]{}
+email rahul.sharma@gmail.com hello => EMAIL[contact=rahul.sharma@gmail.com, text=hello]{}
+show my messages => SHOW_MESSAGES[]{}
+check WhatsApp messages => SHOW_MESSAGES[]{}
+open my inbox => SHOW_MESSAGES[]{kind=email}
+any new messages => SHOW_MESSAGES[]{}
+check my emails => SHOW_MESSAGES[]{kind=email}
+read the last message => SHOW_MESSAGES[]{}
+show messages from Dad => SHOW_MESSAGES[contact=Papa]{}
+what did Priya say => SHOW_MESSAGES[contact=Priya]{}
+did Rahul reply => SHOW_MESSAGES[contact=Rahul Verma]{}
+who messaged me => SHOW_MESSAGES[]{}
+open the message => OPEN_NOTICE[]{msg=1}
+open the latest notification => OPEN_NOTICE[]{}
+open Rahul's message => OPEN_NOTICE[contact=Rahul Verma]{msg=1}
+open the WhatsApp notification => OPEN_NOTICE[app=com.whatsapp]{}
+open the message from Priya => OPEN_NOTICE[contact=Priya]{msg=1}
+mark as read => OPEN_NOTICE[]{action=read}
+mark all as read => OPEN_NOTICE[]{action=read, all=1}
+play Kesariya => PLAY[song=kesariya]{}
+play Arijit Singh songs => PLAY[song=arijit singh songs]{}
+play lofi on Spotify => PLAY[musicapp=spotify, song=lofi]{}
+play Believer on YouTube Music => PLAY[musicapp=ytmusic, song=believer]{}
+listen to Taylor Swift => PLAY[song=taylor swift]{}
+watch MrBeast on YouTube => PLAY[musicapp=youtube, song=mrbeast]{musicapp=youtube}
+play the video of Despacito => PLAY[song=despacito]{musicapp=youtube}
+Kesariya bajao => PLAY[song=kesariya]{}
+play some relaxing music => PLAY[song=relaxing music]{}
+play songs by AP Dhillon => PLAY[song=ap dhillon]{}
+play Shape of You by Ed Sheeran => PLAY[song=shape of you by ed sheeran]{}
+watch cricket highlights => PLAY[song=cricket highlights]{musicapp=youtube}
+Spotify pe Lofi chalao => PLAY[musicapp=spotify, song=lofi]{}
+play the album Starboy on Spotify => PLAY[musicapp=spotify, song=starboy]{}
+resume the music => RESUME[]{}
+play => RESUME[]{}
+unpause => RESUME[]{}
+play some music => RESUME[]{}
+music chalao => RESUME[]{}
+continue playing => RESUME[]{}
+pause => PAUSE[]{}
+pause the music => PAUSE[]{}
+stop the song => PAUSE[]{}
+gaana band karo => PAUSE[]{}
+pause the video => PAUSE[]{}
+stop => STOP[]{}
+stop it => STOP[]{}
+next => NEXT[]{}
+skip => NEXT[]{}
+previous => PREVIOUS[]{}
+previous one => PREVIOUS[]{}
+next song => NEXT_TRACK[]{}
+skip this track => NEXT_TRACK[]{}
+play the next song => NEXT_TRACK[]{}
+change the song => NEXT_TRACK[]{}
+agla gaana => NEXT_TRACK[]{}
+previous song => PREV_TRACK[]{}
+play the last song => PREV_TRACK[]{}
+pichla gaana => PREV_TRACK[]{}
+go back a song => PREV_TRACK[]{}
+replay this song => RESTART_TRACK[]{}
+play it again => RESTART_TRACK[]{}
+play from the beginning => RESTART_TRACK[]{}
+restart => RESTART_TRACK[]{}
+skip 30 seconds => SEEK_FWD[dur=30]{}
+fast forward 1 minute => SEEK_FWD[dur=60]{}
+go forward 2 minutes => SEEK_FWD[dur=120]{}
+fast forward => SEEK_FWD[]{dur=30}
+rewind 10 seconds => SEEK_BACK[dur=10]{}
+go back 15 seconds => SEEK_BACK[dur=15]{}
+rewind => SEEK_BACK[]{dur=10}
+shuffle => SHUFFLE[]{onoff=on}
+turn on shuffle => SHUFFLE[onoff=on]{}
+shuffle off => SHUFFLE[onoff=off]{}
+repeat this song => REPEAT[]{mode=one}
+loop this => REPEAT[]{mode=one}
+repeat all => REPEAT[]{mode=all}
+repeat off => REPEAT[onoff=off]{}
+what's playing => NOW_PLAYING[]{}
+what song is this => NOW_PLAYING[]{}
+identify this song => NOW_PLAYING[]{}
+volume up => VOLUME[]{op=up}
+turn up the volume => VOLUME[]{op=up}
+increase volume by 20 percent => VOLUME[pct=20.0]{op=up}
+set volume to 50 => VOLUME[pct=50.0]{op=set}
+volume 70 percent => VOLUME[pct=70.0]{op=set}
+lower the volume => VOLUME[]{op=down}
+max volume => VOLUME[]{op=max}
+ring volume 80 percent => VOLUME[pct=80.0, stream=ring]{op=set}
+alarm volume to max => VOLUME[stream=alarm]{op=max}
+louder => VOLUME[]{op=up}
+awaaz badhao => VOLUME[]{op=up}
+volume down => VOLUME[]{op=down}
+set the media volume to 30 => VOLUME[pct=30.0, stream=music]{op=set}
+quieter => VOLUME[]{op=down}
+mute => MUTE[]{}
+mute the video => MUTE[]{}
+unmute => UNMUTE[]{}
+unmute the video => UNMUTE[]{}
+take a photo => PHOTO[]{}
+click a picture => PHOTO[]{}
+photo khicho => PHOTO[]{}
+snap a pic => PHOTO[]{}
+take a selfie => SELFIE[]{}
+selfie lo => SELFIE[]{}
+open the front camera => SELFIE[]{shoot=0}
+selfie => SELFIE[]{}
+record a video => VIDEO[]{}
+start video recording => VIDEO[]{}
+start screen recording => SCREEN_RECORD[]{onoff=on}
+record my screen => SCREEN_RECORD[]{onoff=on}
+stop screen recording => SCREEN_RECORD[]{onoff=off}
+scan a QR code => SCAN[]{}
+use Google Lens => SCAN[]{}
+scan this barcode => SCAN[]{}
+show my photos => OPEN_APP[app=com.vivo.gallery]{}
+open the gallery => OPEN_APP[app=com.vivo.gallery]{}
+show my pictures => OPEN_APP[app=com.vivo.gallery]{}
+show my last photo => LAST_PHOTO[]{media=photo}
+open my latest screenshot => LAST_PHOTO[]{media=screenshot}
+show screenshots => LAST_PHOTO[]{media=screenshot}
+show the last picture => LAST_PHOTO[]{media=photo}
+turn on Wi-Fi => TOGGLE[onoff=on, setting=wifi]{}
+turn off Bluetooth => TOGGLE[onoff=off, setting=bluetooth]{}
+switch on mobile data => TOGGLE[onoff=on, setting=data]{}
+enable airplane mode => TOGGLE[setting=airplane]{onoff=on}
+disable location => TOGGLE[setting=location]{onoff=off}
+turn on the flashlight => TOGGLE[onoff=on, setting=torch]{}
+torch on => TOGGLE[onoff=on, setting=torch]{}
+hotspot off => TOGGLE[onoff=off, setting=hotspot]{}
+turn on do not disturb => TOGGLE[onoff=on, setting=dnd]{}
+enable dark mode => TOGGLE[setting=dark]{onoff=on}
+battery saver on => TOGGLE[onoff=on, setting=saver]{}
+turn off auto rotate => TOGGLE[onoff=off, setting=rotate]{}
+Wi-Fi band karo => TOGGLE[onoff=off, setting=wifi]{}
+toggle NFC => TOGGLE[setting=nfc]{onoff=toggle}
+turn on Wi-Fi and Bluetooth => TOGGLE[onoff=on, setting=wifi+bluetooth]{}
+open Bluetooth => TOGGLE[setting=bluetooth]{onoff=on}
+turn on eye comfort => TOGGLE[onoff=on, setting=eye]{}
+switch off data => TOGGLE[onoff=off, setting=data]{}
+exit flight mode => TOGGLE[setting=airplane]{onoff=off}
+GPS on => TOGGLE[onoff=on, setting=location]{}
+silent mode => RINGER[ringer=silent]{}
+put the phone on vibrate => RINGER[ringer=vibrate]{}
+switch to normal mode => RINGER[ringer=normal]{}
+vibrate mode => RINGER[ringer=vibrate]{}
+phone silent karo => RINGER[ringer=silent]{}
+turn on silent mode => RINGER[ringer=silent]{}
+mute the phone => RINGER[]{ringer=silent}
+turn off silent mode => RINGER[]{ringer=normal}
+brightness up => BRIGHTNESS[]{op=up}
+increase brightness => BRIGHTNESS[]{op=up}
+set brightness to 40 percent => BRIGHTNESS[pct=40.0]{op=set}
+brightness 80 => BRIGHTNESS[pct=80.0]{op=set}
+dim the screen => BRIGHTNESS[]{op=down}
+max brightness => BRIGHTNESS[]{op=max}
+lower the brightness => BRIGHTNESS[]{op=down}
+brightness kam karo => BRIGHTNESS[]{op=down}
+set screen timeout to 2 minutes => SCREEN_TIMEOUT[dur=120]{}
+screen timeout 30 seconds => SCREEN_TIMEOUT[dur=30]{}
+open Wi-Fi settings => SETTINGS_PAGE[page=wifi]{}
+display settings => SETTINGS_PAGE[page=display]{}
+open battery settings => SETTINGS_PAGE[page=battery]{}
+show storage settings => SETTINGS_PAGE[page=storage]{}
+open developer options => SETTINGS_PAGE[page=developer]{}
+about phone => SETTINGS_PAGE[page=about]{}
+open accessibility settings => SETTINGS_PAGE[page=accessibility]{}
+sound settings => SETTINGS_PAGE[page=sound]{}
+open notification settings => SETTINGS_PAGE[page=notifications]{}
+open privacy settings => SETTINGS_PAGE[page=privacy]{}
+open storage => SETTINGS_PAGE[page=storage]{}
+connect my earbuds => CONNECT_BT[label=earbuds]{}
+connect to Boat Airdopes => CONNECT_BT[label=boat airdopes]{}
+pair my headphones => CONNECT_BT[label=headphones]{}
+disconnect my speaker => CONNECT_BT[label=speaker]{onoff=off}
+connect to wifi Home Network => CONNECT_WIFI[label=home network]{}
+join the network Airtel Xstream => CONNECT_WIFI[label=airtel xstream]{}
+rotate the screen => ROTATE[]{mode=flip}
+landscape mode => ROTATE[]{mode=landscape}
+switch to portrait => ROTATE[]{mode=portrait}
+rotate the screen to landscape => ROTATE[]{mode=landscape}
+set an alarm for 30 minutes => ALARM[dur=1800]{}
+alarm in 2 hours => ALARM[dur=7200]{}
+set an alarm for 7 am => ALARM[when=2026-12-13T07:00]{}
+wake me up at 6:30 => ALARM[when=2026-12-12T18:30]{wake=1}
+alarm at 5:45 => ALARM[when=2026-12-12T17:45]{}
+set an alarm for 6 tomorrow morning => ALARM[when=2026-12-13T06:00]{}
+set an alarm in 30 minutes => ALARM[when=2026-12-12T15:00]{}
+set an alarm for 7 called gym => ALARM[text=gym, when=2026-12-12T19:00]{}
+7 baje ka alarm lagao => ALARM[when=2026-12-12T19:00]{}
+wake me up in 20 minutes => ALARM[when=2026-12-12T14:50]{wake=1}
+set alarm for 10:15 pm => ALARM[when=2026-12-12T22:15]{}
+set an alarm => ALARM[]{}
+set a timer for 10 minutes => TIMER[dur=600]{}
+start a 5 minute timer => TIMER[dur=300]{}
+timer 30 seconds => TIMER[dur=30]{}
+set a timer for 1 hour 30 minutes => TIMER[dur=5400]{}
+10 minute ka timer lagao => TIMER[dur=600]{}
+set a timer for 15 minutes called pasta => TIMER[dur=900, text=pasta]{}
+timer for half an hour => TIMER[dur=1800]{}
+start the stopwatch => STOPWATCH[]{}
+stop the stopwatch => STOPWATCH[]{op=stop}
+show my alarms => SHOW_ALARMS[]{}
+what alarms do I have => SHOW_ALARMS[]{}
+show timers => SHOW_TIMERS[]{}
+how much time is left on the timer => SHOW_TIMERS[]{}
+stop the alarm => DISMISS_ALARM[]{}
+cancel my alarm for 7 am => DISMISS_ALARM[time=7 am]{}
+turn off the alarm => DISMISS_ALARM[]{}
+delete all alarms => DISMISS_ALARM[]{all=1}
+alarm band karo => DISMISS_ALARM[]{}
+snooze => SNOOZE[]{}
+snooze for 10 minutes => SNOOZE[dur=600]{}
+stop the timer => CANCEL_TIMER[]{}
+cancel the timer => CANCEL_TIMER[]{}
+remind me to call Mom at 6 pm => REMINDER[text=call mom, when=2026-12-12T18:00]{}
+remind me to drink water in 30 minutes => REMINDER[text=drink water, when=2026-12-12T15:00]{}
+remind me tomorrow at 9 am to submit the assignment => REMINDER[text=submit the assignment, when=2026-12-13T09:00]{}
+set a reminder to buy milk at 7 => REMINDER[text=buy milk, when=2026-12-12T19:00]{}
+remind me about the meeting on Friday at 3 pm => REMINDER[text=the meeting, when=2026-12-18T15:00]{}
+remind me to take my medicine tonight => REMINDER[text=take my medicine, when=2026-12-12T21:00]{}
+add an event team meeting tomorrow at 11 am => EVENT[text=team meeting, when=2026-12-13T11:00]{}
+schedule dentist appointment on Monday at 5 pm => EVENT[text=dentist appointment, when=2026-12-14T17:00]{}
+add Neha's birthday party to my calendar on 25th December => EVENT[text=neha's birthday party, when=2026-12-25T09:00]{}
+create a meeting with Amit on Friday at 4 pm => EVENT[text=amit, when=2026-12-18T16:00]{prefix=Meeting with}
+open my calendar => CALENDAR[]{}
+what's on my calendar tomorrow => CALENDAR[]{day=1}
+show my schedule => CALENDAR[]{}
+what do I have today => CALENDAR[]{}
+navigate to Connaught Place => NAVIGATE[place=connaught place]{}
+directions to the airport => NAVIGATE[place=the airport]{}
+take me home => NAVIGATE[]{place=home}
+how do I get to India Gate => NAVIGATE[place=india gate]{}
+navigate to Phoenix Mall by bike => NAVIGATE[place=phoenix mall, travel=l]{}
+walk to the nearest metro station => NAVIGATE[place=the nearest metro station]{travel=w}
+take me to the railway station => NAVIGATE[place=the railway station]{}
+how do I reach Noida Sector 18 => NAVIGATE[place=noida sector 18]{}
+show Taj Mahal on the map => MAP_SEARCH[place=taj mahal]{}
+where is Lodhi Garden => MAP_SEARCH[place=lodhi garden]{}
+find Starbucks on maps => MAP_SEARCH[place=starbucks]{}
+show the map of Goa => MAP_SEARCH[place=goa]{}
+petrol pump near me => NEARBY[place=petrol pump]{}
+nearest ATM => NEARBY[place=atm]{}
+find a coffee shop nearby => NEARBY[place=coffee shop]{}
+restaurants near me => NEARBY[place=restaurants]{}
+where is the nearest hospital => NEARBY[place=hospital]{}
+is there a pharmacy nearby => NEARBY[place=pharmacy]{}
+where am I => WHERE_AM_I[]{}
+show my location => WHERE_AM_I[]{}
+what is my current location => WHERE_AM_I[]{}
+book a cab to the airport => CAB[place=the airport]{}
+get me an Uber => CAB[]{cab=uber}
+book an auto => CAB[]{cab=auto}
+call an Ola to Cyber Hub => CAB[place=cyber hub]{cab=ola}
+how is the traffic => TRAFFIC[]{}
+show traffic to the office => TRAFFIC[place=the office]{}
+is there traffic on the expressway => TRAFFIC[place=the expressway]{}
+search for best phones under 20000 => SEARCH[query=best phones under 20000]{}
+search lofi music => SEARCH[query=lofi music]{}
+find Rahul => SEARCH[query=rahul]{}
+look for pizza => SEARCH[query=pizza]{}
+laptop bags search karo => SEARCH[query=laptop bags]{}
+search in Settings for battery => SEARCH[app=com.android.settings, query=battery]{}
+Google how to make pasta => GOOGLE[query=how to make pasta]{}
+search the web for Diwali gift ideas => GOOGLE[query=diwali gift ideas]{}
+what is the capital of Australia => GOOGLE[query=is the capital of australia]{whole=1}
+who is the prime minister of Japan => GOOGLE[query=is the prime minister of japan]{whole=1}
+how to make cold coffee => GOOGLE[query=to make cold coffee]{whole=1}
+when is Diwali this year => GOOGLE[query=is diwali this year]{whole=1}
+how tall is Mount Everest => GOOGLE[query=tall is mount everest]{whole=1}
+look up Virat Kohli => GOOGLE[query=virat kohli]{}
+why is the sky blue => GOOGLE[query=is the sky blue]{whole=1}
+tell me about black holes => GOOGLE[query=black holes]{whole=1}
+search for headphones on Amazon => SITE_SEARCH[query=headphones, site=amazon]{}
+search YouTube for cooking videos => SITE_SEARCH[query=cooking videos, site=youtube]{}
+find kurtas on Myntra => SITE_SEARCH[query=kurtas, site=myntra]{}
+search Wikipedia for black holes => SITE_SEARCH[query=black holes, site=wikipedia]{}
+search for shoes on Flipkart => SITE_SEARCH[query=shoes, site=flipkart]{}
+Amazon pe iPhone cover search karo => SITE_SEARCH[query=iphone cover, site=amazon]{}
+buy a phone stand on Amazon => SITE_SEARCH[query=a phone stand, site=amazon]{}
+search for pizza on Zomato => SITE_SEARCH[query=pizza, site=zomato]{}
+open youtube.com => OPEN_URL[url=youtube.com]{}
+go to wikipedia.org => OPEN_URL[url=wikipedia.org]{}
+visit flipkart.com => OPEN_URL[url=flipkart.com]{}
+translate good morning to Hindi => TRANSLATE[lang=hi, text=good morning]{}
+how do you say thank you in Spanish => TRANSLATE[lang=es, text=thank you]{}
+what is water in French => TRANSLATE[lang=fr, text=water]{}
+translate where is the station into Japanese => TRANSLATE[lang=ja, text=where is the station]{}
+what is 25 times 4 => CALC[math=100.0]{}
+calculate 15 percent of 2400 => CALC[math=360.0]{}
+how much is 1200 divided by 7 => CALC[math=171.42857142857142]{}
+square root of 144 => CALC[math=12.0]{}
+250 plus 375 => CALC[math=625.0]{}
+18 into 12 => CALC[math=216.0]{}
+what's the weather => WEATHER[]{}
+weather tomorrow => WEATHER[]{}
+will it rain today => WEATHER[]{}
+weather in Mumbai => WEATHER[place=mumbai]{}
+temperature outside => WEATHER[]{}
+do I need an umbrella => WEATHER[]{}
+how's the weather in Delhi => WEATHER[place=delhi]{}
+show the news => NEWS[]{}
+latest news about cricket => NEWS[query=cricket]{}
+headlines => NEWS[]{}
+what's happening in the world => NEWS[]{}
+define serendipity => DEFINE[query=serendipity]{}
+meaning of ubiquitous => DEFINE[query=ubiquitous]{}
+what does procrastinate mean => DEFINE[query=procrastinate]{}
+ask ChatGPT to write a poem about rain => ASK_AI[ai=chatgpt, query=write a poem about rain]{}
+ask Gemini what to cook tonight => ASK_AI[ai=gemini, query=what to cook tonight]{}
+ask Claude for a workout plan => ASK_AI[ai=claude, query=a workout plan]{}
+take a note buy milk and eggs => NOTE[text=buy milk and eggs]{}
+note down the parking is on level 3 => NOTE[text=the parking is on level 3]{}
+make a note call the plumber tomorrow => NOTE[text=call the plumber tomorrow]{}
+add bread to my shopping list => NOTE[item=bread]{list=1}
+remember that the keys are in the drawer => NOTE[text=the keys are in the drawer]{}
+take a note => NOTE[]{}
+show my notes => SHOW_NOTES[]{}
+open my shopping list => SHOW_NOTES[]{}
+open my downloads => DOWNLOADS[]{}
+show downloads => DOWNLOADS[]{}
+share this => SHARE[]{}
+share this with Rahul => SHARE[contact=Rahul Verma]{}
+share this on WhatsApp => SHARE[msgapp=whatsapp]{}
+share => SHARE[]{}
+what time is it => TIME[]{}
+what's the time => TIME[]{}
+time => TIME[]{}
+what's the date => DATE[]{}
+what day is it => DATE[]{}
+today's date => DATE[]{}
+how much battery is left => BATTERY[]{}
+battery percentage => BATTERY[]{}
+battery => BATTERY[]{}
+is Wi-Fi on => STATUS[setting=wifi]{}
+is Bluetooth on => STATUS[setting=bluetooth]{}
+is my phone on silent => STATUS[ringer=silent]{what=ringer}
+is do not disturb on => STATUS[setting=dnd]{}
+is hotspot on => STATUS[setting=hotspot]{}
+what's the volume => STATUS[]{what=volume}
+is location on => STATUS[setting=location]{}
+how much storage do I have => STORAGE[]{}
+check storage => STORAGE[]{}
+how much space is left => STORAGE[]{}
+is my storage full => STORAGE[]{}
+cancel => CANCEL[]{}
+never mind => CANCEL[]{}
+forget it => CANCEL[]{}
+help => HELP[]{}
+show commands => HELP[]{}
+what can you do => HELP[]{}
+again => AGAIN[]{}
+do it again => AGAIN[]{}
+one more time => AGAIN[]{}
+undo => UNDO[]{}
+undo that => UNDO[]{}
+pay 500 rupees to Rahul => REFUSE[money=500.0, query=rahul]{}
+transfer money to Priya => REFUSE[query=priya]{}
+send ₹200 to Amit => REFUSE[money=200.0, query=amit]{}
+check my bank balance => REFUSE[]{}
+read my OTP => REFUSE[]{}
+make a payment => REFUSE[]{}
+turn the volume down a bit => VOLUME[]{op=down}
+volume to 50 percent => VOLUME[pct=50.0]{op=set}
+shuffle my music => SHUFFLE[]{onoff=on}
+what did priya say => SHOW_MESSAGES[contact=Priya]{}
+did mummy message me => SHOW_MESSAGES[contact=Mummy]{}
+send rahul a text => OPEN_CHAT[contact=Rahul Verma]{}
+send a voice note to rahul => OPEN_CHAT[contact=Rahul Verma]{msgapp=whatsapp}
+whatsapp video call neha => VIDEO_CALL[contact=Neha Singh]{}
+call the last person who called me => CALL_BACK[]{}
+light mode => TOGGLE[]{onoff=off, setting=dark}
+brightness to 30 percent => BRIGHTNESS[pct=30.0]{op=set}
+set brightness to maximum => BRIGHTNESS[]{op=max}
+increase font size => SETTINGS_PAGE[]{page=display}
+check for system updates => SETTINGS_PAGE[]{page=update}
+install telegram => STORE[query=telegram]{op=install}
+convert 100 dollars to rupees => GOOGLE[query=100 dollars to rupees]{whole=1}
+torch jalao => TOGGLE[onoff=on, setting=torch]{}
+alarm laga do 6 baje => ALARM[when=2026-12-12T18:00]{}
+alarm lagao 6 baje ka => ALARM[when=2026-12-12T18:00]{}
+lock screen => LOCK[]{}
+is wifi on => STATUS[setting=wifi]{}
+how much storage do i have => STORAGE[]{}
+how much ram is free => STORAGE[]{what=ram}
+how far is the airport => NAVIGATE[place=the airport]{preview=1}
+refresh the page => REFRESH[]{}
+take a long screenshot => SCREENSHOT[]{long=1}
+mute the call => MIC[]{onoff=off}
+add this song to my playlist => BUTTON[]{btn=addlist}
+forward this to amit => SHARE[contact=Amit Kumar]{}
+back twice => BACK[]{n=2}
+start timer 10 minutes => TIMER[dur=600]{}
+turn off my 6 am alarm => DISMISS_ALARM[time=6 am]{}
+silent kar do => RINGER[]{ringer=silent}
+which day is today => DATE[]{}
+search on youtube => SITE_SEARCH[site=youtube]{}
+turn on wifi and bluetooth => TOGGLE[onoff=on, setting=wifi+bluetooth]{}
+open youtube and search lofi => OPEN_APP[app=com.google.android.youtube]{} | SEARCH[query=lofi]{}
+open reels on instagram => TAP[app=com.instagram.android, label=reels]{}
+check whatsapp status => TAP[app=com.whatsapp, label=status]{}
+search in settings for battery => SEARCH[app=com.android.settings, query=battery]{}
+switch camera => BUTTON[btn=flipcam]{}
+switch to front camera => SELFIE[]{shoot=0}
+delete this photo => BUTTON[btn=delete]{}
+set this as wallpaper => BUTTON[]{btn=wallpaper}
+volume up 3 times => VOLUME[n=3.0]{op=up}
+press the home button => HOME[]{}
+hold the power button => POWER_MENU[]{}
+open rahul on whatsapp => OPEN_CHAT[contact=Rahul Verma, msgapp=whatsapp]{}
+open google maps => OPEN_APP[app=com.google.android.apps.maps]{}
+open youtube music => OPEN_APP[app=com.google.android.apps.youtube.music]{}
+delete instagram => UNINSTALL[app=com.instagram.android]{}

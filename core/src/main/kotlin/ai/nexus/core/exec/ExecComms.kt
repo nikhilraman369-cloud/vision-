@@ -41,7 +41,7 @@ internal fun Executor.call(cmd: Command, speaker: Boolean): Outcome {
 
 internal fun Executor.callLast(incoming: Boolean): Outcome {
     val number = phone.lastCallNumber(incoming) ?: return Outcome.fail("No recent calls", if (!phone.has(Perm.CALL_LOG)) "Allow call history for Jarvis in Setup." else null)
-    val name = brain.directory.findContacts(listOf(number)).firstOrNull()?.first?.name?.takeIf { it != number } ?: number
+    val name = directory.findContacts(listOf(number)).firstOrNull()?.first?.name?.takeIf { it != number } ?: number
     if (!confirm("Calling $name", number.takeIf { it != name })) return Outcome.done("Cancelled")
     return if (phone.call(number)) Outcome.done("Calling $name") else started(Intents.dial(number), "Ready to call $name", "Tap call.")
 }
@@ -63,8 +63,8 @@ internal fun Executor.whatsappCall(cmd: Command, video: Boolean): Outcome {
     val labels = if (video) listOf("Video call", "Video Call", "Start video call") else listOf("Voice call", "Audio call", "Call", "Start voice call")
     if (!pressLabel(labels, 2500)) return Outcome.fail("Couldn't find the call button")
     // WhatsApp sometimes asks "Start voice call?"
-    settle(700)
-    phone.screen()?.let { sc -> Find.byLabels(sc, listOf("Call", "Start call", "Video call", "Voice call", "OK")) { !it.editable }?.takeIf { sc.packageName == wa && it.bounds.top > sc.screenHeight / 3 }?.let { press(sc, it) } }
+    fun ask(sc: ScreenSnapshot) = Find.byLabels(sc, listOf("Call", "Start call", "Video call", "Voice call", "OK")) { !it.editable && it.bounds.top > sc.screenHeight / 3 }.takeIf { sc.packageName == wa }
+    waitFor(700) { ask(it) != null }?.let { sc -> press(sc, ask(sc)!!) }
     return Outcome.done("$what ${c.name}")
 }
 
@@ -122,38 +122,69 @@ private fun chatBox(s: ScreenSnapshot): UiNode? =
 /** A conversation is open with a box to write in. */
 internal fun isChatScreen(s: ScreenSnapshot): Boolean = chatBox(s) != null && (s.packageName in chatApps || Find.byId(s, "entry") != null)
 
-/** Opens [c]'s WhatsApp chat (by number when we have one, else by searching their name). */
+/** Whose chat is open, as the app writes it at the top. */
+private fun chatWith(s: ScreenSnapshot): String? =
+    Find.byId(s, "conversation_contact_name", "toolbar_title", "thread_title", "header_title", "conversation_title")?.let { Find.names(it).firstOrNull() }
+
+private fun tail(number: String) = number.filter { it.isDigit() }.takeLast(10)
+
+/** The chat on screen is [c]'s: its title is their name, another name saved for the same number, or the number itself. */
+private fun Executor.isChatOf(s: ScreenSnapshot, c: ContactInfo): Boolean {
+    val top = chatWith(s) ?: return false
+    val mine = (c.numbers + listOfNotNull(c.whatsapp)).map { tail(it) }.filter { it.length >= 8 }
+    if (tail(top) in mine) return true
+    val names = world.contacts().filter { o -> o.numbers.any { tail(it) in mine } }.map { it.name } + c.name
+    return names.any { Find.norm(it).isNotEmpty() && Find.norm(it) == Find.norm(top) }
+}
+
+/**
+ * Opens [c]'s WhatsApp chat (by number when we have one, else by searching their name) with [text] typed in, and comes
+ * back only once that chat is really the one on screen. A chat that merely happened to be open never counts.
+ */
 internal fun Executor.openWhatsAppChat(c: ContactInfo, wa: String, text: String?): ScreenSnapshot? {
-    val num = c.whatsapp ?: numberOf(c)?.let { Intents.waNumber(it) }
-    if (num != null) {
-        val url = "https://api.whatsapp.com/send?phone=$num" + (text?.let { "&text=" + Intents.encPlus(it) } ?: "")
-        if (phone.start(Intents.view(url, wa))) return waitApp(wa, 8000) { Find.byId(it, "entry") != null || notOnWhatsApp(it) }
-    }
-    return chatInApp(wa, c.name)
+    val now = phone.screen()?.takeIf { it.packageName == wa && chatBox(it) != null }
+    // Two people with one name look the same from here, so for them the number has to decide.
+    if (now != null && isChatOf(now, c) && world.contacts().count { Find.norm(it.name) == Find.norm(c.name) } <= 1) return now
+    val num = c.whatsapp ?: numberOf(c)?.let { Intents.waNumber(it) } ?: return chatInApp(wa, c.name)
+    val old = now?.let { chatWith(it) }
+    val url = "https://api.whatsapp.com/send?phone=$num" + (text?.let { "&text=" + Intents.encPlus(it) } ?: "")
+    if (!phone.start(Intents.view(url, wa))) return chatInApp(wa, c.name)
+    val from = phone.clock()
+    val unsaved = c.name.none { it.isLetter() }
+    return waitFor(8000) { s ->
+        if (s.packageName != wa) return@waitFor false
+        if (notOnWhatsApp(s)) return@waitFor true
+        val box = chatBox(s) ?: return@waitFor false
+        val top = chatWith(s)
+        isChatOf(s, c) ||
+            // The link itself typed the words, and the title is not the one from before.
+            text != null && shown(box).trim() == text.trim() && (top == null || top != old) ||
+            // A number nobody saved can show up under a business's own name.
+            unsaved && top != old && phone.clock() - from > 800
+    }.also { if (it != null) phone.landed(true) }
 }
 
 /** Opens a chat in any messaging app the way you would: search the name, tap the right row. */
 internal fun Executor.chatInApp(pkg: String, name: String): ScreenSnapshot? {
-    if (!phone.openApp(pkg)) return null
-    waitApp(pkg, 7000) ?: return null
-    settle(700)
-    if (pkg == Intents.INSTAGRAM) {
-        val s = phone.screen() ?: return null
-        (Find.byId(s, "action_bar_inbox_button", "direct_tab", "inbox_button") ?: Find.byLabels(s, listOf("Messenger", "Direct", "Messages", "Message")) { !it.editable })?.let { press(s, it); settle(900) }
-    }
-    val s = phone.screen() ?: return null
-    if (isChatScreen(s) && (Find.byId(s, "conversation_contact_name")?.let { Find.score(it, name) >= 0.8 } == true)) return s
+    fun open(s: ScreenSnapshot) = isChatScreen(s) && chatWith(s)?.let { Find.norm(it) == Find.norm(name) } == true
+    if ((phone.coming != null || phone.foreground() != pkg) && !phone.openApp(pkg)) return null
+    if (needScreen() != null) return null
+    fun inbox(s: ScreenSnapshot) = Find.byId(s, "action_bar_inbox_button", "direct_tab", "inbox_button") ?: Find.byLabels(s, listOf("Messenger", "Direct", "Messages", "Message")) { !it.editable }
+    if (pkg == Intents.INSTAGRAM) look { open(it) || inbox(it) != null }?.let { s -> if (open(s)) return s; press(s, inbox(s)!!); still(900, quiet = 200) }
+    // Someone else's chat is open: its list is one step back.
+    phone.screen()?.let { s -> if (isChatScreen(s) && !open(s) && Find.searchBox(s) == null) { phone.global(Global.BACK); still(500) } }
+    val s = look { open(it) || Find.searchBox(it) != null || Find.searchButton(it) != null } ?: return null
+    if (open(s)) return s
     var box = Find.searchBox(s)
     if (box == null) {
-        val btn = Find.searchButton(s) ?: return null
-        press(s, btn)
+        press(s, Find.searchButton(s)!!)
         box = waitFor(2500) { Find.input(it) != null }?.let { Find.input(it) } ?: return null
-    } else phone.click(box)
-    phone.setText(box, name)
+    }
+    if (!fill(box, name)) return null
     var row: UiNode? = null
     val r = waitFor(3500) { sc -> resultRow(sc, name).also { row = it } != null } ?: return null
     press(r, row!!)
-    return waitFor(4500) { sc -> sc.packageName == pkg && chatBox(sc) != null && !Find.isSearchBox(chatBox(sc)!!) }
+    return waitFor(4500) { sc -> sc.packageName == pkg && chatBox(sc)?.let { !Find.isSearchBox(it) } == true }
 }
 
 internal fun resultRow(s: ScreenSnapshot, name: String): UiNode? {
@@ -165,10 +196,47 @@ internal fun resultRow(s: ScreenSnapshot, name: String): UiNode? {
         .firstOrNull()?.first
 }
 
-internal fun Executor.pressSend(s0: ScreenSnapshot?): Boolean {
-    val s = waitFor(2500) { Find.sendButton(it) != null } ?: s0 ?: return false
-    val b = Find.sendButton(s) ?: return false
-    return press(s, b)
+/** Presses Send as soon as it can be pressed: most apps show it only once there is something to send. */
+internal fun Executor.pressSend(ms: Long = 2500): Boolean {
+    val s = waitFor(ms) { sendable(it) != null } ?: return false
+    return press(s, sendable(s)!!)
+}
+
+/** Presses Send and watches the words leave the box. */
+private fun Executor.send(): Boolean {
+    if (!pressSend()) return false
+    fun gone(s: ScreenSnapshot) = chatBox(s)?.let { shown(it).isBlank() } ?: true
+    return waitFor(1500) { gone(it) } != null || pressSend(200) && waitFor(1500) { gone(it) } != null
+}
+
+/** A message being spoken: the right chat opens at once and the words appear in it. Only [message] sends them. */
+internal fun Executor.draftMessage(cmd: Command) {
+    val text = cmd.text("text")?.let { dictation(it) }?.takeIf { it.isNotBlank() } ?: return
+    val app = cmd.key("msgapp") ?: settings.messagingApp
+    val wa = whatsappFor(app) ?: return
+    val c = person(cmd, Executor.Need.WHATSAPP, ask = false) ?: return
+    if (needScreen() != null) return
+    val s = openWhatsAppChat(c, wa, null) ?: return
+    val box = chatBox(s)?.takeIf { !notOnWhatsApp(s) } ?: return
+    writeInto(box, text, c.name)
+}
+
+/** The answer appears in the open chat while it is being said. */
+internal fun Executor.draftReply(raw: String) {
+    if ((phone.coming?.pkg ?: phone.foreground()) !in chatApps || needScreen() != null || safeHere() != null) return
+    val s = look { isChatScreen(it) } ?: return
+    writeInto(chatBox(s)!!, dictation(raw), null)
+}
+
+private fun Executor.writeInto(box: UiNode, text: String, to: String?) {
+    val w = writing[step]?.takeIf { it.to == to } ?: Writing(shown(box), to = to, opened = to != null).also { writing[step] = it }
+    if (shown(box) != text && fill(box, text)) w.now = text
+}
+
+private fun Executor.whatsappFor(app: String): String? = when (app) {
+    "whatsapp" -> installedFirst(listOf(Intents.WHATSAPP, Intents.WHATSAPP_BUSINESS))
+    "w4b" -> installedFirst(listOf(Intents.WHATSAPP_BUSINESS))
+    else -> null
 }
 
 internal fun Executor.message(cmd: Command): Outcome {
@@ -190,17 +258,16 @@ internal fun Executor.sms(c: ContactInfo, text: String, confirmFirst: Boolean): 
     if (phone.has(Perm.SMS) && phone.sendSms(number, text)) return Outcome.done("Texted ${c.name}", text)
     needScreen()?.let { return it }
     if (!phone.start(Intents.sms(number, text))) return Outcome.fail("Couldn't open messages")
-    val s = waitFor(5000) { Find.sendButton(it) != null } ?: return Outcome.done("Message ready", "Tap send.")
-    press(s, Find.sendButton(s)!!)
-    settle(500)
+    needScreen()?.let { return it }
+    if (!send()) return Outcome.done("Message ready", "Tap send.")
     backToStart()
     return Outcome.done("Texted ${c.name}", text)
 }
 
 internal fun Executor.whatsappSend(c: ContactInfo, text: String, app: String): Outcome {
-    val wa = installedFirst(if (app == "w4b") listOf(Intents.WHATSAPP_BUSINESS) else listOf(Intents.WHATSAPP, Intents.WHATSAPP_BUSINESS))
+    val wa = whatsappFor(app)
         ?: return if (numberOf(c) != null) sms(c, text, confirmFirst = true) else Outcome.fail("WhatsApp isn't installed")
-    if (!confirm("WhatsApp to ${c.name}", text)) return Outcome.done("Cancelled")
+    if (!confirm("WhatsApp to ${c.name}", text)) { drop(step); return Outcome.done("Cancelled") }
     if (phone.locked()) {
         // Phone in your pocket: answer through their latest notification - no unlocking, nothing on screen.
         phone.notices().firstOrNull { it.canReply && it.pkg == wa && it.title.contains(c.name, ignoreCase = true) }?.let { n ->
@@ -213,10 +280,9 @@ internal fun Executor.whatsappSend(c: ContactInfo, text: String, app: String): O
         Find.byLabels(s, listOf("OK", "Cancel"))?.let { press(s, it) } ?: phone.global(Global.BACK)
         return if (numberOf(c) != null) sms(c, text, confirmFirst = false).let { if (it.ok) Outcome.done("Texted ${c.name}", "Not on WhatsApp, so sent as SMS.") else it } else Outcome.fail("${c.name} isn't on WhatsApp")
     }
-    val box = chatBox(s)
-    if (box != null && (box.text.isNullOrBlank() || box.text == box.hintText || box.text?.trim() != text.trim())) { phone.click(box); phone.setText(box, text) }
-    if (!pressSend(phone.screen())) return Outcome.fail("Couldn't find Send", "The message is typed: tap send.")
-    settle(450)
+    val box = chatBox(s) ?: return Outcome.fail("Couldn't open the chat")
+    if (shown(box).trim() != text.trim() && !fill(box, text)) return Outcome.fail("Couldn't type in WhatsApp")
+    if (!send()) return Outcome.fail("Couldn't press Send", "The message is typed: tap send.")
     backToStart()
     return Outcome.done("Sent to ${c.name}", text)
 }
@@ -228,10 +294,8 @@ private fun Executor.appSend(app: String, c: ContactInfo, text: String): Outcome
     needScreen()?.let { return it }
     val s = chatInApp(pkg, c.name) ?: return Outcome.fail("Couldn't find ${c.name} in $label")
     val box = chatBox(s) ?: return Outcome.fail("Couldn't open the chat")
-    phone.click(box)
-    phone.setText(box, text)
-    if (!pressSend(phone.screen())) return Outcome.fail("Couldn't find Send", "The message is typed: tap send.")
-    settle(450)
+    if (!fill(box, text)) return Outcome.fail("Couldn't type in $label")
+    if (!send()) return Outcome.fail("Couldn't press Send", "The message is typed: tap send.")
     backToStart()
     return Outcome.done("Sent to ${c.name} on $label", text)
 }
@@ -240,7 +304,7 @@ internal fun Executor.openChat(cmd: Command): Outcome {
     val app = cmd.key("msgapp") ?: settings.messagingApp
     if (!cmd.has("contact")) {
         // "Send a message" with no name: open the messaging app to pick someone.
-        val pkg = (if (app == "sms") brain.world.defaultApp("sms") else null) ?: installedFirst(Intents.messagingApps[app] ?: emptyList())
+        val pkg = (if (app == "sms") world.defaultApp("sms") else null) ?: installedFirst(Intents.messagingApps[app] ?: emptyList())
             ?: return Outcome.fail("Message who?")
         return if (phone.openApp(pkg)) Outcome.done(appLabel(pkg), "Say \"message <name> …\" to send straight away.") else Outcome.fail("Couldn't open ${appLabel(pkg)}")
     }
@@ -267,15 +331,14 @@ internal fun Executor.reply(raw: String, cmd: Command?): Outcome {
     val text = dictation(raw)
     val who = cmd?.let { person(it, Executor.Need.ANY) }
     // 1. A conversation open on screen.
-    if (who == null && !phone.locked()) {
-        val s = phone.screen()
-        if (s != null && isChatScreen(s) && safeHere() == null) {
-            val name = Find.byId(s, "conversation_contact_name", "toolbar_title", "thread_title")?.let { Find.names(it).firstOrNull() }
-            if (!confirm("Reply" + (name?.let { " to $it" } ?: ""), text)) return Outcome.done("Cancelled")
+    if (who == null && !phone.locked() && needScreen() == null) {
+        val s = if (phone.foreground() in chatApps) look { isChatScreen(it) } else phone.screen()?.takeIf { isChatScreen(it) }
+        if (s != null && safeHere() == null) {
+            val name = chatWith(s)
+            if (!confirm("Reply" + (name?.let { " to $it" } ?: ""), text)) { drop(step); return Outcome.done("Cancelled") }
             val box = chatBox(s)!!
-            phone.click(box)
-            phone.setText(box, text)
-            return if (pressSend(phone.screen())) Outcome.done("Replied" + (name?.let { " to $it" } ?: ""), text) else Outcome.fail("Couldn't find Send")
+            if (shown(box) != text && !fill(box, text)) return Outcome.fail("Couldn't type here")
+            return if (send()) Outcome.done("Replied" + (name?.let { " to $it" } ?: ""), text) else Outcome.fail("Couldn't press Send", "The message is typed: tap send.")
         }
     }
     // 2. The latest message notification that has a reply box: works with the phone in your pocket.
@@ -305,20 +368,20 @@ internal fun Executor.sendPhoto(cmd: Command): Outcome {
     if (!phone.start(IntentSpec(Intents.SEND, type = type, pkg = wa, extras = extras))) return Outcome.fail("Couldn't open WhatsApp")
     if (num == null) {
         // WhatsApp's "Send to…" list: search the name and tick it.
-        val s = waitApp(wa, 6000) ?: return Outcome.fail("WhatsApp didn't open")
-        val btn = Find.searchButton(s) ?: return Outcome.fail("Pick ${c.name} in WhatsApp")
-        press(s, btn)
+        needScreen()?.let { return it }
+        val s = look { Find.searchButton(it) != null } ?: return Outcome.fail("Pick ${c.name} in WhatsApp")
+        press(s, Find.searchButton(s)!!)
         val box = waitFor(2500) { Find.input(it) != null }?.let { Find.input(it) } ?: return Outcome.fail("Pick ${c.name} in WhatsApp")
         phone.setText(box, c.name)
         var row: UiNode? = null
         val r = waitFor(3000) { sc -> resultRow(sc, c.name).also { row = it } != null } ?: return Outcome.fail("Couldn't find ${c.name}")
         press(r, row!!)
-        pressSend(null)
+        pressSend()
     }
     // Preview screen with a caption box and Send.
-    val s = waitApp(wa, 8000) { Find.byId(it, "send") != null || Find.sendButton(it) != null } ?: return Outcome.fail("Couldn't find Send")
-    press(s, Find.byId(s, "send") ?: Find.sendButton(s)!!)
-    settle(900)
+    val s = waitApp(wa, 8000) { sendable(it) != null } ?: return Outcome.fail("Couldn't find Send")
+    press(s, sendable(s)!!)
+    waitFor(2500) { sendable(it) == null || Find.byId(it, "conversation_contact_name") != null }
     backToStart()
     return Outcome.done("Sent your last $kind to ${c.name}")
 }
@@ -356,7 +419,7 @@ internal fun Executor.email(cmd: Command): Outcome {
     if (needScreen() != null) return Outcome.done("Email ready", "Tap send.")
     val s = waitFor(6000) { Find.byId(it, "send") != null || Find.byLabels(it, listOf("Send")) { n -> !n.editable } != null } ?: return Outcome.done("Email ready", "Tap send.")
     press(s, Find.byId(s, "send") ?: Find.byLabels(s, listOf("Send")) { !it.editable }!!)
-    settle(500)
+    waitFor(2500) { Find.byId(it, "send") == null }
     backToStart()
     return Outcome.done("Emailed ${c.name}", text)
 }
@@ -376,7 +439,7 @@ internal fun Executor.showMessages(cmd: Command): Outcome {
         return Outcome.answer(title, lines)
     }
     val pkg = pkgs?.let { installedFirst(it) } ?: installedFirst(listOf(Intents.WHATSAPP, Intents.WHATSAPP_BUSINESS))
-        ?: brain.world.defaultApp("sms") ?: return Outcome.done("No new messages")
+        ?: world.defaultApp("sms") ?: return Outcome.done("No new messages")
     phone.openApp(pkg)
     return Outcome.done("No new messages", "Opened ${appLabel(pkg)}.")
 }

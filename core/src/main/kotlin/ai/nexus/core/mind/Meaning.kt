@@ -1,0 +1,552 @@
+package ai.nexus.core.mind
+
+import ai.nexus.core.command.Act
+import ai.nexus.core.command.AppInfo
+import ai.nexus.core.command.Command
+import ai.nexus.core.command.ContactInfo
+import ai.nexus.core.command.Directory
+import ai.nexus.core.command.Kind
+import ai.nexus.core.command.Value
+import ai.nexus.core.command.Vocab
+import ai.nexus.core.command.World
+import ai.nexus.core.text.Calc
+import ai.nexus.core.text.Numbers
+import ai.nexus.core.text.When
+import ai.nexus.core.text.Words
+
+/** How soon a step may run while its speaker is still talking. */
+enum class Haste {
+    /** The moment its last word is heard: open an app, go home, volume up. */
+    NOW,
+    /** After a breath, because one more word could change it: "volume 20 … 5", "alarm at 7 … 30". */
+    WORD,
+    /** After a short pause: songs, searches and names have no fixed end. */
+    PAUSE,
+    /** After a longer pause: a question typed into another app. */
+    LONG,
+    /** Only when the speaker is clearly done with it, because it can't be taken back: messages, uninstalling. */
+    END,
+}
+
+/** Where a step takes place: the app an earlier step opened, or the one in front. */
+data class Scene(val app: AppInfo?, val opened: Boolean = false)
+
+/** One step, ready to run. */
+data class Step(
+    val part: Part,
+    val command: Command,
+    val haste: Haste,
+    /** Everything it names was found exactly as said. */
+    val exact: Boolean = true,
+    /** A longer name starts with the same words ("YouTube" could still become "YouTube Music"). */
+    val canGrow: Boolean = false,
+)
+
+/**
+ * Turns what the model understood into commands for this phone: which app, which contact, what time.
+ * The model decides what is meant; this only looks names and numbers up.
+ */
+class Meaning(private val world: World, val directory: Directory) {
+
+    fun steps(r: Reading, scene: Scene): List<Step> {
+        var here = scene
+        return r.parts.map { p -> step(r, p, here).also { here = after(here, it.command) } }
+    }
+
+    /** Where the phone is once [c] has run. */
+    fun after(scene: Scene, c: Command): Scene = when (c.act) {
+        Act.OPEN_APP -> Scene(c.value("app")?.app, opened = true)
+        Act.HOME, Act.CLOSE_APP, Act.CLOSE_CURRENT, Act.CLOSE_ALL, Act.LAST_APP -> Scene(null, opened = true)
+        else -> scene
+    }
+
+    /** [next] carries on the name in [c]: "YouTube" + "Music". */
+    fun goesOn(c: Command, next: String): Boolean =
+        c.act == Act.OPEN_APP && c.value("app")?.let { v -> directory.startsWith(Speech.words(v.raw).map { it.w } + next) } == true
+
+    // ---------------------------------------------------------------- one step
+
+    private inner class Ctx(val r: Reading, val p: Part, val scene: Scene) {
+        val heard = r.said(p.from, p.to)
+        val low = " " + (p.from until p.to).joinToString(" ") { r.words[it].w } + " "
+        val slots = LinkedHashMap<String, Value>()
+        val fixed = LinkedHashMap<String, String>()
+        var exact = true
+        var canGrow = false
+
+        fun said(vararg w: String) = w.any { low.contains(" $it ") }
+        fun raw(slot: String): String? = p.slot(slot)?.let { r.said(it.from, it.to) }?.takeIf { it.isNotBlank() }
+        fun words(slot: String): List<String> = raw(slot)?.let { plain(it) } ?: emptyList()
+        fun put(name: String, v: Value?) { if (v != null) slots[name] = v }
+        fun set(name: String, v: String?) { if (v != null) fixed[name] = v }
+
+        fun free(name: String, slot: String, kind: Kind): Boolean {
+            var s = raw(slot) ?: return false
+            if (kind == Kind.PLACE) s = s.replace(article, "").ifEmpty { s }
+            slots[name] = Value(kind, s, plain(s), 1.0)
+            return true
+        }
+
+        fun done(act: Act, haste: Haste = Haste.NOW) =
+            Step(p, Command(act, slots, fixed, heard, p.sure.toDouble()), haste, exact, canGrow)
+    }
+
+    private fun step(r: Reading, p: Part, scene: Scene): Step = with(Ctx(r, p, scene)) {
+        when (val i = p.intent) {
+            // ------------------------------------------------ apps and getting around
+            "open" -> open()
+            "close" -> { val a = app(); if (a == null) done(Act.CLOSE_CURRENT) else { put("app", a); done(Act.CLOSE_APP) } }
+            "close_all" -> done(Act.CLOSE_ALL, Haste.WORD)
+            "home" -> done(Act.HOME)
+            "back" -> { count("n"); done(Act.BACK) }
+            "recents" -> done(Act.RECENTS)
+            "last_app" -> done(Act.LAST_APP)
+            "notifications" -> done(Act.NOTIFICATIONS)
+            "quick_settings" -> done(Act.QUICK_SETTINGS)
+            "close_panel" -> done(Act.CLOSE_PANEL)
+            "clear_notifications" -> done(Act.CLEAR_NOTIFICATIONS)
+            "lock" -> done(Act.LOCK)
+            "screenshot" -> done(Act.SCREENSHOT)
+            "long_screenshot" -> { set("long", "1"); done(Act.SCREENSHOT) }
+            "restart" -> { set("power", "restart"); done(Act.POWER_MENU, Haste.END) }
+            "power_off" -> { set("power", "off"); done(Act.POWER_MENU, Haste.END) }
+            "power_menu" -> done(Act.POWER_MENU, Haste.WORD)
+            "split_screen" -> done(Act.SPLIT_SCREEN)
+            "app_info" -> { put("app", app()); done(Act.APP_INFO) }
+            "uninstall" -> { put("app", app()); done(Act.UNINSTALL, Haste.END) }
+            "install" -> { set("op", "install"); if (!free("query", "APP", Kind.QUERY)) free("query", "QUERY", Kind.QUERY); done(Act.STORE, Haste.PAUSE) }
+            "update" -> { set("op", "update"); put("app", app()); done(Act.STORE, Haste.PAUSE) }
+
+            // ------------------------------------------------ touch and typing
+            "scroll_down", "scroll_up", "scroll_left", "scroll_right" -> { set("dir", i.substringAfter('_')); count("n"); done(Act.SCROLL) }
+            "scroll_top", "scroll_bottom" -> { set("edge", i.substringAfter('_')); done(Act.SCROLL_EDGE) }
+            "swipe_left", "swipe_right", "swipe_up", "swipe_down" -> { set("dir", i.substringAfter('_')); count("n"); done(Act.SWIPE) }
+            "tap" -> if (p.slot("LABEL") == null && p.slot("APP") != null) open() else { free("label", "LABEL", Kind.LABEL); put("app", app()); done(Act.TAP, Haste.WORD) }
+            "tap_nth" -> { ordinal("ord"); done(Act.TAP_NTH) }
+            "tap_number" -> { count("n"); done(Act.TAP_NUMBER, Haste.WORD) }
+            "long_press" -> { free("label", "LABEL", Kind.LABEL); done(Act.LONG_PRESS, Haste.WORD) }
+            "double_tap" -> { free("label", "LABEL", Kind.LABEL); done(Act.DOUBLE_TAP, Haste.WORD) }
+            "show_numbers" -> done(Act.SHOW_NUMBERS)
+            "hide_numbers" -> done(Act.HIDE_NUMBERS)
+            "type" -> { free("text", "TEXT", Kind.TEXT); done(Act.TYPE, Haste.PAUSE) }
+            "clear_text" -> done(Act.CLEAR_TEXT, Haste.WORD)
+            "delete_word" -> { count("n"); set("unit", if (said("letter", "letters", "character", "characters", "digit", "akshar")) "char" else "word"); done(Act.DELETE_WORD) }
+            "select_all" -> done(Act.SELECT_ALL)
+            "copy" -> done(Act.COPY)
+            "paste" -> done(Act.PASTE)
+            "cut" -> done(Act.CUT, Haste.WORD)
+            "enter" -> done(Act.ENTER, Haste.WORD)
+            "send" -> done(Act.SEND_NOW, Haste.WORD)
+            "zoom_in", "zoom_out" -> { set("dir", i.substringAfter('_')); done(Act.ZOOM) }
+            "refresh" -> done(Act.REFRESH)
+            "next", "previous" -> {
+                val next = i == "next"
+                val song = said("song", "songs", "track", "gaana", "gana", "music", "tune")
+                val item = said("reel", "reels", "short", "shorts", "photo", "picture", "image", "pic", "story", "stories", "status", "video", "post", "episode", "page", "tweet")
+                done(if (song) (if (next) Act.NEXT_TRACK else Act.PREV_TRACK) else if (item) (if (next) Act.NEXT_ITEM else Act.PREV_ITEM) else if (next) Act.NEXT else Act.PREVIOUS)
+            }
+            "comment" -> { free("text", "TEXT", Kind.TEXT); done(Act.COMMENT, Haste.END) }
+
+            // ------------------------------------------------ calls
+            "call" -> { person(); val wa = appKey(Kind.MSGAPP) ?: chatApp(); done(if (wa == "whatsapp" || wa == "w4b") Act.WA_CALL else Act.CALL, Haste.PAUSE) }
+            "call_speaker" -> { person(); done(Act.CALL_SPEAKER, Haste.PAUSE) }
+            "video_call" -> { person(); done(Act.VIDEO_CALL, Haste.PAUSE) }
+            "redial" -> done(Act.REDIAL, Haste.PAUSE)
+            "call_back" -> done(Act.CALL_BACK, Haste.PAUSE)
+            "answer" -> done(Act.ANSWER, Haste.WORD)
+            "reject" -> { val t = free("text", "TEXT", Kind.TEXT); if (t || said("text", "message", "msg", "reply", "tell")) set("sms", "1"); done(Act.REJECT, if (t) Haste.END else Haste.WORD) }
+            "hang_up" -> done(Act.HANG_UP, Haste.WORD)
+            "speaker_on", "speaker_off" -> { set("onoff", i.substringAfter('_')); done(Act.SPEAKER) }
+            "mic_on", "mic_off" -> { set("onoff", i.substringAfter('_')); done(Act.MIC) }
+            "hold_call" -> { set("label", "Hold"); done(Act.TAP) }
+            "unhold_call" -> { set("label", "Resume"); done(Act.TAP) }
+            "dialer" -> done(Act.DIALER)
+            "call_log" -> done(Act.CALL_LOG)
+
+            // ------------------------------------------------ messages
+            "message" -> { person(); set("msgapp", appKey(Kind.MSGAPP) ?: chatApp()); done(Act.MESSAGE, if (free("text", "TEXT", Kind.TEXT)) Haste.END else Haste.PAUSE) }
+            "open_chat" -> { person(); set("msgapp", appKey(Kind.MSGAPP) ?: chatApp()); done(Act.OPEN_CHAT, if (exact && p.slot("CONTACT") != null) Haste.WORD else Haste.PAUSE) }
+            "reply" -> { free("text", "TEXT", Kind.TEXT); if (p.slot("CONTACT") != null) { person(); set("msgapp", appKey(Kind.MSGAPP)); done(Act.REPLY_TO, Haste.END) } else done(Act.REPLY, Haste.END) }
+            "send_photo" -> { person(); set("msgapp", appKey(Kind.MSGAPP)); set("media", media()); done(Act.SEND_PHOTO, Haste.LONG) }
+            "send_location" -> { person(); set("msgapp", appKey(Kind.MSGAPP)); done(Act.SEND_LOCATION, Haste.LONG) }
+            "email" -> {
+                person(); free("text", "TEXT", Kind.TEXT)
+                p.slot("TEXT")?.let { t -> if (t.from > 0 && r.words[t.from - 1].w in setOf("about", "regarding", "re", "subject", "titled")) set("field", "subject") }
+                done(Act.EMAIL, Haste.END)
+            }
+            "show_messages" -> {
+                person(); set("msgapp", appKey(Kind.MSGAPP))
+                if (said("email", "emails", "mail", "mails", "inbox", "gmail", "e-mail", "e-mails")) set("kind", "email")
+                done(Act.SHOW_MESSAGES, Haste.WORD)
+            }
+            "open_notice" -> { person(); put("app", app()); if (said("message", "messages", "msg", "text", "chat", "sms", "dm")) set("msg", "1"); done(Act.OPEN_NOTICE, Haste.WORD) }
+            "mark_read" -> { person(); set("action", "read"); if (said("all", "everything", "sab", "messages", "notifications", "chats")) set("all", "1"); done(Act.OPEN_NOTICE, Haste.WORD) }
+
+            // ------------------------------------------------ music and video
+            "play" -> play(video = false)
+            "play_video" -> play(video = true)
+            "resume" -> done(Act.RESUME, Haste.WORD)
+            "pause" -> done(Act.PAUSE)
+            "stop" -> done(Act.STOP)
+            "restart_track" -> done(Act.RESTART_TRACK)
+            "seek_fwd", "seek_back" -> { duration("dur"); done(if (i == "seek_fwd") Act.SEEK_FWD else Act.SEEK_BACK, if (p.slot("DUR") != null) Haste.WORD else Haste.NOW) }
+            "shuffle_on", "shuffle_off" -> { set("onoff", i.substringAfter('_')); done(Act.SHUFFLE) }
+            "repeat_on", "repeat_off" -> { set("onoff", i.substringAfter('_')); set("mode", if (said("all", "playlist", "queue", "album", "everything", "songs")) "all" else "one"); done(Act.REPEAT) }
+            "now_playing" -> done(Act.NOW_PLAYING)
+            "volume_up", "volume_down", "volume_set", "volume_max", "volume_min" -> level(Act.VOLUME, i.substringAfter('_'))
+            "mute" -> done(Act.MUTE)
+            "unmute" -> done(Act.UNMUTE)
+
+            // ------------------------------------------------ camera
+            "photo" -> done(Act.PHOTO, Haste.WORD)
+            "selfie" -> done(Act.SELFIE, Haste.WORD)
+            "front_camera" -> { set("shoot", "0"); done(Act.SELFIE, Haste.WORD) }
+            "video_record" -> done(Act.VIDEO, Haste.WORD)
+            "screen_record" -> { set("onoff", "on"); done(Act.SCREEN_RECORD, Haste.WORD) }
+            "stop_record" -> { set("onoff", "off"); done(if (said("screen")) Act.SCREEN_RECORD else Act.STOP) }
+            "scan" -> done(Act.SCAN)
+            "photos" -> done(Act.PHOTOS)
+            "last_photo" -> { set("media", media()); done(Act.LAST_PHOTO) }
+
+            // ------------------------------------------------ settings
+            "on", "off", "toggle" -> setting(i)
+            "silent", "vibrate" -> { set("ringer", i); done(Act.RINGER) }
+            "ringer_normal" -> { set("ringer", "normal"); done(Act.RINGER) }
+            "brightness_up", "brightness_down", "brightness_set", "brightness_max", "brightness_min" -> level(Act.BRIGHTNESS, i.substringAfter('_'))
+            "screen_timeout" -> { duration("dur"); done(Act.SCREEN_TIMEOUT, Haste.WORD) }
+            "settings_page" -> page()
+            "connect", "disconnect" -> { free("label", "LABEL", Kind.LABEL); set("onoff", if (i == "connect") "on" else "off"); done(Act.CONNECT_BT, Haste.PAUSE) }
+            "connect_wifi" -> { free("label", "LABEL", Kind.LABEL); done(Act.CONNECT_WIFI, Haste.PAUSE) }
+            "rotate" -> { set("mode", "flip"); done(Act.ROTATE) }
+            "landscape", "portrait" -> { set("mode", i); done(Act.ROTATE) }
+
+            // ------------------------------------------------ clock and calendar
+            "alarm" -> { moment(); free("text", "TEXT", Kind.TEXT); if (said("wake", "uthana", "utha", "jagana", "jaga", "up", "sleep")) set("wake", "1"); done(Act.ALARM, Haste.PAUSE) }
+            "timer" -> { duration("dur"); free("text", "TEXT", Kind.TEXT); done(Act.TIMER, Haste.PAUSE) }
+            "stopwatch_start" -> done(Act.STOPWATCH)
+            "stopwatch_stop" -> { set("op", "stop"); done(Act.STOPWATCH) }
+            "show_alarms" -> done(Act.SHOW_ALARMS)
+            "show_timers" -> done(Act.SHOW_TIMERS)
+            "dismiss_alarm" -> {
+                time(words("WHEN")).let { ws -> When.clock(ws)?.let { put("time", Value(Kind.TIME, raw("WHEN")!!, ws, 1.0, clock = it)) } }
+                if (said("all", "every", "alarms", "saare", "sab", "sare")) set("all", "1")
+                done(Act.DISMISS_ALARM, Haste.WORD)
+            }
+            "snooze" -> { duration("dur"); done(Act.SNOOZE, Haste.WORD) }
+            "cancel_timer" -> done(Act.CANCEL_TIMER)
+            "remind" -> { moment(); free("text", "TEXT", Kind.TEXT); done(Act.REMINDER, Haste.LONG) }
+            "event" -> { moment(); free("text", "TEXT", Kind.TEXT); done(Act.EVENT, Haste.LONG) }
+            "calendar" -> { moment(); if (said("tomorrow", "tomorrow's", "kal")) set("day", "1"); done(Act.CALENDAR, Haste.WORD) }
+
+            // ------------------------------------------------ places
+            "navigate" -> {
+                free("place", "PLACE", Kind.PLACE)
+                words("OPT").takeIf { it.isNotEmpty() }?.let { ws -> (Vocab.lookup(Kind.TRAVEL, ws) ?: ws.firstNotNullOfOrNull { Vocab.lookup(Kind.TRAVEL, listOf(it)) })?.let { set("travel", it) } }
+                if (said("far", "long", "distance", "door", "kitna", "kitni") || low.contains(" time will it take ") || low.contains(" time to reach ")) set("preview", "1")
+                done(Act.NAVIGATE, Haste.PAUSE)
+            }
+            "map_search" -> { free("place", "PLACE", Kind.PLACE); done(Act.MAP_SEARCH, Haste.PAUSE) }
+            "nearby" -> { free("place", "PLACE", Kind.PLACE); done(Act.NEARBY, Haste.PAUSE) }
+            "where_am_i" -> done(Act.WHERE_AM_I)
+            "cab" -> {
+                free("place", "PLACE", Kind.PLACE)
+                val a = low
+                set("cab", when { " uber " in a -> "uber"; " ola " in a -> "ola"; " rapido " in a -> "rapido"; " auto " in a -> "auto"; else -> null })
+                done(Act.CAB, Haste.PAUSE)
+            }
+            "traffic" -> { free("place", "PLACE", Kind.PLACE); done(Act.TRAFFIC, Haste.PAUSE) }
+
+            // ------------------------------------------------ searching and asking
+            "search" -> search()
+            "google" -> { if (!free("query", "QUERY", Kind.QUERY)) set("whole", "1"); done(Act.GOOGLE, Haste.PAUSE) }
+            "translate" -> {
+                free("text", "QUERY", Kind.TEXT)
+                set("lang", words("LANG").lastOrNull()?.let { Vocab.lookup(Kind.LANG, listOf(it)) } ?: "hi")
+                done(Act.TRANSLATE, Haste.PAUSE)
+            }
+            "calc" -> {
+                val ws = words("QUERY").ifEmpty { plain(heard) }
+                val c = Calc.parse(ws)
+                if (c != null) { put("math", Value(Kind.MATH, raw("QUERY") ?: heard, ws, 1.0, calc = c, num = c.value)); done(Act.CALC, Haste.PAUSE) }
+                else { free("query", "QUERY", Kind.QUERY); done(Act.GOOGLE, Haste.PAUSE) }
+            }
+            "weather" -> { free("place", "PLACE", Kind.PLACE); done(Act.WEATHER, Haste.PAUSE) }
+            "news" -> { free("query", "QUERY", Kind.QUERY); done(Act.NEWS, Haste.PAUSE) }
+            "define" -> { free("query", "QUERY", Kind.QUERY); done(Act.DEFINE, Haste.PAUSE) }
+            "ask_ai" -> {
+                raw("QUERY")?.let { q -> val t = q.replace(asking, "").ifEmpty { q }; slots["query"] = Value(Kind.QUERY, t, plain(t), 1.0) }
+                set("ai", assistant()); done(Act.ASK_AI, Haste.LONG)
+            }
+
+            // ------------------------------------------------ notes, sharing, facts
+            "note" -> { free("text", "TEXT", Kind.TEXT); done(Act.NOTE, Haste.LONG) }
+            "list_add" -> { set("list", "1"); free("item", "TEXT", Kind.ITEM); done(Act.NOTE, Haste.LONG) }
+            "show_notes" -> done(Act.SHOW_NOTES)
+            "downloads" -> done(Act.DOWNLOADS)
+            "share" -> { person(); set("msgapp", appKey(Kind.MSGAPP)); done(Act.SHARE, Haste.PAUSE) }
+            "time" -> done(Act.TIME)
+            "date" -> done(Act.DATE)
+            "battery" -> done(Act.BATTERY)
+            "status" -> status()
+            "storage" -> { if (said("ram", "memory")) set("what", "ram"); done(Act.STORAGE) }
+
+            // ------------------------------------------------ Jarvis itself
+            "cancel" -> done(Act.CANCEL)
+            "help" -> done(Act.HELP)
+            "again" -> done(Act.AGAIN)
+            "undo" -> done(Act.UNDO)
+            "refuse" -> done(Act.REFUSE, Haste.END)
+            else -> if (i.startsWith("btn_")) { set("btn", i.removePrefix("btn_")); done(Act.BUTTON) } else done(Act.NOTHING, Haste.END)
+        }
+    }
+
+    // ---------------------------------------------------------------- apps
+
+    private fun Ctx.open(): Step {
+        val said = raw("APP") ?: return done(Act.NOTHING, Haste.END)
+        val url = said.lowercase().replace(" ", "").removeSuffix("/")
+        if (looksUrl(url)) { slots["url"] = Value(Kind.URL, url, listOf(url), 1.0, key = url); return done(Act.OPEN_URL, Haste.WORD) }
+        app()?.let { put("app", it); return done(Act.OPEN_APP, if (exact) Haste.NOW else Haste.PAUSE) }
+        // Not an app: a person's chat, else whatever is called that on screen, else the web.
+        val ws = names(words("APP"))
+        directory.findContacts(ws).firstOrNull()?.takeIf { it.second >= 0.95 }?.let { (c, conf) ->
+            slots["contact"] = Value(Kind.CONTACT, said, ws, 1.0, contact = c, contactConf = conf, key = c.name)
+            return done(Act.OPEN_CHAT, Haste.PAUSE)
+        }
+        exact = false
+        Vocab.lookup(Kind.PAGE, ws)?.takeIf { ws.size > 1 || low.contains(" settings ") }?.let { set("page", it); return done(Act.SETTINGS_PAGE, Haste.PAUSE) }
+        slots["label"] = Value(Kind.LABEL, said, ws, 1.0)
+        set("soft", "1")
+        return done(Act.TAP, Haste.PAUSE)
+    }
+
+    /** The app a step names, if it is on this phone. */
+    private fun Ctx.app(): Value? {
+        val said = raw("APP") ?: return null
+        val ws = names(words("APP"))
+        val (app, conf) = directory.findApp(ws) ?: return null
+        exact = conf >= 0.97
+        canGrow = p.slot("APP")!!.to == p.to && directory.startsLonger(Speech.words(said).map { it.w }, app.pkg)
+        return Value(Kind.APP, said, ws, conf, app = app, key = app.pkg)
+    }
+
+    private fun names(ws: List<String>): List<String> {
+        var w = ws
+        while (w.size > 1 && w.first() in setOf("the", "my", "a", "an")) w = w.drop(1)
+        while (w.size > 1 && w.last() in setOf("app", "application", "ko", "wala")) w = w.dropLast(1)
+        return w
+    }
+
+    /** "on whatsapp", "in spotify" as one of a fixed set of apps. */
+    private fun Ctx.appKey(kind: Kind): String? {
+        val ws = names(words("APP")).ifEmpty { return null }
+        return Vocab.lookup(kind, ws) ?: directory.findApp(ws)?.first?.let { a -> keyOf(kind, a) }
+    }
+
+    private fun keyOf(kind: Kind, app: AppInfo): String? {
+        val map = when (kind) { Kind.MSGAPP -> ai.nexus.core.exec.Intents.messagingApps; Kind.MUSICAPP -> ai.nexus.core.exec.Intents.musicApps; else -> return null }
+        return map.entries.firstOrNull { app.pkg in it.value }?.key
+    }
+
+    /** A chat app the speaker just opened: "open Telegram and message Rahul …". */
+    private fun Ctx.chatApp(): String? = scene.app?.takeIf { scene.opened }?.let { keyOf(Kind.MSGAPP, it) }
+
+    private fun aiKey(app: AppInfo?): String? = app?.let { a -> ai.nexus.core.exec.Intents.aiApps.entries.firstOrNull { it.value.first == a.pkg }?.key }
+
+    /** Which AI to ask: the one named, the one open, else the first one installed. */
+    private fun Ctx.assistant(): String {
+        val ws = names(words("APP"))
+        if (ws.isNotEmpty()) (Vocab.lookup(Kind.AI, ws) ?: aiKey(directory.findApp(ws)?.first))?.let { return it }
+        return aiKey(scene.app) ?: listOf("claude", "chatgpt", "gemini", "perplexity", "copilot").firstOrNull { directory.installed(ai.nexus.core.exec.Intents.aiApps.getValue(it).first) } ?: "chatgpt"
+    }
+
+    private fun Ctx.play(video: Boolean): Step {
+        if (!free("song", "QUERY", Kind.SONG)) return done(Act.RESUME, Haste.WORD)
+        val named = p.slot("APP") != null
+        val key = appKey(Kind.MUSICAPP)
+        if (named && key == null) {
+            // "Play Friends on Netflix": that app's own search.
+            val a = directory.findApp(names(words("APP")))?.first
+            if (a != null) { slots["query"] = slots.remove("song")!!; slots["app"] = Value(Kind.APP, a.label, emptyList(), 1.0, app = a, key = a.pkg); return done(Act.SEARCH, Haste.PAUSE) }
+        }
+        set("musicapp", key ?: scene.app?.let { keyOf(Kind.MUSICAPP, it) } ?: if (video) "youtube" else null)
+        return done(Act.PLAY, Haste.PAUSE)
+    }
+
+    private fun Ctx.search(): Step {
+        val q = free("query", "QUERY", Kind.QUERY)
+        val ws = names(words("APP"))
+        if (ws.isNotEmpty()) {
+            val a = directory.findApp(ws)
+            val site = Vocab.lookup(Kind.SITE, ws)
+            if (site == "google") return done(Act.GOOGLE, Haste.PAUSE)
+            if (a != null) put("app", Value(Kind.APP, raw("APP")!!, ws, a.second, app = a.first, key = a.first.pkg))
+            else if (site != null) { set("site", site); return done(Act.SITE_SEARCH, Haste.PAUSE) }
+        } else if (scene.opened && scene.app != null) {
+            if (scene.app.pkg == ai.nexus.core.exec.Intents.GOOGLE) return done(Act.GOOGLE, Haste.PAUSE)
+            slots["app"] = Value(Kind.APP, scene.app.label, emptyList(), 1.0, app = scene.app, key = scene.app.pkg)
+        }
+        return done(if (q || slots.containsKey("app")) Act.SEARCH else Act.GOOGLE, Haste.PAUSE)
+    }
+
+    // ---------------------------------------------------------------- people
+
+    private fun Ctx.person() {
+        val said = raw("CONTACT")?.removeSuffix("'s")?.removeSuffix("’s") ?: return
+        var ws = names(plain(said).map { it.removeSuffix("'s") })
+        val at = said.trim()
+        if (at.contains('@') && at.contains('.')) { slots["contact"] = Value(Kind.CONTACT, at, ws, 1.0, contact = ContactInfo(at, email = at), contactConf = 1.0, key = at); return }
+        var found = directory.findContacts(ws)
+        if (found.isEmpty() && ws.size > 1 && ws.last() in setOf("ji", "sir", "bhai", "bhaiya", "didi", "ko")) { ws = ws.dropLast(1); found = directory.findContacts(ws) }
+        val top = found.firstOrNull()
+        exact = exact && top != null && top.second >= 0.93
+        slots["contact"] = if (top != null) Value(Kind.CONTACT, said, ws, 1.0, contact = top.first, contactConf = top.second, key = top.first.name)
+        else Value(Kind.CONTACT, said, ws, 0.5, key = said)
+    }
+
+    // ---------------------------------------------------------------- numbers and times
+
+    private val times = mapOf("once" to 1, "twice" to 2, "thrice" to 3)
+
+    private fun number(ws: List<String>): Double? {
+        val w = ws.map { hindi[it] ?: it }.filter { it !in setOf("times", "time", "baar", "bar", "x", "number", "option", "the", "steps", "step", "pages", "page", "words", "word", "letters", "songs") }
+        times[w.singleOrNull()]?.let { return it.toDouble() }
+        return Numbers.parse(w) ?: Numbers.ordinal(w)?.toDouble()
+    }
+
+    private fun Ctx.count(name: String) { val ws = words("NUM"); number(ws)?.let { put(name, Value(Kind.NUMBER, raw("NUM")!!, ws, 1.0, num = it)) } }
+
+    private fun Ctx.ordinal(name: String) {
+        val ws = words("NUM").filter { it !in setOf("the", "very", "wala", "wale", "wali", "one", "number") }.ifEmpty { words("NUM") }
+        val n = places[ws.joinToString(" ")] ?: Numbers.ordinal(ws) ?: number(ws)?.toInt() ?: 1
+        put(name, Value(Kind.ORDINAL, raw("NUM") ?: "first", ws, 1.0, num = n.toDouble()))
+    }
+
+    private fun Ctx.duration(name: String) {
+        val slot = if (p.slot("DUR") != null) "DUR" else if (p.slot("WHEN") != null) "WHEN" else "NUM"
+        val said = raw(slot) ?: return
+        val ws = time(plain(said)).filter { it != "in" && it != "after" && it != "baad" && it != "mein" }
+        val s = When.duration(ws) ?: return
+        put(name, Value(Kind.DURATION, said, ws, 1.0, seconds = s))
+    }
+
+    private fun Ctx.moment() {
+        val slot = if (p.slot("WHEN") != null) "WHEN" else if (p.slot("DUR") != null) "DUR" else return
+        val said = raw(slot)!!
+        val ws = time(plain(said))
+        val now = world.now()
+        val m = When.moment(ws, now) ?: When.duration(ws)?.let { When.moment(listOf("in") + ws, now) }
+            ?: When.moment(ws.filter { it !in setOf("before", "every", "daily", "after", "lunch", "bed", "later", "sharp", "about") }, now) ?: return
+        put("when", Value(Kind.WHEN, said, ws, 1.0, moment = m))
+    }
+
+    /** Hindi clock words into the ones [When] reads: "sade saat baje" is 7:30, "das minute baad" is in 10 minutes. */
+    private fun time(ws: List<String>): List<String> {
+        val out = ArrayList<String>()
+        var i = 0
+        while (i < ws.size) {
+            val w = ws[i]
+            val h = ws.getOrNull(i + 1)?.let { (hindi[it] ?: it).toIntOrNull() }
+            when {
+                w == "sade" && h != null -> { out += "$h:30"; i++ }
+                w == "sava" && h != null -> { out += "$h:15"; i++ }
+                w == "paune" && h != null -> { out += "${if (h == 1) 12 else h - 1}:45"; i++ }
+                w == "aadhe" || w == "aadha" || w == "adhe" -> { out += listOf("half", "an", "hour"); if (ws.getOrNull(i + 1)?.startsWith("ghant") == true) i++ }
+                w == "dedh" -> { out += listOf("1.5"); }
+                w in setOf("ko", "ke", "ka", "ki", "par", "pe", "tak") -> {}
+                else -> out += hindi[w] ?: w
+            }
+            i++
+        }
+        return out
+    }
+
+    private fun Ctx.level(act: Act, op: String): Step {
+        set("op", op)
+        val ws = words("NUM")
+        percent(ws)?.let { put("pct", Value(Kind.PERCENT, raw("NUM")!!, ws, 1.0, num = it)) } ?: count("n")
+        if (act == Act.VOLUME) words("OPT").takeIf { it.isNotEmpty() }?.let { o -> Vocab.lookup(Kind.STREAM, o)?.let { set("stream", it) } }
+        return done(act, if (op == "set") Haste.WORD else Haste.NOW)
+    }
+
+    // ---------------------------------------------------------------- settings
+
+    private fun settings(ws: List<String>): List<String>? {
+        val w = names(ws).map { it.removeSuffix("'s") }.filter { it !in setOf("phone", "phone's", "your", "its", "all", "ko") || ws.size == 1 }
+        return Vocab.lookupList(Kind.SETTING, w) ?: Vocab.lookupList(Kind.SETTING, w.filter { it != "mode" && it != "the" && it != "setting" && it != "settings" })
+    }
+
+    private fun Ctx.setting(onoff: String): Step {
+        val ws = words("OPT")
+        val keys = settings(ws)
+        set("onoff", onoff)
+        if (keys == null) {
+            // Not a phone setting: a switch on the screen with that name ("turn on backup").
+            Vocab.lookup(Kind.RINGER, ws)?.takeIf { it != "normal" }?.let { fixed.clear(); set("ringer", if (onoff == "off") "normal" else it); return done(Act.RINGER) }
+            exact = false
+            if (raw("OPT") == null) return done(Act.NOTHING, Haste.END)
+            free("label", "OPT", Kind.LABEL)
+            return done(Act.TOGGLE_LABEL, Haste.PAUSE)
+        }
+        slots["setting"] = Value(Kind.SETTING, raw("OPT")!!, ws, 1.0, key = keys.first(), keys = keys)
+        return done(Act.TOGGLE)
+    }
+
+    private fun Ctx.page(): Step {
+        val ws = names(words("OPT")).filter { it !in setOf("settings", "setting", "page", "options", "option", "menu") || it == "options" && low.contains(" developer ") }
+        val key = Vocab.lookup(Kind.PAGE, ws) ?: Vocab.lookup(Kind.PAGE, words("OPT")) ?: Vocab.lookup(Kind.SETTING, ws)?.let { ai.nexus.core.exec.settingPage(it) }
+        if (key != null) { set("page", key); return done(Act.SETTINGS_PAGE, Haste.WORD) }
+        if (ws.isEmpty()) { set("page", "system"); return done(Act.SETTINGS_PAGE, Haste.WORD) }
+        exact = false
+        slots["query"] = Value(Kind.QUERY, raw("OPT")!!, ws, 1.0)
+        directory.findApp(listOf("settings"))?.first?.let { slots["app"] = Value(Kind.APP, it.label, emptyList(), 1.0, app = it, key = it.pkg) }
+        return done(Act.SEARCH, Haste.PAUSE)
+    }
+
+    private fun Ctx.status(): Step {
+        val keys = settings(words("OPT"))
+        when {
+            keys != null -> slots["setting"] = Value(Kind.SETTING, raw("OPT")!!, words("OPT"), 1.0, key = keys.first(), keys = keys)
+            said("volume", "loud", "awaaz") -> set("what", "volume")
+            said("brightness", "bright") -> set("what", "brightness")
+            said("silent", "vibrate", "ringer", "ring", "ringing", "mute", "vibration") -> { set("what", "ringer"); set("ringer", if (said("vibrate", "vibration")) "vibrate" else if (said("silent", "mute")) "silent" else "normal") }
+        }
+        return done(Act.STATUS)
+    }
+
+    private fun Ctx.media(): String = when {
+        said("screenshot", "screenshots", "ss", "screen shot") -> "screenshot"
+        said("video", "videos", "recording", "clip") -> "video"
+        else -> "photo"
+    }
+
+    companion object {
+        /** Words the lookups understand: split names joined ("you tube"), punctuation gone, nothing stripped from the front. */
+        fun plain(s: String): List<String> = Words.merged(s).map { it.w }
+
+        private val article = Regex("^(the|a|an) ", RegexOption.IGNORE_CASE)
+        private val asking = Regex("^(to|that) ", RegexOption.IGNORE_CASE)
+
+        private val hindi = mapOf(
+            "ek" to "1", "do" to "2", "teen" to "3", "char" to "4", "chaar" to "4", "paanch" to "5", "panch" to "5", "chhe" to "6", "che" to "6", "chay" to "6",
+            "saat" to "7", "sat" to "7", "aath" to "8", "ath" to "8", "nau" to "9", "das" to "10", "dus" to "10", "gyarah" to "11", "barah" to "12", "baarah" to "12",
+            "pandrah" to "15", "bees" to "20", "bis" to "20", "tees" to "30", "tis" to "30", "chalis" to "40", "pachas" to "50", "sau" to "100",
+        )
+        private val places = mapOf(
+            "last" to -1, "bottom" to -1, "final" to -1, "aakhri" to -1, "akhri" to -1, "second last" to -2, "top" to 1, "topmost" to 1, "pehla" to 1, "pehle" to 1, "pehli" to 1,
+            "dusra" to 2, "doosra" to 2, "dusre" to 2, "doosre" to 2, "dusri" to 2, "teesra" to 3, "tisra" to 3, "teesre" to 3, "teesri" to 3, "chautha" to 4, "chauthe" to 4,
+        )
+        private val fractions = mapOf("half" to 50.0, "half way" to 50.0, "halfway" to 50.0, "fifty fifty" to 50.0, "aadha" to 50.0, "a quarter" to 25.0, "quarter" to 25.0, "a third" to 33.0, "three quarters" to 75.0, "full" to 100.0)
+
+        fun percent(words: List<String>): Double? {
+            var w = words.map { hindi[it] ?: it }
+            if (w.isEmpty()) return null
+            fractions[w.joinToString(" ")]?.let { return it }
+            if (w.last() in setOf("percent", "%", "pc", "percentage", "pratishat")) w = w.dropLast(1)
+            return Numbers.parse(w)?.takeIf { it in 0.0..100.0 }
+        }
+
+        private val site = Regex("""^(https?://)?(www\.)?[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|in|org|net|co|io|ai|app|dev|me|tv|info|edu|gov|uk|us|xyz|store|shop|online|site|tech)(/\S*)?$""")
+        fun looksUrl(w: String) = site.matches(w) && !w.contains('@')
+    }
+}

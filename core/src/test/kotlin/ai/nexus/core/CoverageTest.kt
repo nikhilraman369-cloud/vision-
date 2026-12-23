@@ -2,11 +2,8 @@ package ai.nexus.core
 
 import ai.nexus.core.command.Act
 import ai.nexus.core.command.Brain
-import ai.nexus.core.exec.ExecSettings
-import ai.nexus.core.exec.Executor
 import ai.nexus.core.exec.Notice
 import ai.nexus.core.exec.Perm
-import ai.nexus.core.exec.Report
 import ai.nexus.core.exec.dictation
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -104,10 +101,10 @@ class CoverageTest {
 
     // ================================================================== flows
 
-    private fun rig(f: FakePhone.() -> Unit = {}): Pair<FakePhone, Executor> {
+    private fun rig(f: FakePhone.() -> Unit = {}): Pair<FakePhone, Rig> {
         val world = FakeWorld()
         val p = FakePhone(world).apply(f)
-        return p to Executor(p, Brain(world), ExecSettings())
+        return p to Rig(p)
     }
 
     private fun why(p: FakePhone, r: Report) = "\n" + r.steps.joinToString("\n") { "${it.command} → ${it.outcome.ok} ${it.outcome.text} / ${it.outcome.detail}" } + "\n--- log\n" + p.log.joinToString("\n")

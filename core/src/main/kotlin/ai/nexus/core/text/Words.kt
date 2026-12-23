@@ -99,6 +99,9 @@ object Words {
         "zara", "jaldi", "yaar", "bhai", "plz", "pls",
     ).map { it.split(' ') }.sortedByDescending { it.size }
 
+    /** The words of [raw] with split names joined ("you tube"), and nothing else changed or dropped. */
+    fun merged(raw: String): List<Tok> = mergePhrases(tokenize(raw))
+
     /** Cleans what was heard into the words commands are matched on. */
     fun normalize(raw: String): List<Tok> {
         var toks = tokenize(raw)

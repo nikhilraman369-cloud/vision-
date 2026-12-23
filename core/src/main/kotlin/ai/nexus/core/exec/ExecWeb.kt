@@ -1,6 +1,7 @@
 package ai.nexus.core.exec
 
 import ai.nexus.core.command.Command
+import ai.nexus.core.screen.ScreenSnapshot
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -72,10 +73,10 @@ internal fun Executor.traffic(cmd: Command): Outcome {
 /** "Search for X": in the app you're in when it has search, else Google. */
 internal fun Executor.search(q: String): Outcome {
     if (q.isBlank()) return Outcome.fail("Search for what?")
-    val fg = phone.foreground()?.takeIf { it != Intents.JARVIS } ?: startApp
+    val fg = here()
     if (fg != null && !phone.isLauncher(fg) && fg != Intents.JARVIS && !Find.isMoneyApp(fg)) {
         Intents.searchIn(fg, q)?.let { if (phone.start(it)) return Outcome.done("Searching $q", appLabel(fg)) }
-        if (!phone.locked() && phone.screen() != null && inAppSearch(q)) return Outcome.done("Searching $q", appLabel(fg))
+        if (!phone.locked() && needScreen() == null && inAppSearch(q)) return Outcome.done("Searching $q", appLabel(fg))
     }
     return google(q)
 }
@@ -94,16 +95,14 @@ internal fun Executor.siteSearch(site: String, q: String): Outcome {
         // "Search on YouTube": open it with the search box ready.
         val pkg = Intents.sitePackages[site]?.takeIf { phone.installed(it) } ?: return Outcome.fail("Search $name for what?")
         if (!phone.openApp(pkg)) return Outcome.fail("Couldn't open $name")
-        waitApp(pkg, 6000)
-        settle(600)
-        phone.screen()?.let { s -> (Find.searchBox(s) ?: Find.searchButton(s))?.let { press(s, it) } }
+        needScreen()?.let { return it }
+        look { Find.searchBox(it) != null || Find.searchButton(it) != null }?.let { s -> press(s, Find.searchBox(s) ?: Find.searchButton(s)!!) }
         return Outcome.done("$name search", "Say \"type …\" to search.")
     }
     Intents.siteSearch(site, q)?.let { if (phone.start(it)) return Outcome.done("Searching $q", name) }
     val pkg = Intents.sitePackages[site]?.takeIf { phone.installed(it) }
     if (pkg != null && phone.openApp(pkg)) {
-        waitApp(pkg, 6000)
-        settle(700)
+        needScreen()?.let { return it }
         if (inAppSearch(q)) return Outcome.done("Searching $q", name)
         return Outcome.done("Opened $name", "Search for $q there.")
     }
@@ -192,17 +191,22 @@ internal fun Executor.define(q: String): Outcome {
     return google("define $word")
 }
 
-internal fun Executor.askAi(ai: String, q: String): Outcome {
+/** Puts [q] to an AI app. While it is still being said ([send] off) the words only appear in the app's box. */
+internal fun Executor.askAi(ai: String, q: String, send: Boolean = true): Outcome {
     val (pkg, web) = Intents.aiApps[ai] ?: ("" to "https://www.google.com/search?q=")
     val name = when (ai) { "chatgpt" -> "ChatGPT"; "meta" -> "Meta AI"; else -> cap(ai) }
-    if (pkg.isNotEmpty() && phone.installed(pkg) && needScreen() == null) {
-        phone.openApp(pkg)
+    if (pkg.isNotEmpty() && phone.installed(pkg)) {
+        if (here() != pkg && !phone.openApp(pkg)) return Outcome.fail("Couldn't open $name")
+        needScreen()?.let { return it }
         val s = waitApp(pkg, 8000) { Find.input(it) != null } ?: return Outcome.done("Opened $name", "Ask: $q")
         val box = Find.input(s)!!
-        phone.click(box)
-        phone.setText(box, q)
-        return if (pressSend(phone.screen())) Outcome.done("Asked $name", q) else Outcome.done("Question typed in $name", "Tap send.")
+        val w = writing.getOrPut(step) { Writing(shown(box)) }
+        if (shown(box) != q && !fill(box, q)) return Outcome.fail("Couldn't type in $name")
+        w.now = q
+        if (!send) return Outcome.done("Typing in $name")
+        return if (pressSend()) Outcome.done("Asked $name", q) else Outcome.done("Question typed in $name", "Tap send.")
     }
+    if (!send) return Outcome.done("")
     return started(Intents.view(web + Intents.encPlus(q)), "Asking $name", q)
 }
 
@@ -210,7 +214,7 @@ internal fun Executor.note(cmd: Command): Outcome {
     val item = cmd.text("item")
     val list = cmd.flag("list")
     val text = cmd.text("text")?.let { dictation(it) } ?: item
-    val notesPkg = installedFirst(listOf(Intents.KEEP)) ?: brain.world.defaultApp("notes")?.takeIf { phone.installed(it) }
+    val notesPkg = installedFirst(listOf(Intents.KEEP)) ?: world.defaultApp("notes")?.takeIf { phone.installed(it) }
     if (text == null) return if (notesPkg != null && phone.openApp(notesPkg)) Outcome.done("Notes open") else Outcome.fail("No notes app")
     val title = if (list) "Shopping list" else text.split(' ').take(5).joinToString(" ")
     val body = if (list) "• $text" else text
@@ -220,12 +224,10 @@ internal fun Executor.note(cmd: Command): Outcome {
     )
     val started = specs.firstOrNull { phone.canStart(it) && phone.start(it) } ?: return Outcome.fail("No notes app", "Install Google Keep to save notes by voice.")
     // Keep and most notes apps save when you leave the editor; some show a Save button.
-    settle(1200)
-    if (needScreen() == null) {
-        if (!pressLabel(listOf("Save", "Done", "✓", "Add", "OK"), 1200) { !it.editable }) {
-            if (phone.screen()?.packageName == (started.pkg ?: notesPkg)) phone.global(Global.BACK)
+    if (!phone.locked() && needScreen() == null) {
+        if (!pressLabel(listOf("Save", "Done", "✓", "Add", "OK"), 900) { !it.editable }) {
+            if (phone.screen()?.packageName == (started.pkg ?: notesPkg)) { phone.global(Global.BACK); still(300) }
         }
-        settle(300)
         backToStart()
     }
     return Outcome.done(if (list) "Added to your shopping list" else "Noted", text)
@@ -236,9 +238,10 @@ internal fun Executor.share(cmd: Command): Outcome {
     safeHere()?.let { return it }
     val app = cmd.key("msgapp")
     val c = if (cmd.value("contact") != null) person(cmd, Executor.Need.WHATSAPP) else null
-    var s = phone.screen()!!
     val shareLabels = listOf("Share", "Share link", "Share video", "Share post", "Share photo", "Share via", "Send to")
-    var btn = Find.byLabels(s, shareLabels) { !it.editable } ?: Find.byIdPart(s, "share")
+    fun button(sc: ScreenSnapshot) = Find.byLabels(sc, shareLabels) { !it.editable } ?: Find.byIdPart(sc, "share")
+    var s = look { button(it) != null } ?: phone.screen()!!
+    var btn = button(s)
     if (btn == null && s.packageName == Intents.CHROME) {
         Find.byLabels(s, listOf("More options", "Customize and control Google Chrome"))?.let { press(s, it); s = waitFor(1500) { Find.byLabels(it, listOf("Share")) != null } ?: s }
         btn = Find.byLabels(s, listOf("Share", "Share…"))
@@ -257,9 +260,10 @@ internal fun Executor.share(cmd: Command): Outcome {
     var row: ai.nexus.core.screen.UiNode? = null
     val r = waitFor(3000) { sc -> resultRow(sc, c.name).also { row = it } != null } ?: return Outcome.done("Pick ${c.name}")
     press(r, row!!)
-    pressSend(null)
-    settle(600)
-    pressSend(null) // the preview screen has its own Send
+    if (!pressSend()) return Outcome.done("Tap send", "${c.name} is picked.")
+    still(700, quiet = 150)
+    pressSend(1200) // the preview screen has its own Send
+    waitFor(1500) { sendable(it) == null }
     backToStart()
     return Outcome.done("Shared with ${c.name}")
 }

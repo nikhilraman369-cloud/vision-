@@ -42,6 +42,9 @@ internal val settingSpecs: Map<String, SettingSpec> = mapOf(
     "haptics" to SettingSpec("Touch vibration", emptyList(), page = "sound", switchLabels = listOf("Touch vibration", "Haptic feedback", "Vibrate on touch", "Touch feedback", "Vibration & haptics")),
 )
 
+/** The settings page a switch lives on ("battery saver" → battery). */
+internal fun settingPage(key: String): String? = settingSpecs[key]?.page
+
 internal fun Executor.toggle(cmd: Command): Outcome {
     val keys = cmd.keys("setting").ifEmpty { return Outcome.fail("Turn what on?") }
     val onoff = cmd.key("onoff") ?: "toggle"
@@ -80,14 +83,15 @@ internal fun Executor.qsToggle(spec: SettingSpec, want: Boolean): Boolean? {
     val raw = Find.stateOf(s, node)
     val cur = raw?.let { if (inverted) !it else it }
     if (cur == want) { closeShade(); return false }
-    press(s, node)
-    settle(700)
     // Some tiles open a panel with the real switch (Pixel's Internet tile, some Bluetooth tiles).
-    phone.screen()?.let { after ->
-        val panelSwitch = after.nodes.firstOrNull { it.checkable && Find.onScreen(after, it) && it.bounds.top > after.screenHeight / 5 && after.ancestors(it).none { a -> a.id == node.id } }
-        if (panelSwitch != null && Find.tile(after, spec.tiles, spec.avoid) == null) {
-            if (panelSwitch.checked != want) press(after, panelSwitch)
-            settle(400)
+    fun panel(after: ScreenSnapshot): UiNode? = if (Find.tile(after, spec.tiles, spec.avoid) != null) null
+        else after.nodes.firstOrNull { it.checkable && Find.onScreen(after, it) && it.bounds.top > after.screenHeight / 5 && after.ancestors(it).none { a -> a.id == node.id } }
+    fun flipped(after: ScreenSnapshot): Boolean = (Find.tile(after, spec.tiles, spec.avoid)?.let { Find.stateOf(after, it) }
+        ?: (if (spec.inverted.isEmpty()) null else Find.tile(after, spec.inverted)?.let { Find.stateOf(after, it) }?.not())) == want
+    press(s, node)
+    waitFor(700) { flipped(it) || panel(it) != null }?.let { after ->
+        panel(after)?.let { sw ->
+            if (sw.checked != want) { press(after, sw); still(400) }
             phone.global(Global.BACK)
         }
     }
@@ -99,7 +103,6 @@ internal fun Executor.qsToggle(spec: SettingSpec, want: Boolean): Boolean? {
 internal fun Executor.qsTap(names: List<String>): Boolean {
     val (s, node, _) = openTile(names, emptyList(), emptyList()) ?: run { phone.global(Global.DISMISS_SHADE); return false }
     press(s, node)
-    settle(500)
     return true
 }
 
@@ -114,7 +117,11 @@ private fun Executor.openTile(names: List<String>, avoid: List<String>, inverted
         return null
     }
     var found: Triple<ScreenSnapshot, UiNode, Boolean>? = null
-    waitFor(1800) { s -> look(s).also { found = it } != null }
+    // Tiles fill in one after another. Once the panel has been at rest for a moment, the tile is on another page.
+    var rest = 0
+    waitFor(1800) { s ->
+        look(s).also { found = it } != null || s.packageName == Executor.SYSTEM_UI && !phone.awaitChange(150) && ++rest >= 2
+    }
     if (found != null) return found
     // More tiles on the next pages.
     for (page in 0 until 4) {
@@ -123,7 +130,7 @@ private fun Executor.openTile(names: List<String>, avoid: List<String>, inverted
         val moved = (pager != null && phone.scroll(pager, true)) ||
             phone.swipe(s.screenWidth * 85 / 100, s.screenHeight * 30 / 100, s.screenWidth * 15 / 100, s.screenHeight * 30 / 100, 250)
         if (!moved) break
-        settle(450)
+        still(450)
         phone.screen()?.let { look(it) }?.let { return it }
     }
     return null
@@ -132,12 +139,11 @@ private fun Executor.openTile(names: List<String>, avoid: List<String>, inverted
 /** The switch on the setting's own page. */
 private fun Executor.pageSwitch(spec: SettingSpec, want: Boolean): Boolean {
     val pages = Intents.settingsPages[spec.page] ?: return false
-    if (!startFirst(pages)) return false
+    if (!startFirst(pages) || needScreen() != null) return false
     val s = waitFor(3500) { sc -> Find.byLabels(sc, spec.switchLabels) != null } ?: return false
     val sw = Find.switchFor(s, spec.switchLabels) ?: return false
     val cur = Find.stateOf(s, sw)
-    if (cur != want) press(s, sw)
-    settle(500)
+    if (cur != want) { press(s, sw); still(500) }
     phone.global(Global.BACK)
     return true
 }
@@ -197,26 +203,24 @@ internal fun Executor.connectBluetooth(label: String, disconnect: Boolean): Outc
     val device = paired.map { it to Find.textScore(Find.norm(label).split(' '), it) }.filter { it.second >= 0.7 }.maxByOrNull { it.second }?.first
         ?: if (generic) paired.firstOrNull { d -> audioWords.any { d.lowercase().contains(it) } } else null
     val name = device ?: label
-    if (phone.settingState("bluetooth") == false && !disconnect) setting("bluetooth", "on").also { settle(1500) }
-    needScreen()?.let { return it }
+    if (phone.settingState("bluetooth") == false && !disconnect) setting("bluetooth", "on").also { until(2500) { phone.settingState("bluetooth") == true } }
     if (!startFirst(Intents.settingsPages["bluetooth"]!!)) return Outcome.fail("Couldn't open Bluetooth")
+    needScreen()?.let { return it }
     var hit: UiNode? = null
     val s = waitFor(5000) { sc -> Find.best(sc, name, 0.75) { !it.editable }.also { hit = it } != null } ?: return Outcome.fail("Couldn't find $name", "Pair it once in Bluetooth settings first.")
     press(s, hit!!)
     if (disconnect) pressLabel(listOf("Disconnect", "OK", "Yes"), 1500)
-    settle(600)
+    backToStart()
     return Outcome.done(if (disconnect) "Disconnecting $name" else "Connecting $name")
 }
 
 internal fun Executor.connectWifi(label: String): Outcome {
-    if (phone.settingState("wifi") == false) setting("wifi", "on").also { settle(1500) }
-    needScreen()?.let { return it }
+    if (phone.settingState("wifi") == false) setting("wifi", "on").also { until(2500) { phone.settingState("wifi") == true } }
     if (!startFirst(listOf(IntentSpec("android.settings.panel.action.WIFI"), Intents.settings("WIFI_SETTINGS")))) return Outcome.fail("Couldn't open Wi-Fi")
+    needScreen()?.let { return it }
     var hit: UiNode? = null
     val s = waitFor(6000) { sc -> Find.best(sc, label, 0.75) { !it.editable }.also { hit = it } != null } ?: return Outcome.fail("Can't see $label", "Is it in range?")
     press(s, hit!!)
-    settle(800)
-    val after = phone.screen()
-    if (after != null && after.nodes.any { it.password && it.editable }) return Outcome.done("Enter the password for $label", "Jarvis never types passwords.")
+    if (waitFor(800) { after -> after.nodes.any { it.password && it.editable } } != null) return Outcome.done("Enter the password for $label", "Jarvis never types passwords.")
     return Outcome.done("Connecting to $label")
 }

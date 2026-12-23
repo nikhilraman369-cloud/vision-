@@ -1,10 +1,10 @@
 package ai.nexus.core.exec
 
 import ai.nexus.core.command.Act
-import ai.nexus.core.command.Brain
 import ai.nexus.core.command.Command
 import ai.nexus.core.command.ContactInfo
-import ai.nexus.core.command.Plan
+import ai.nexus.core.command.Directory
+import ai.nexus.core.command.World
 import ai.nexus.core.screen.ScreenSnapshot
 import ai.nexus.core.screen.UiNode
 import ai.nexus.core.text.Calc
@@ -28,17 +28,9 @@ data class Outcome(
     }
 }
 
-data class Step(val command: Command, val outcome: Outcome)
-
-/** Everything one utterance led to. */
-data class Report(val heard: String, val steps: List<Step>) {
-    val ok: Boolean get() = steps.isNotEmpty() && steps.all { it.outcome.ok }
-    val last: Outcome? get() = steps.lastOrNull()?.outcome
-}
-
 data class ExecSettings(
     /** Seconds to show "Sending… tap to cancel" before messages and calls go out (0 = straight away). */
-    val confirmSeconds: Int = 3,
+    val confirmSeconds: Int = 0,
     /** "whatsapp" or "sms": where "message Rahul …" goes when no app is named. */
     val messagingApp: String = "whatsapp",
     /** Package for "play …" when no app is named; null picks the first music app installed. */
@@ -50,33 +42,103 @@ data class ExecSettings(
 /**
  * Runs understood commands on the phone. One place per [Act]; flows that need the screen look at it, act, and check
  * that it worked. Nothing here talks: results come back as [Outcome]s for the screen and haptics.
+ *
+ * Steps arrive one at a time while the owner is still talking: [begin], then any number of [draft]s and [run]s, and
+ * [idle] whenever nothing is waiting. No step waits for its own effect; the next one that needs the screen does.
  */
-class Executor(val phone: Phone, val brain: Brain, @Volatile var settings: ExecSettings = ExecSettings()) {
-    private var lastPlan: Plan? = null
+class Executor(real: Phone, val world: World, val directory: Directory, @Volatile var settings: ExecSettings = ExecSettings()) {
+    val phone = Motion(real)
+
     private var lastUndo: (() -> Outcome)? = null
 
-    /** The app in front when the current command started: "close this", "search for…", "back to where I was". */
+    /** What this utterance did so far, and what the one before it did ("do that again"). */
+    private var doing = LinkedHashMap<Int, Command>()
+    private var before: List<Command> = emptyList()
+
+    /** The number of the step that is running. */
+    internal var step = 0
+
+    /** The app in front when the owner started talking: "close this", "back to where I was". */
     internal var startApp: String? = null
 
     /** What "show numbers" put on screen, so "tap 5" hits the same thing the user saw. */
     internal var numbered: List<UiNode> = emptyList()
 
-    fun run(heard: String): Report = run(brain.understand(heard))
+    /** What steps are writing right now, so a longer version replaces the shorter one. */
+    internal val writing = HashMap<Int, Writing>()
 
-    fun run(plan: Plan): Report {
-        if (plan.isEmpty) return Report(plan.heard, listOf(Step(Command(Act.ANYTHING, heard = plan.heard), Outcome.fail("Didn't hear anything", "Tap and speak, then tap again."))))
-        val steps = ArrayList<Step>()
+    /** Another step is already waiting behind this one. */
+    @Volatile var waiting: () -> Boolean = { false }
+
+    /** Checks that can wait until nothing else has to be done. */
+    internal val later = ArrayDeque<() -> Unit>()
+    private var idling = false
+
+    /** A step didn't get where it was going, so nothing may be typed or pressed until another one does. */
+    private var lost = false
+
+    /** The owner starts talking. */
+    fun begin() {
+        if (doing.isNotEmpty()) before = doing.values.toList()
+        doing = LinkedHashMap()
+        writing.clear()
+        later.clear()
+        lost = false
+        phone.landed(false)
+        phone.returning = false
         startApp = phone.foreground()
-        for ((i, cmd) in plan.commands.withIndex()) {
-            if (phone.cancelled()) { steps += Step(cmd, Outcome.fail("Stopped")); break }
-            if (i > 0) settle(450)
-            val out = try { execute(cmd) } catch (e: Exception) { Outcome.fail("Couldn't finish that", e.message?.take(120)) }
-            steps += Step(cmd, out)
-            if (out.undo != null) lastUndo = out.undo
-            if (!out.ok) break
+    }
+
+    /**
+     * The owner is still saying this step: open the right place and let the words appear as they come. Nothing is sent,
+     * played or pressed yet; [run] with the same [id] finishes it, [drop] takes it back.
+     */
+    fun draft(id: Int, cmd: Command) {
+        if (lost || phone.locked()) return
+        step = id
+        runCatching {
+            when (cmd.act) {
+                Act.TYPE -> cmd.text("text")?.takeIf { it.isNotBlank() }?.let { write(it) }
+                Act.REPLY -> cmd.text("text")?.takeIf { it.isNotBlank() }?.let { draftReply(it) }
+                Act.MESSAGE -> draftMessage(cmd)
+                Act.ASK_AI -> cmd.text("query")?.takeIf { it.isNotBlank() }?.let { askAi(cmd.key("ai") ?: "chatgpt", it, send = false) }
+                Act.PLAY -> cmd.text("song")?.takeIf { it.isNotBlank() && playsOnYoutube(cmd) }?.let { phone.findVideo(it) }
+                else -> {}
+            }
         }
-        if (plan.commands.none { it.act in setOf(Act.AGAIN, Act.UNDO, Act.CANCEL, Act.HELP) }) lastPlan = plan
-        return Report(plan.heard, steps)
+    }
+
+    /** The step [id] isn't there after all: the words it wrote disappear again. */
+    fun drop(id: Int) {
+        val w = writing.remove(id) ?: return
+        val f = phone.screen()?.let { Find.input(it) } ?: return
+        if (shown(f) == w.now) phone.setText(f, w.before)
+        if (w.opened) backToStart()
+    }
+
+    /** Does one step. The same [id] again is a corrected version of a step that already ran. */
+    fun run(id: Int, cmd: Command): Outcome {
+        step = id
+        if (lost && cmd.act in onTheSpot) return Outcome.fail("Skipped", "The step before it didn't work.")
+        val out = try {
+            if (lost && cmd.act == Act.SEARCH && !cmd.has("app")) google(cmd.text("query") ?: "") else execute(cmd)
+        } catch (e: Exception) { Outcome.fail("Couldn't finish that", e.message?.take(120)) }
+        if (cmd.act in onTheSpot || cmd.act in goesSomewhere) lost = !out.ok
+        writing.remove(id)?.let { if (cmd.act == Act.TYPE) writing[id] = it }
+        if (out.undo != null) lastUndo = out.undo
+        if (cmd.act !in notRepeated) doing[id] = cmd
+        return out
+    }
+
+    /** Nothing is waiting: finish what was put off, and go back to where the owner was if a step took over the screen. */
+    fun idle() {
+        idling = true
+        try { while (later.isNotEmpty() && !waiting()) runCatching { later.removeFirst()() } } finally { idling = false }
+        if (!phone.returning || waiting()) return
+        phone.returning = false
+        val start = startApp ?: return
+        if (start == Intents.JARVIS || start == phone.foreground()) return
+        if (phone.isLauncher(start)) phone.global(Global.HOME) else phone.openApp(start)
     }
 
     fun execute(cmd: Command): Outcome = when (cmd.act) {
@@ -245,6 +307,7 @@ class Executor(val phone: Phone, val brain: Brain, @Volatile var settings: ExecS
         Act.AGAIN -> again()
         Act.UNDO -> undo()
         Act.REFUSE -> Outcome.fail("Money stays with you", "Jarvis never touches payments, banking, passwords or OTPs.")
+        Act.NOTHING -> Outcome.done("")
         Act.ANYTHING -> anything(cmd.text("query") ?: cmd.heard)
     }
 
@@ -252,20 +315,61 @@ class Executor(val phone: Phone, val brain: Brain, @Volatile var settings: ExecS
 
     internal fun cap(s: String) = s.replaceFirstChar { it.uppercase() }
 
-    internal fun settle(ms: Long = 350) = phone.sleep(ms)
-
-    /** Polls the screen until [cond] holds or [ms] pass. */
+    /** The screen as soon as [cond] holds, looking again whenever it changes, for at most [ms]. */
     internal fun waitFor(ms: Long, cond: (ScreenSnapshot) -> Boolean): ScreenSnapshot? {
-        val step = 150L
-        var waited = 0L
+        val end = phone.clock() + ms
         while (true) {
-            if (phone.cancelled()) return null
+            if (stopped()) return null
             val s = phone.screen()
             if (s != null && cond(s)) return s
-            if (waited >= ms) return null
-            phone.sleep(step)
-            waited += step
+            val left = end - phone.clock()
+            if (left <= 0) return null
+            // Some screens change without saying so; look again now and then anyway.
+            phone.awaitChange(minOf(left, 200))
         }
+    }
+
+    /** Like [waitFor], but looks only once when nothing was opened or pressed lately: then the screen is all there is. */
+    internal fun look(atLeast: Long = 0, cond: (ScreenSnapshot) -> Boolean): ScreenSnapshot? =
+        waitFor(maxOf(atLeast, phone.movedAt + FILLING - phone.clock()), cond)
+
+    /** Waits until the last press shows and the screen is at rest again, at most [ms]. */
+    internal fun still(ms: Long, quiet: Long = 70) {
+        val end = phone.clock() + ms
+        var more = phone.awaitChange(ms)
+        while (more && !stopped()) {
+            val left = end - phone.clock()
+            more = left > 0 && phone.awaitChange(minOf(quiet, left))
+        }
+    }
+
+    /** The owner cancelled, or this is only a check for spare time and a real step came in. */
+    internal fun stopped(): Boolean = phone.cancelled() || idling && waiting()
+
+    /** Polls something that isn't on screen (the player, a radio) until it is so. */
+    internal fun until(ms: Long, cond: () -> Boolean): Boolean {
+        val end = phone.clock() + ms
+        while (!cond()) {
+            if (stopped() || phone.clock() >= end) return false
+            phone.sleep(40)
+        }
+        return true
+    }
+
+    /** Lets whatever was just opened or pressed arrive; at once when nothing is on its way. The app that never came, if any. */
+    private fun land(): String? {
+        val c = phone.coming
+        val from = phone.clock()
+        var here = false
+        if (c != null && c.pkg != c.from) {
+            here = waitFor(if (c.pkg == null) 1500 else 6000) { s ->
+                if (s.packageName == c.pkg) true
+                // Links open whichever app Android picks, and a few apps hand over to another one.
+                else s.packageName != c.from && !phone.isLauncher(s.packageName) && s.packageName != SYSTEM_UI && (c.pkg == null || phone.clock() - from > 1500)
+            } != null
+        } else if (phone.stirred || c != null) still(if (c != null) 1200 else 450)
+        phone.landed(here)
+        return c?.pkg?.takeIf { it != c.from && !here }
     }
 
     internal fun waitApp(pkg: String, ms: Long = 6000, also: (ScreenSnapshot) -> Boolean = { true }): ScreenSnapshot? =
@@ -274,8 +378,15 @@ class Executor(val phone: Phone, val brain: Brain, @Volatile var settings: ExecS
     /** Null when the screen can be used; otherwise why not. Unlocks first when the phone allows it. */
     internal fun needScreen(): Outcome? {
         if (phone.locked() && !phone.unlock()) return Outcome.fail("Unlock your phone first", "Tip: Smart Lock with your earbuds keeps it unlocked in your pocket.")
+        land()?.let { return Outcome.fail("${appLabel(it)} didn't open") }
         if (phone.screen() == null) return Outcome.fail("Jarvis can't see the screen", "Turn on Jarvis in Settings → Accessibility.")
         return null
+    }
+
+    /** The app the owner means by "here": the one on its way, else the one in front, else where they started. */
+    internal fun here(): String? {
+        val pkg = phone.coming?.pkg ?: phone.foreground()
+        return if (pkg == null || pkg == Intents.JARVIS) startApp else pkg
     }
 
     /** Null when Jarvis may touch the app in front; refuses inside banking and payment apps. */
@@ -306,28 +417,26 @@ class Executor(val phone: Phone, val brain: Brain, @Volatile var settings: ExecS
 
     internal fun globalDone(g: Global, text: String): Outcome = if (phone.global(g)) Outcome.done(text) else Outcome.fail("Couldn't do that", "Turn on Jarvis in Settings → Accessibility.")
 
-    /** Goes back to the app the user was in before a flow took over the screen. */
-    internal fun backToStart() {
-        if (!settings.returnAfterSend) return
-        val start = startApp ?: return
-        if (start == Intents.JARVIS || start == phone.foreground()) return
-        if (phone.isLauncher(start)) phone.global(Global.HOME) else phone.openApp(start)
-    }
+    /** Once nothing else is waiting, go back to the app the owner was in before this took over the screen. */
+    internal fun backToStart() { phone.returning = settings.returnAfterSend }
 
     internal fun installedFirst(pkgs: List<String>): String? = pkgs.firstOrNull { phone.installed(it) }
 
-    internal fun appLabel(pkg: String): String = brain.directory.app(pkg)?.label ?: pkg.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+    internal fun appLabel(pkg: String): String = directory.app(pkg)?.label ?: pkg.substringAfterLast('.').replaceFirstChar { it.uppercase() }
 
     // ---------------------------------------------------------------- people
 
     enum class Need { CALL, SMS, WHATSAPP, EMAIL, ANY }
 
-    /** The person a command names, settling ties between namesakes by how often you talk to them, then by asking. */
-    internal fun person(cmd: Command, need: Need): ContactInfo? {
+    /**
+     * The person a command names, settling ties between namesakes by how often you talk to them, then by asking.
+     * With [ask] off, a tie that would need a question gives nobody.
+     */
+    internal fun person(cmd: Command, need: Need, ask: Boolean = true): ContactInfo? {
         val v = cmd.value("contact") ?: return null
         val best = v.contact ?: return ContactInfo(v.raw)
         if (v.words.isEmpty()) return best
-        val all = brain.directory.findContacts(v.words)
+        val all = directory.findContacts(v.words)
         val top = all.firstOrNull()?.second ?: return best
         var ties = all.filter { it.second >= top - 0.02 }.map { it.first }
         if (ties.size <= 1) return best
@@ -345,19 +454,19 @@ class Executor(val phone: Phone, val brain: Brain, @Volatile var settings: ExecS
         ties.firstOrNull { it.starred }?.takeIf { s -> ties.count { it.starred } == 1 }?.let { return it }
         val scored = ties.map { it to phone.affinity(it.numbers) }.sortedByDescending { it.second }
         if (scored[0].second > 0 && scored[0].second >= 2 * scored.getOrNull(1)?.second.let { it ?: 0 }) return scored[0].first
+        if (!ask) return null
         val pick = phone.choose("Which ${v.raw}?", ties.map { it.name }.take(4))
         return ties.getOrNull(pick ?: 0) ?: best
     }
 
-    internal fun firstName(c: ContactInfo) = c.name
-
     // ================================================================== meta
 
     private fun again(): Outcome {
-        val p = lastPlan ?: return Outcome.fail("Nothing to repeat yet")
-        val r = run(p)
-        lastPlan = p
-        return r.last ?: Outcome.fail("Nothing to repeat yet")
+        val what = doing.values.toList().ifEmpty { before }
+        if (what.isEmpty()) return Outcome.fail("Nothing to repeat yet")
+        var last = Outcome.done("")
+        for (c in what) { last = execute(c); if (!last.ok) break }
+        return last
     }
 
     private fun undo(): Outcome {
@@ -392,8 +501,8 @@ class Executor(val phone: Phone, val brain: Brain, @Volatile var settings: ExecS
     }
 
     /**
-     * Nothing in the phrasebook fit. Never shrug: tap it if it's on screen, open it if it's an app or a settings page,
-     * otherwise search it.
+     * Nothing else fits. Never shrug: tap it if it's on screen, open it if it's an app or a settings page, otherwise
+     * search it.
      */
     private fun anything(q: String): Outcome {
         val query = q.trim()
@@ -405,10 +514,28 @@ class Executor(val phone: Phone, val brain: Brain, @Volatile var settings: ExecS
             }
         }
         val words = ai.nexus.core.text.Words.normalize(query).map { it.w }
-        brain.directory.findApp(words)?.let { (app, conf) ->
+        directory.findApp(words)?.let { (app, conf) ->
             if (conf >= 0.75 && phone.openApp(app.pkg)) return Outcome.done("Opened ${app.label}")
         }
         ai.nexus.core.command.Vocab.lookup(ai.nexus.core.command.Kind.PAGE, words)?.let { page -> return settingsPage(page) }
         return google(query)
+    }
+
+    internal companion object {
+        /** How long an app may take to fill its screen after it was opened or something in it was pressed. */
+        const val FILLING = 3000L
+        const val SYSTEM_UI = "com.android.systemui"
+        private val notRepeated = setOf(Act.AGAIN, Act.UNDO, Act.CANCEL, Act.HELP, Act.NOTHING)
+
+        /** These work on whatever is in front, so they must not run when the step before them didn't get there. */
+        private val onTheSpot = setOf(
+            Act.TYPE, Act.SEND_NOW, Act.ENTER, Act.TAP, Act.TAP_NTH, Act.TAP_NUMBER, Act.LONG_PRESS, Act.DOUBLE_TAP, Act.SCROLL, Act.SCROLL_EDGE, Act.SWIPE,
+            Act.CLEAR_TEXT, Act.DELETE_WORD, Act.SELECT_ALL, Act.COPY, Act.PASTE, Act.CUT, Act.COMMENT, Act.BUTTON, Act.NEXT_ITEM, Act.PREV_ITEM,
+            Act.TOGGLE_LABEL, Act.SHARE, Act.REFRESH, Act.ZOOM,
+        )
+        private val goesSomewhere = setOf(
+            Act.OPEN_APP, Act.OPEN_CHAT, Act.OPEN_URL, Act.OPEN_NOTICE, Act.SEARCH, Act.SITE_SEARCH, Act.GOOGLE, Act.ASK_AI, Act.STORE, Act.SETTINGS_PAGE,
+            Act.HOME, Act.LAST_APP, Act.PHOTOS, Act.LAST_PHOTO, Act.MESSAGE, Act.PLAY,
+        )
     }
 }

@@ -110,6 +110,19 @@ class Directory(private val world: World) {
     fun allApps(): List<AppInfo> { ensure(); return apps.map { it.app } }
     fun allContacts(): List<ContactInfo> { ensure(); return contacts.map { it.contact } }
 
+    /** Another installed app's name starts with [said] and goes on: "youtube" could still become "YouTube Music". */
+    fun startsLonger(said: List<String>, pkg: String): Boolean = longer(said) { it != pkg }
+
+    /** Some installed app's name starts with [said], or is it. */
+    fun startsWith(said: List<String>): Boolean { ensure(); return apps.any { it.words == said } || longer(said) { true } }
+
+    private fun longer(said: List<String>, which: (String) -> Boolean): Boolean {
+        ensure()
+        val phrase = said.joinToString(" ")
+        if (apps.any { which(it.app.pkg) && it.words.size > said.size && it.words.subList(0, said.size) == said }) return true
+        return AppAliases.byAlias.any { (name, pkgs) -> name.startsWith("$phrase ") && pkgs.any { which(it) && it in byPkg } }
+    }
+
     private val notNames = setOf(
         "the", "a", "an", "my", "this", "that", "it", "me", "him", "her", "them", "us", "you", "your", "his", "their", "our",
         "on", "to", "and", "for", "with", "saying", "say", "that", "is", "are", "app", "please", "now", "then", "everyone",

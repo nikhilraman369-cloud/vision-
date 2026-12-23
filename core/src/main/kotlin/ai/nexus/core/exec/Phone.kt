@@ -17,6 +17,12 @@ data class IntentSpec(
     val extras: Map<String, Any> = emptyMap(),
     val categories: List<String> = emptyList(),
 ) {
+    /** The app this opens, when it says so itself. */
+    val target: String? get() = pkg ?: component?.substringBefore('/')
+
+    /** Done by a clock app without showing anything. */
+    val unseen: Boolean get() = extras[Intents.EXTRA_SKIP_UI] == true
+
     override fun toString(): String = buildString {
         append(action?.substringAfterLast('.') ?: "VIEW?")
         data?.let { append(' ').append(it) }
@@ -70,6 +76,10 @@ enum class Perm { CALL, SMS, CALENDAR, LOCATION, CONTACTS, MEDIA_FILES, WRITE_SE
 interface Phone {
     // ---------------------------------------------------------------- what is going on
     fun now(): LocalDateTime
+    /** Milliseconds on a clock that only moves forward. */
+    fun clock(): Long
+    /** Waits until anything on screen changes, at most [ms]; true when it did. A change since the last call counts at once. */
+    fun awaitChange(ms: Long): Boolean
     /** The screen as accessibility sees it, without Jarvis's own overlay. Null when that is off or unavailable. */
     fun screen(): ScreenSnapshot?
     fun foreground(): String?
@@ -123,7 +133,8 @@ interface Phone {
     fun endCall(): Boolean
     fun speakerphone(on: Boolean): Boolean
     fun micMute(mute: Boolean): Boolean
-    fun lastCallNumber(incoming: Boolean): String?
+    /** The last number that called you (or that you called), only if that was at most [within] milliseconds ago. */
+    fun lastCallNumber(incoming: Boolean, within: Long = Long.MAX_VALUE): String?
     /** Starts a WhatsApp voice or video call through the contact's WhatsApp entry in Contacts. */
     fun whatsappCall(name: String, numbers: List<String>, video: Boolean): Boolean
     /** How much you talk to these numbers (calls in the log): used to choose between two people with the same name. */
@@ -150,7 +161,10 @@ interface Phone {
     fun mute(stream: String, mute: Boolean): Boolean
     fun ringer(): String
     fun setRinger(mode: String): Boolean
+    /** The best video for [query]; at once when [findVideo] already looked it up. */
     fun youtubeVideoId(query: String): String?
+    /** Starts looking [query] up in the background, while it is still being said. */
+    fun findVideo(query: String)
 
     // ---------------------------------------------------------------- settings
     /** True/false when the phone can tell, null when it can't (hotspot, data on some phones). */

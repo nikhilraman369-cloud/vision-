@@ -1,0 +1,372 @@
+package ai.nexus.core.mind
+
+import ai.nexus.core.command.Act
+import ai.nexus.core.command.Command
+import ai.nexus.core.command.Value
+
+/** What the phone should do about one step. [id] stays the same from the first draft to the end. */
+sealed interface Order {
+    val id: Int
+
+    /** Do it now. */
+    data class Run(override val id: Int, val command: Command) : Order
+
+    /** Get it ready without finishing it: open the chat, put the words in the box as they are spoken. */
+    data class Draft(override val id: Int, val command: Command) : Order
+
+    /** The speaker took it back: undo what a draft put on screen. */
+    data class Drop(override val id: Int) : Order
+}
+
+/** A stretch of the transcript for the card: which step it belongs to and whether that step has run. */
+data class Marked(val start: Int, val end: Int, val id: Int?, val ran: Boolean, val command: Command)
+
+/**
+ * Acts while you are still talking. Every new bit of transcript is read as a whole, and each step runs as soon as it is
+ * certain: opening an app the moment its name is heard, a song after a breath, a message only once you are clearly done
+ * with it. Steps always run in the order they were said, and what has run never runs again when the recogniser
+ * rewrites an earlier word.
+ *
+ * Times are handed in, so tests can replay speech exactly.
+ */
+class Live(
+    private val mind: Mind,
+    private val meaning: Meaning,
+    private val scene: Scene,
+    /** Silence that ends listening; a message goes out no earlier than this. */
+    private val pauseMs: Long = 3000,
+) {
+    /** A step that ran (or is being prepared): which words of the transcript it is, and whether more words could belong to it. */
+    private class Did(val id: Int, var command: Command, var at: Set<Int>, var words: List<String>, var open: Boolean) {
+        val from: Int get() = at.min()
+        val to: Int get() = at.max() + 1
+    }
+
+    private var words: List<String> = emptyList()
+    private var reading: Reading? = null
+    private var steps: List<Step> = emptyList()
+    private var changedAt = 0L
+    private var ended = false
+    private val did = ArrayList<Did>()
+    /** The step being prepared: its order number, the words it covers, and what was last asked for. */
+    private var draft: Did? = null
+    private var nextId = 1
+
+    /** Since when the voice has been silent, when the phone reports loudness. */
+    private var quietSince: Long? = null
+
+    /** When [tick] should be called next if nothing new is heard; null when nothing is waiting. */
+    var wakeAt: Long? = null
+        private set
+
+    /** When listening is over: nobody has spoken for the chosen pause. Null while nothing was said yet. */
+    val endAt: Long? get() = if (words.isEmpty()) null else changedAt + pauseMs
+
+    val transcript: String get() = reading?.text ?: ""
+    /** Nothing said is left undone. */
+    val settled: Boolean get() = steps.indices.all { i -> steps[i].command.act == Act.NOTHING || match(i) != null }
+    val ran: Int get() = did.size
+
+    /** A new transcript (everything said so far). [pausedMs]: silence already behind it, when the recogniser says a sentence ended. */
+    fun heard(text: String, now: Long, pausedMs: Long = 0): List<Order> {
+        val r = mind.read(text)
+        val w = r.words.map { it.w }
+        if (w != words) {
+            val map = align(words, w)
+            for (d in did) d.at = d.at.mapNotNullTo(HashSet()) { map.getOrNull(it)?.takeIf { j -> j >= 0 } }
+            draft?.let { d -> d.at = d.at.mapNotNullTo(HashSet()) { map.getOrNull(it)?.takeIf { j -> j >= 0 } } }
+            words = w
+            changedAt = now
+        }
+        if (pausedMs > 0) quietSince = minOf(quietSince ?: now, now - pausedMs)
+        val rest = rest(r)
+        reading = rest
+        val before = if (rest === r) emptyList() else did.filter { it.at.isNotEmpty() && it.to <= settledTo }
+        steps = meaning.steps(rest, before.fold(scene) { sc, d -> meaning.after(sc, d.command) })
+        return advance(now)
+    }
+
+    /** Words before this one belong to steps that ran and are read no more. */
+    private var settledTo = 0
+
+    /**
+     * "open WhatsApp open YouTube": once WhatsApp is open, "open YouTube" is a command of its own. When the reading of
+     * the whole sentence glues new words onto a step that already ran, the new words are read by themselves, and count
+     * as the next step if they make sense that way.
+     */
+    private fun rest(r: Reading): Reading {
+        settledTo = 0
+        val d = did.lastOrNull { it.at.isNotEmpty() } ?: return r
+        val end = d.to
+        if (end >= r.words.size) return r
+        r.parts.firstOrNull { it.from < end && it.to > end } ?: return r
+        val next = r.words[end].w
+        if (d.open && next !in links) return r
+        if (meaning.goesOn(d.command, next)) return r
+        // "shut Spotify … down": more words, same thing.
+        val merged = r.parts.indexOfFirst { it.from < end && it.to > end }
+        if (sign(meaning.steps(r, scene)[merged].command) == sign(d.command)) return r
+        val tail = mind.read(r.text.substring(r.words[end].start))
+        val first = tail.parts.firstOrNull() ?: return r
+        if (first.intent == "none" || first.sure < 0.75f || first.more > 0.5f) return r
+        settledTo = end
+        return Reading(r.text, r.words, tail.parts.map { p ->
+            p.copy(slots = p.slots.map { it.copy(from = it.from + end, to = it.to + end) }, from = p.from + end, to = p.to + end)
+        })
+    }
+
+    /** Time has passed and nothing new was heard. */
+    fun tick(now: Long): List<Order> = advance(now)
+
+    /** The voice went silent at [since], or is speaking (null). */
+    fun voice(since: Long?, now: Long): List<Order> {
+        if (since == quietSince) return emptyList()
+        quietSince = since
+        return if (since == null) emptyList() else advance(now)
+    }
+
+    /** Listening is over: everything that is left runs, in order. */
+    fun finish(now: Long, text: String? = null): List<Order> {
+        ended = true
+        return if (text != null) heard(text, now) else advance(now)
+    }
+
+    /** The transcript cut into steps, for the card. */
+    fun view(): List<Marked> {
+        val r = reading ?: return emptyList()
+        val done = did.filter { it.at.isNotEmpty() && it.to <= settledTo }.map { d -> Marked(r.words[d.from].start, r.words[d.to - 1].end, d.id, true, d.command) }
+        return done + steps.mapIndexedNotNull { i, s ->
+            if (s.command.act == Act.NOTHING) return@mapIndexedNotNull null
+            val d = match(i)
+            Marked(r.words[s.part.from].start, r.words[s.part.to - 1].end, d?.id ?: draft?.id?.takeIf { firstOpen() == i }, d != null, s.command)
+        }
+    }
+
+    // ---------------------------------------------------------------- deciding
+
+    private fun range(s: Step) = s.part.from until s.part.to
+
+    /** The finished step that these words belong to. */
+    private fun match(i: Int): Did? {
+        val r = range(steps[i])
+        return did.filter { d -> d.at.any { it in r } }.maxByOrNull { d -> d.at.count { it in r } }
+    }
+
+    private fun firstOpen(): Int = steps.indices.firstOrNull { steps[it].command.act != Act.NOTHING && match(it) == null } ?: -1
+
+    private fun advance(now: Long): List<Order> {
+        val out = ArrayList<Order>()
+        wakeAt = null
+        val r = reading ?: return out
+        val callOff = steps.indexOfLast { it.command.act == Act.CANCEL && it.part.sure >= 0.6f && it.part.more < 0.5f }
+        for ((i, s) in steps.withIndex()) {
+            val d = match(i)
+            if (d != null) { redo(d, i, s, now)?.let { out += it }; continue }
+            if (s.command.act == Act.NOTHING) continue
+            // "… no, cancel": whatever was still waiting is forgotten.
+            if (i < callOff || takenBack(r, i)) { remember(newId(s, out), i, s); continue }
+            if (sameAgain(r, i, s)) { did += did.last().let { Did(it.id, it.command, range(s).toHashSet(), range(s).map { k -> words[k] }, open = false) }; continue }
+            val at = readyAt(i, s)
+            if (now < at) {
+                wakeAt = at
+                prepare(i, s, out)
+                return out
+            }
+            val id = newId(s, out)
+            out += Order.Run(id, s.command)
+            remember(id, i, s)
+        }
+        // Nothing is waiting: a draft whose words turned into something else is taken back.
+        draft?.let { out += Order.Drop(it.id); draft = null }
+        return out
+    }
+
+    /** The draft's number when this step is what was being prepared, else a new one. */
+    private fun newId(s: Step, out: MutableList<Order>): Int {
+        val d = draft ?: return nextId++
+        draft = null
+        if (d.command.act == s.command.act && d.at.any { it in range(s) }) return d.id
+        out += Order.Drop(d.id)
+        return nextId++
+    }
+
+    private fun remember(id: Int, i: Int, s: Step) {
+        val r = range(steps[i])
+        did += Did(id, s.command, r.toHashSet(), r.map { words[it] }, open = s.haste >= Haste.PAUSE)
+    }
+
+    /** "I can't hear anything … make it louder" asks once, in two ways. "Volume up, volume up" asks twice. */
+    private fun sameAgain(r: Reading, i: Int, s: Step): Boolean {
+        val d = did.lastOrNull()?.takeIf { it.at.isNotEmpty() } ?: return false
+        if (s.command.act in repeats || sign(d.command) != sign(s.command) || s.part.from < d.to) return false
+        if ((d.to until s.part.from).any { words[it] in links }) return false
+        return range(s).none { words[it] in again || words[it].length > 3 && words[it] in d.words }
+    }
+
+    /** "message Rahul … no wait, message Priya": the first one is dropped if it hasn't gone out. */
+    private fun takenBack(r: Reading, i: Int): Boolean {
+        val next = steps.getOrNull(i + 1) ?: return false
+        if (steps[i].haste < Haste.PAUSE) return false
+        val between = (steps[i].part.to until next.part.from).map { r.words[it].w }
+        return between.any { it in regret } || between.joinToString(" ").contains("i mean")
+    }
+
+    /** The moment this step may run if nothing more is said. */
+    private fun readyAt(i: Int, s: Step): Long {
+        if (ended) return Long.MIN_VALUE
+        val next = steps.getOrNull(i + 1)
+        // Something that isn't part of it was said after it: "open WhatsApp and".
+        val over = s.part.to < words.size
+        val begun = next != null && next.part.more < 0.4f && next.part.sure >= 0.6f
+        val linked = next != null && (s.part.to until next.part.from).any { words[it] in links }
+        val unsure = s.part.more > 0.5f || s.part.sure < 0.5f
+        val quiet = when (s.haste) {
+            Haste.NOW -> when {
+                over && !unsure || begun -> Quiet.NONE
+                unsure -> Quiet.PAUSE
+                s.canGrow || s.part.more > 0.06f || s.part.sure < 0.8f || s.part.to - s.part.from == 1 -> Quiet.BREATH
+                else -> Quiet.NONE
+            }
+            Haste.WORD -> if (over && !unsure || begun) Quiet.NONE else if (unsure) Quiet.PAUSE else Quiet.BREATH
+            Haste.PAUSE -> if (begun || linked) Quiet.NONE else if (unsure) Quiet.LONG else if (over) Quiet.BREATH else Quiet.PAUSE
+            Haste.LONG -> if (begun || linked) Quiet.NONE else if (unsure) Quiet.END else Quiet.LONG
+            Haste.END -> if (begun && next!!.exact && next.part.sure >= 0.8f) Quiet.NONE else Quiet.END
+        }
+        if (quiet == Quiet.NONE) return Long.MIN_VALUE
+        if (quiet == Quiet.END) return changedAt + pauseMs
+        val byWords = changedAt + minOf(quiet.words, pauseMs)
+        val byVoice = quietSince?.let { maxOf(changedAt, it + minOf(quiet.voice, pauseMs)) } ?: return byWords
+        return minOf(byWords, byVoice)
+    }
+
+    /**
+     * How long it must be quiet before a step runs, in milliseconds: since the [voice] fell silent, or since the last
+     * new [words] when the phone gives no loudness or the room is too loud to tell.
+     */
+    private enum class Quiet(val voice: Long, val words: Long) { NONE(0, 0), BREATH(260, 480), PAUSE(650, 900), LONG(1300, 1600), END(0, 0) }
+
+    // ---------------------------------------------------------------- after it ran
+
+    /**
+     * A step that already ran reads differently now ("open YouTube" became "open YouTube Music"): run the new meaning if
+     * the words really changed, nothing ran after it, and doing it twice does no harm.
+     */
+    private fun redo(d: Did, i: Int, s: Step, now: Long): Order? {
+        val w = range(s).map { words[it] }
+        if (w == d.words) return null
+        if (sign(s.command) == sign(d.command)) { d.at = range(s).toHashSet(); d.words = w; return null }
+        if (did.last() !== d || d.command.act !in harmless || s.command.act == Act.NOTHING) return null
+        if (now < readyAt(i, s)) { wakeAt = readyAt(i, s); return null }
+        val c = rest(d.command, s.command)
+        d.command = s.command; d.at = range(s).toHashSet(); d.words = w
+        return c?.let { Order.Run(d.id, it) }
+    }
+
+    /** What is left to do: "scroll down" already scrolled once when it turns out to be "scroll down three times". */
+    private fun rest(old: Command, new: Command): Command? {
+        if (old.act != new.act) return new
+        fun less(slot: String, by: Double): Command? {
+            val v: Value = new.value(slot) ?: return new
+            val left = (v.num ?: return new) - by
+            return if (left < 1) null else new.copy(slots = new.slots + (slot to v.copy(num = left)))
+        }
+        return when (new.act) {
+            Act.BACK, Act.SCROLL, Act.SWIPE, Act.DELETE_WORD -> if (old.key("dir") != new.key("dir")) new else less("n", old.num("n") ?: 1.0)
+            Act.VOLUME -> if (old.text("op") == new.text("op") && new.text("op") in setOf("up", "down") && old.value("pct") == null) less("pct", 10.0) else new
+            Act.BRIGHTNESS -> if (old.text("op") == new.text("op") && new.text("op") in setOf("up", "down") && old.value("pct") == null) less("pct", 15.0) else new
+            else -> new
+        }
+    }
+
+    // ---------------------------------------------------------------- getting ready
+
+    private fun prepare(i: Int, s: Step, out: MutableList<Order>) {
+        val d = draft
+        val same = d != null && d.command.act == s.command.act && d.at.any { it in range(s) }
+        if (!draftable(s)) { if (d != null && !same) { out += Order.Drop(d.id); draft = null }; return }
+        if (d != null && same) {
+            if (sign(d.command) == sign(s.command)) return
+            d.command = s.command; d.at = range(s).toHashSet()
+            out += Order.Draft(d.id, s.command)
+            return
+        }
+        if (d != null) out += Order.Drop(d.id)
+        val id = nextId++
+        draft = Did(id, s.command, range(steps[i]).toHashSet(), emptyList(), open = true)
+        out += Order.Draft(id, s.command)
+    }
+
+    private fun draftable(s: Step): Boolean {
+        val c = s.command
+        if (s.part.sure < 0.75f) return false
+        return when (c.act) {
+            Act.TYPE -> !c.text("text").isNullOrBlank()
+            Act.REPLY -> !c.text("text").isNullOrBlank()
+            // The chat opens once it is certain whose it is: a word after the name was heard.
+            Act.MESSAGE -> s.exact && c.value("text")?.words.orEmpty().isNotEmpty()
+            Act.ASK_AI -> c.value("query")?.words.orEmpty().size >= 2
+            Act.PLAY -> !c.text("song").isNullOrBlank()
+            else -> false
+        }
+    }
+
+    companion object {
+        /** Words that start the next step. */
+        private val links = setOf("and", "then", "after", "next", "also", "aur", "phir", "fir", "uske", "or", "followed", "finally", "lastly", "plus")
+
+        private val again = setOf("again", "more", "once", "another", "aur", "phir", "next")
+
+        /** Saying these in different words still means doing them again. */
+        private val repeats = setOf(Act.SCROLL, Act.SWIPE, Act.BACK, Act.NEXT, Act.PREVIOUS, Act.NEXT_ITEM, Act.PREV_ITEM, Act.NEXT_TRACK, Act.PREV_TRACK, Act.TAP, Act.TAP_NTH, Act.TAP_NUMBER, Act.ENTER, Act.DELETE_WORD, Act.SEEK_FWD, Act.SEEK_BACK, Act.ZOOM, Act.TYPE)
+
+        private val regret = setOf("no", "wait", "sorry", "actually", "nahi", "nahin", "ruko", "oops", "instead", "scratch")
+
+        /** Doing one of these again with the corrected words is what the speaker wants. */
+        private val harmless = setOf(
+            Act.OPEN_APP, Act.HOME, Act.BACK, Act.RECENTS, Act.LAST_APP, Act.NOTIFICATIONS, Act.QUICK_SETTINGS, Act.CLOSE_PANEL,
+            Act.SCROLL, Act.SCROLL_EDGE, Act.SWIPE, Act.TAP, Act.TYPE, Act.DELETE_WORD, Act.ZOOM, Act.SHOW_NUMBERS, Act.HIDE_NUMBERS,
+            Act.PLAY, Act.RESUME, Act.PAUSE, Act.VOLUME, Act.MUTE, Act.UNMUTE, Act.TOGGLE, Act.RINGER, Act.BRIGHTNESS, Act.SCREEN_TIMEOUT,
+            Act.SETTINGS_PAGE, Act.ROTATE, Act.SHOW_ALARMS, Act.SHOW_TIMERS, Act.CALENDAR, Act.NAVIGATE, Act.MAP_SEARCH, Act.NEARBY,
+            Act.WHERE_AM_I, Act.CAB, Act.TRAFFIC, Act.SEARCH, Act.GOOGLE, Act.SITE_SEARCH, Act.OPEN_URL, Act.TRANSLATE, Act.CALC,
+            Act.WEATHER, Act.NEWS, Act.DEFINE, Act.OPEN_CHAT, Act.SHOW_MESSAGES, Act.PHOTOS, Act.LAST_PHOTO, Act.DOWNLOADS, Act.SHOW_NOTES,
+            Act.TIME, Act.DATE, Act.BATTERY, Act.STATUS, Act.STORAGE, Act.DIALER, Act.CALL_LOG, Act.STORE, Act.APP_INFO, Act.SELFIE, Act.PHOTO,
+        )
+
+        /** Two commands with the same signature do the same thing. */
+        fun sign(c: Command): String = c.act.name + c.slots.map { (k, v) ->
+            if (k == "n" && v.num == 1.0) "" else k + "=" + (v.app?.pkg ?: v.contact?.name ?: v.keys.takeIf { it.isNotEmpty() }?.joinToString("+") ?: v.key ?: v.num ?: v.seconds ?: v.moment?.at ?: v.raw.trim().lowercase())
+        }.filter { it.isNotEmpty() }.sorted() + c.fixed.toSortedMap()
+
+        /** Where each old word went in the new transcript (-1 if it is gone), so finished steps keep their place. */
+        fun align(old: List<String>, new: List<String>): IntArray {
+            val map = IntArray(old.size) { -1 }
+            var a = 0
+            while (a < old.size && a < new.size && old[a] == new[a]) { map[a] = a; a++ }
+            var eo = old.size
+            var en = new.size
+            while (eo > a && en > a && old[eo - 1] == new[en - 1]) { eo--; en--; map[eo] = en }
+            val n = eo - a
+            val m = en - a
+            if (n == 0 || m == 0) return map
+            // Cheapest way to rewrite the old middle into the new one; a replaced word keeps its place.
+            val cost = Array(n + 1) { IntArray(m + 1) }
+            for (i in 0..n) cost[i][0] = i
+            for (j in 0..m) cost[0][j] = j
+            for (i in 1..n) for (j in 1..m) {
+                val sub = cost[i - 1][j - 1] + if (old[a + i - 1] == new[a + j - 1]) 0 else 1
+                cost[i][j] = minOf(sub, cost[i - 1][j] + 1, cost[i][j - 1] + 1)
+            }
+            var i = n
+            var j = m
+            while (i > 0 && j > 0) {
+                val sub = cost[i - 1][j - 1] + if (old[a + i - 1] == new[a + j - 1]) 0 else 1
+                when {
+                    cost[i][j] == sub -> { map[a + i - 1] = a + j - 1; i--; j-- }
+                    cost[i][j] == cost[i - 1][j] + 1 -> i--
+                    else -> j--
+                }
+            }
+            return map
+        }
+    }
+}

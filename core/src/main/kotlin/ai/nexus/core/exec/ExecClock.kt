@@ -3,6 +3,7 @@ package ai.nexus.core.exec
 import ai.nexus.core.text.Moment
 
 import ai.nexus.core.command.Command
+import ai.nexus.core.screen.ScreenSnapshot
 import ai.nexus.core.text.When
 import java.time.Duration
 import java.time.LocalDateTime
@@ -27,7 +28,7 @@ internal fun Executor.whenText(at: LocalDateTime, allDay: Boolean = false): Stri
 }
 
 private val clockPackages = listOf("com.google.android.deskclock", "com.android.deskclock", "com.android.BBKClock", "com.sec.android.app.clockpackage", "com.oneplus.deskclock", "com.coloros.alarmclock", "com.miui.clock")
-private fun Executor.clockApp(): String? = brain.world.defaultApp("clock")?.takeIf { phone.installed(it) } ?: installedFirst(clockPackages)
+private fun Executor.clockApp(): String? = world.defaultApp("clock")?.takeIf { phone.installed(it) } ?: installedFirst(clockPackages)
 private fun isClock(pkg: String) = pkg in clockPackages || pkg.contains("clock", ignoreCase = true)
 
 internal fun Executor.alarm(cmd: Command): Outcome {
@@ -47,9 +48,9 @@ internal fun Executor.alarm(cmd: Command): Outcome {
         else Outcome.fail("Couldn't set it")
     }
     if (!phone.start(Intents.alarm(at.hour, at.minute, label))) return Outcome.fail("No clock app for alarms")
-    settle(900)
-    // A clock that ignores "don't show the editor": save it.
-    phone.screen()?.let { s -> if (isClock(s.packageName)) Find.byLabels(s, listOf("Save", "Done", "OK", "✓", "Tick")) { !it.editable }?.let { press(s, it) } }
+    // A clock that shows its editor anyway: save it, once nothing else is waiting.
+    fun save(s: ScreenSnapshot) = if (isClock(s.packageName)) Find.byLabels(s, listOf("Save", "Done", "OK", "✓", "Tick")) { !it.editable } else null
+    if (!phone.locked()) later += { waitFor(700) { save(it) != null }?.let { s -> press(s, save(s)!!); still(400); backToStart() } }
     val h = at.hour; val min = at.minute
     return Outcome.done("Alarm set for ${fmtTime(at)}", whenText(at).substringBefore(" at ").let { d -> if (d.startsWith("in ")) d else cap(d) } + (label?.let { " · $it" } ?: ""),
         undo = { phone.start(Intents.dismissAlarm("android.time", h, min)); Outcome.done("Alarm removed") })
@@ -65,12 +66,11 @@ internal fun Executor.timer(cmd: Command): Outcome {
 internal fun Executor.stopwatch(stop: Boolean): Outcome {
     val actions = if (stop) listOf("com.android.deskclock.action.STOP_STOPWATCH") else listOf("com.android.deskclock.action.START_STOPWATCH")
     if (actions.any { a -> IntentSpec(a).let { phone.canStart(it) && phone.start(it) } }) return Outcome.done(if (stop) "Stopwatch stopped" else "Stopwatch running")
-    needScreen()?.let { return it }
     val clock = clockApp() ?: return Outcome.fail("No clock app")
     phone.openApp(clock)
-    waitApp(clock, 5000) ?: return Outcome.fail("Couldn't open the clock")
-    pressLabel(listOf("Stopwatch", "STOPWATCH"), 2500)
-    settle(600)
+    needScreen()?.let { return it }
+    // The timer's page has a Start button too, so let the stopwatch's page come first.
+    if (pressLabel(listOf("Stopwatch", "STOPWATCH"), 2500)) still(600, quiet = 150)
     val ok = pressLabel(if (stop) listOf("Pause", "Stop", "Pause stopwatch") else listOf("Start", "Play", "Start stopwatch", "Resume"), 2500)
     return if (ok) Outcome.done(if (stop) "Stopwatch stopped" else "Stopwatch running") else Outcome.done("Stopwatch open", "Tap start.")
 }
@@ -111,6 +111,7 @@ internal fun Executor.cancelTimer(): Outcome {
     phone.start(IntentSpec(Intents.DISMISS_TIMER))
     if (ringing) return Outcome.done("Timer stopped")
     if (!phone.start(IntentSpec(Intents.SHOW_TIMERS))) return Outcome.fail("No timer running")
+    needScreen()?.let { return it }
     return if (pressLabel(listOf("Delete", "Reset", "Stop", "Cancel", "Remove", "Delete timer"), 2500)) Outcome.done("Timer cancelled") else Outcome.done("Your timers", "Stop it there.")
 }
 
@@ -132,7 +133,7 @@ internal fun Executor.event(cmd: Command): Outcome {
     val allDay = !m.hasTime
     if (phone.addEvent(title, m.at, allDay)) return Outcome.done("Added: $title", cap(whenText(m.at, allDay)))
     if (!phone.start(Intents.insertEvent(title, m.at, allDay))) return Outcome.fail("No calendar app")
-    return if (pressLabel(listOf("Save", "Done", "SAVE", "OK"), 4500) { !it.editable }) Outcome.done("Added: $title", cap(whenText(m.at, allDay))) else Outcome.done("Event ready", "Tap save.")
+    return if (needScreen() == null && pressLabel(listOf("Save", "Done", "SAVE", "OK"), 4500) { !it.editable }) Outcome.done("Added: $title", cap(whenText(m.at, allDay))) else Outcome.done("Event ready", "Tap save.")
 }
 
 internal fun Executor.calendar(cmd: Command): Outcome {
