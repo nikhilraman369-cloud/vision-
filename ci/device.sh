@@ -7,17 +7,26 @@ sdk="$ANDROID_HOME"
 bin="$sdk/cmdline-tools/latest/bin"
 image="system-images;android-$api;google_apis;x86_64"
 
+export ANDROID_AVD_HOME="$HOME/.android/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+
 echo "::group::Emulator"
 yes 2>/dev/null | "$bin/sdkmanager" --licenses > /dev/null
 "$bin/sdkmanager" "$image" emulator platform-tools > /tmp/sdk.log 2>&1 || { tail -20 /tmp/sdk.log; "$bin/sdkmanager" --list 2>/dev/null | grep "system-images;android-3[4-9].*x86_64"; exit 1; }
 echo no | "$bin/avdmanager" create avd -n jarvis -k "$image" --force > /dev/null
-cfg="$HOME/.android/avd/jarvis.avd/config.ini"
-[ -f "$cfg" ] || cfg="$(find / -name config.ini -path '*jarvis.avd*' 2>/dev/null | head -1)"
+cfg="$ANDROID_AVD_HOME/jarvis.avd/config.ini"
+[ -f "$cfg" ] || { echo "no virtual device was made"; "$bin/avdmanager" list avd; exit 1; }
 { echo "hw.lcd.width=720"; echo "hw.lcd.height=1600"; echo "hw.lcd.density=280"; echo "hw.ramSize=4096"; echo "hw.keyboard=yes"; echo "disk.dataPartition.size=6G"; } >> "$cfg"
 nohup "$sdk/emulator/emulator" -avd jarvis -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -no-snapshot -camera-back emulated -no-metrics > /tmp/emulator.log 2>&1 &
+emu=$!
 export PATH="$sdk/platform-tools:$PATH"
-timeout 300 adb wait-for-device || { tail -40 /tmp/emulator.log; exit 1; }
-for i in $(seq 1 150); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 2; done
+adb start-server > /dev/null 2>&1
+for i in $(seq 1 150); do
+  kill -0 "$emu" 2>/dev/null || { echo "the emulator died"; tail -40 /tmp/emulator.log; exit 1; }
+  [ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break
+  sleep 2
+done
+[ "$i" = 150 ] && { echo "never finished starting"; tail -40 /tmp/emulator.log; exit 1; }
 echo "booted after $SECONDS s: Android $(adb shell getprop ro.build.version.release | tr -d '\r')"
 adb root; sleep 2; timeout 60 adb wait-for-device
 echo "::endgroup::"

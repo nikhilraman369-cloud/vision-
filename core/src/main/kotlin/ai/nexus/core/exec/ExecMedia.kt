@@ -278,7 +278,7 @@ internal fun Executor.video(): Outcome {
     val find = { s: ScreenSnapshot -> Find.byId(s, "video_button", "record_button", "btn_record", "shutter_button", "video_shutter") ?: Find.byLabels(s, listOf("Record", "Start recording", "Record video", "Video shutter", "Shutter")) }
     needScreen()?.let { return it }
     val s = waitFor(4500) { find(it) != null } ?: return Outcome.done("Camera open", "Tap record.")
-    phone.sleep(300) // the camera is ready a moment after its button shows
+    still(300) // the camera is ready once its buttons have settled
     press(s, find(s)!!)
     return Outcome.done("Recording", "Say \"stop\" to finish.")
 }
