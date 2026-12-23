@@ -104,7 +104,7 @@ class Live(
         return advance(now)
     }
 
-    private fun read(text: String): Reading = meaning.people(mind.read(text))
+    private fun read(text: String): Reading = meaning.whole(mind.read(text))
 
     /** Words before this one belong to steps that ran and are read no more. */
     private var settledTo = 0
@@ -125,7 +125,10 @@ class Live(
         if (meaning.goesOn(d.command, next)) return r
         // "shut Spotify … down": more words, same thing. After an "and" they would be something else.
         val merged = r.parts.indexOfFirst { it.from < end && it.to > end }
-        if (next !in links && sign(meaning.steps(r, scene)[merged].command) == sign(d.command)) return r
+        val now = meaning.steps(r, scene)[merged].command
+        if (next !in links && sign(now) == sign(d.command)) return r
+        // One more time for the alarm that was just set, or a better one: [redo] sees to it.
+        if (d.command.act in clocks && now.act == d.command.act) return r
         val tail = read(r.text.substring(r.words[end].start))
         val first = tail.parts.firstOrNull() ?: return r
         if (first.intent == "none" || first.sure < 0.75f || first.more > 0.5f && next !in links) return r
@@ -284,7 +287,8 @@ class Live(
                 else -> Quiet.NONE
             }
             Haste.WORD -> if (over && !unsure || begun) Quiet.NONE else if (unsure) Quiet.PAUSE else Quiet.BREATH
-            Haste.PAUSE -> if (begun || linked) Quiet.NONE else if (unsure) Quiet.LONG else if (over) Quiet.BREATH else Quiet.PAUSE
+            // "An alarm for 6 and …" may well go on with "7 am".
+            Haste.PAUSE -> if (begun || linked) Quiet.NONE else if (unsure) Quiet.LONG else if (over && !(s.command.act in clocks && words.last() in links)) Quiet.BREATH else Quiet.PAUSE
             Haste.LONG -> if (begun || linked) Quiet.NONE else if (unsure) Quiet.END else Quiet.LONG
             Haste.END -> when {
                 next == null || !next.exact || next.command.act == Act.NOTHING -> Quiet.END
@@ -319,11 +323,28 @@ class Live(
         val w = range(s).map { words[it] }
         if (w == d.words) return null
         if (alike(d.command, s.command)) { d.at = range(s).toHashSet(); d.words = w; return null }
-        if (did.last() !== d || d.command.act !in harmless || s.command.act == Act.NOTHING) return null
+        val clock = d.command.act in clocks && s.command.act == d.command.act
+        if (did.last() !== d || d.command.act !in harmless && !clock || s.command.act == Act.NOTHING) return null
         if (now < readyAt(i, s)) { wakeAt = readyAt(i, s); return null }
-        val c = rest(d.command, s.command)
+        val c = if (clock) more(d.command, s.command) else rest(d.command, s.command)
         d.command = s.command; d.at = range(s).toHashSet(); d.words = w
         return c?.let { Order.Run(d.id, it) }
+    }
+
+    /**
+     * An alarm that was already set when its owner went on: only the times that are new ("… and another for 7"), or all of
+     * it when it was corrected ("7 … 30"), which takes the place of the first. Timers can't be taken back.
+     */
+    private fun more(old: Command, new: Command): Command? {
+        val name = if (new.act == Act.TIMER) "dur" else "when"
+        val had = old.all(name); val has = new.all(name)
+        val same = old.text("text") == new.text("text") && old.fixed == new.fixed
+        // "In 10 minutes" is another minute by now, but still the same words.
+        if (same && had.map { it.words } == has.map { it.words } && had.size == has.size) return null
+        val fresh = has.filter { v -> had.none { it.seconds == v.seconds && it.moment?.at == v.moment?.at } }
+        if (same && fresh.size == has.size - had.size && fresh.isNotEmpty() && had.isNotEmpty())
+            return new.copy(slots = new.slots.filterKeys { !it.startsWith(name) } + fresh.mapIndexed { k, v -> (if (k == 0) name else "$name${k + 1}") to v }, fixed = new.fixed + ("plus" to "1"))
+        return new.takeIf { new.act != Act.TIMER }
     }
 
     /** What is left to do: "scroll down" already scrolled once when it turns out to be "scroll down three times". */
@@ -398,6 +419,9 @@ class Live(
 
         /** More words only add to these ("volume up … by 20"), and [redo] does the rest. */
         private val head = setOf(Act.VOLUME, Act.BRIGHTNESS, Act.SCROLL, Act.RINGER, Act.HOME)
+
+        /** One of these can be set for several times, and their owner may still be adding one. */
+        private val clocks = setOf(Act.ALARM, Act.TIMER, Act.REMINDER)
 
         /** Doing one of these again with the corrected words is what the speaker wants. */
         private val harmless = setOf(

@@ -1,6 +1,7 @@
 package ai.nexus.app.listen
 
 import ai.nexus.app.sys
+import ai.nexus.app.trace
 import android.Manifest
 import android.app.KeyguardManager
 import android.content.Context
@@ -445,6 +446,7 @@ class Session(private val app: JarvisApp) : Ears.Listener, Runner.Out {
     }
 
     override fun finished(id: Int, command: Command, outcome: Outcome) {
+        trace { "${command.act} ${if (outcome.ok) "done" else "failed"}: ${outcome.text}" }
         mind.post {
             mark(id) { it.progress = if (outcome.ok) Progress.DONE else Progress.FAILED; it.outcome = outcome; it.doing = null }
             if (outcome.ok && current != null) app.haptics.tick()

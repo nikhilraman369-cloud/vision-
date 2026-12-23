@@ -1,51 +1,99 @@
-# Jarvis architecture
-
-Jarvis is a deterministic command bot: the same words always do the same thing. There is no language model, no
-cloud service of its own and no voice output.
+# How Jarvis works
 
 ```
- tap / keys / earbuds / tile ──▶ Session ──▶ Ears (Android SpeechRecognizer) ──▶ words
-                                    │
-                                    ▼
-                core: Brain.understand(words) ──▶ Plan [Command, Command…]
-                                    │
-                                    ▼
-                core: Executor.run(plan, Phone) ──▶ Outcome (title, detail, ok, undo)
-                                    │
-                                    ▼
-                 Overlay card + Haptics (no speech) + history
+ tap / hold power / hold volume / earbuds
+        │
+        ▼
+ Ears: Android's speech recogniser, kept going through every pause ──▶ the words so far, several times a second
+        │
+        ▼
+ Mind: the language model reads the whole sentence ──▶ parts: what to do, with which words, how sure, finished or not
+        │
+        ▼
+ Meaning: looks the names up on this phone ──▶ steps: this app, this contact, this time
+        │
+        ▼
+ Live: decides for every step whether it may run yet ──▶ orders: Run, Draft (get it ready), Drop (taken back)
+        │
+        ▼
+ Runner: a thread of its own ──▶ Executor ──▶ the phone
 ```
 
-## core (pure Kotlin, no Android)
+All of this repeats with every new word, so the first step is on its way while the last one is still being said.
 
-| Package | What it does |
+## The language model (`core/mind`, `tools/brain`)
+
+A small transformer (six layers, 23 MB with 8-bit weights) that reads a sentence once and marks every word three times:
+
+| Mark | Example: "open youtube and play kesariya" |
 |---|---|
-| `command/` | **Phrasebook**: every command (`Act`), its templates such as `(open / launch) [the] {app} [app]`, a tip and real examples. **Template** parses those patterns. **Vocab** holds closed word lists (settings, pages, apps to search in, languages…). **Matcher** fills a template's slots from what was heard, with fuzzy matching for recognition slips. **Brain** splits an utterance on "and" where a new command starts, scores every template and returns a `Plan`. **World** is what the phone has: apps, contacts, defaults. |
-| `exec/` | **Executor** runs each command through a `Phone` interface: intents, accessibility actions on the screen, system settings, media sessions, notifications. **Find** locates things on screen the way a person would (by label, position, look). **Intents** builds intents as plain data. Safety lives here too: OTP, bank and card messages are never shown, read or forwarded; payment and password screens are refused. |
-| `text/` | Words and their cleaning, spoken numbers, times and dates ("tomorrow at 6", "in 20 minutes"), spoken arithmetic, fuzzy similarity. |
-| `screen/` | A platform-free snapshot of the screen (`UiNode` tree). |
+| **seg**: does a step begin here, go on, or is it glue? | B I O B I |
+| **slot**: what does this word name? | – APP – – QUERY |
+| **intent**: what is being asked? One of 186 actions, or *more*: this step isn't finished yet | open, open, –, play, play |
 
-Because `core` never touches Android, all of it is tested on the JVM with a fake phone (`FakePhone`, `FakeWorld`):
+It isn't a chatbot and makes nothing up: it can only point at words that were said. That is why one reading takes about a
+millisecond or two on a PC core and why the answer is always one of the things Jarvis can do.
 
-- `PhrasebookTest`: every example reads as its own command.
-- `CoverageTest`: everyday phrasings from outside the phrasebook, and the values they come out with.
-- `ExecutorTest`: complete flows on simulated screens.
-- `PhrasebookExport`: the extra phrasings in the PDF, each read back as its own command.
+- `Pieces` cuts words into the model's pieces, `OrtNet` runs it with ONNX Runtime, `Mind` turns the marks into parts and
+  takes a second look where a doubt is left ("go home and open Settings": one step or two?).
+- `Meaning` turns a part into a `Command`: finds the app, the contact, the time, also when a name was heard slightly wrong.
+- It starts from all-MiniLM-L6-v2, which already knows English, and learned the job from sentences that
+  `tools/brain/grammar.py` and `texts.py` produce, and from the English part of MASSIVE.
 
-## app (Android)
+Making it again (needs PyTorch, the base model and MASSIVE):
 
-| Package | What it does |
+```
+cd tools/brain
+python train.py  BASE.onnx vocab.txt en-US.jsonl run/       # learns; writes run/brain.pt
+python export.py run/brain.pt vocab.txt out/                # brain.onnx, vocab.txt, labels.txt for app/src/main/assets
+python check.py  out/ eval.txt --misses                     # scores it the way the app runs it
+```
+
+`eval.txt` was used while building. `eval2.txt` was written before the last round, sealed, and scored once with the
+finished model; its result is in [PROGRESS.md](../PROGRESS.md).
+
+## Acting while you talk (`Live`)
+
+Every step has a `Haste`:
+
+| | Runs | For example |
+|---|---|---|
+| NOW | the moment its last word is heard | open an app, home, volume up |
+| WORD | after a breath | "volume 20 … 5" |
+| PAUSE | after a short pause, or when the next step begins | songs, searches, typing, calls |
+| LONG | after a longer pause | reminders, sending a photo |
+| END | when listening ends, or the next step has clearly begun | messages, uninstalling |
+
+- What was done is never done twice when the recogniser rewrites an earlier word. If a step turns out to mean something
+  else ("open YouTube … Music"), the new meaning runs, provided that does no harm.
+- While a step waits, its `Draft` gets it ready: the app opens and the words appear in the box as you say them.
+- "No, call Dad" replaces the step before it; "no, cancel" at the end drops everything that hasn't gone out.
+- `Loudness` tells the voice from the room, and `Lag` learns how far the recogniser's words trail behind the voice on this
+  phone. Together they tell a finished sentence from a word that is still on its way.
+
+## Carrying it out (`core/exec`)
+
+`Executor` does each command through the `Phone` interface: Android's own intents and settings where there are any,
+otherwise the screen, through accessibility. `Find` locates things the way a person would: by label, place and look.
+Nothing waits a fixed time. A step waits for the thing it needs ("the box is there") and goes on in that instant.
+
+Safety lives here as well: OTP, bank and card messages are never shown, read or answered; payment, banking and password
+screens are refused; in the Play Store only "Install" is ever pressed.
+
+## The app (`app`)
+
+| Package | What's in it |
 |---|---|
-| `listen/` | **Session** is the state machine (idle, listening, working, confirm, choose, result) shared by the bubble, the card and the app. **Ears** keeps Android's recogniser going from the first tap to the second, and uses the earbuds' microphone when the phone is locked or in a pocket. **ListenActivity** is the entry point for the assistant button, earbuds, tile, shortcut and notification. |
-| `overlay/` | The bubble, the glass card and the tap numbers, drawn as an accessibility overlay above every app. |
-| `service/` | **JarvisAccessibility** reads the screen and taps, types, scrolls; it also catches the volume-key shortcuts. **Notices** reads notifications, so Jarvis can reply from the lock screen. **JarvisService** keeps Jarvis ready with a quiet notification. **TalkTile** is the Quick Settings tile. |
-| `phone/` | **AndroidPhone** implements core's `Phone`. **AndroidWorld** loads apps and contacts. **Reminders** schedules exact alarms. **UnlockActivity** asks Android to dismiss the lock screen (instant with Smart Lock; Jarvis never sees the PIN). |
-| `ui/` | The Jarvis screen (home with setup and history, the searchable command guide, settings) and its widgets and line icons. |
-| root | **Haptics**: one tap when listening, two light taps when understood, a tick for countdowns and choices, two pulses when done, three buzzes on failure. **PocketGuard** knows when the phone is in a pocket. **Prefs** holds settings and the last 40 commands. |
+| `listen/` | **Session**: one conversation from the first tap to the last step. The microphone lives on the main thread, understanding on "jarvis-mind", doing on the runner's thread, so none of them waits for another. **Ears** joins the recogniser's pieces. **ListenActivity** is the door for the earbuds' button and the lock screen. |
+| `service/` | **JarvisAccessibility** sees and touches the screen and catches Volume Up while the screen is on. **JarvisService** keeps Jarvis in memory and catches Volume Up with the screen off. **Assistant** makes Jarvis choosable as the phone's digital assistant (the power button). **Notices** reads notifications, for replies from your pocket. |
+| `overlay/` | The bubble, the card, the glow around the screen and the still picture that hides work in the background. |
+| `phone/` | **AndroidPhone** implements `Phone`. **AndroidWorld** knows the apps and contacts. **Reminders** rings on time. |
+| `ui/` | Jarvis's own screen: talk or type, the three ways, what is still to set up, your last commands, settings. |
 
-## The phrasebook
+## Tests
 
-`Phrasebook.kt` is the single source for what Jarvis understands, the in-app command guide, `COMMANDS.md` and the
-PDF. `PhrasebookExport` (a test, run with `PHRASEBOOK_EXPORT=1`) expands every template, keeps the extra phrasings
-that the engine reads back as the same command, and writes `core/build/phrasebook.json`.
-`tools/phrasebook/make.py` turns that into `docs/Jarvis-Phrasebook.pdf` and `COMMANDS.md`.
+- `:core:test` needs no Android. `MindTest` puts the shipped model through the exam, whole and word by word with three
+  simulated speakers, and through every example the old phrasebook understood. `SpeedTest` runs commands against a clock
+  that only moves while Jarvis waits: anything above zero is Jarvis's fault. `ExecutorTest` walks through whole screens.
+- `app/src/androidTest` with `ci/device.sh` runs the real app on an Android 16 emulator: a scripted voice speaks through
+  Android's own speech interface, keys are pressed for real, and the log shows what opened and how long after its word.

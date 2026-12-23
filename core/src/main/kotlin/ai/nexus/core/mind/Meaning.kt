@@ -10,9 +10,11 @@ import ai.nexus.core.command.Value
 import ai.nexus.core.command.Vocab
 import ai.nexus.core.command.World
 import ai.nexus.core.text.Calc
+import ai.nexus.core.text.Moment
 import ai.nexus.core.text.Numbers
 import ai.nexus.core.text.When
 import ai.nexus.core.text.Words
+import java.time.LocalDateTime
 
 /** How soon a step may run while its speaker is still talking. */
 enum class Haste {
@@ -48,8 +50,51 @@ data class Step(
  */
 class Meaning(private val world: World, val directory: Directory) {
 
+    /** The model's reading with what belongs together put together: one more person for a message, one more time for an alarm. */
+    fun whole(r: Reading): Reading = again(errands(people(r)))
+
+    /** "Remind me to call Mom at 5 and Dad at 6": two reminders, the second one with only its own words. */
+    private fun errands(r: Reading): Reading {
+        fun split(p: Part): List<Part> {
+            val times = p.slots.filter { it.slot == "WHEN" }
+            for (k in 1 until times.size) {
+                val open = (times[k - 1].to until times[k].from).filter { i -> p.slots.none { i >= it.from && i < it.to } && r.words[i].w !in more && r.words[i].w !in aside }
+                if (open.isEmpty()) continue
+                val text = Span("TEXT", open.first(), open.last() + 1)
+                return listOf(p.copy(slots = p.slots.filter { it.to <= text.from }, to = times[k - 1].to)) +
+                    split(p.copy(slots = listOf(text) + p.slots.filter { it.from >= text.to }, from = text.from))
+            }
+            return listOf(p)
+        }
+        val parts = r.parts.flatMap { if (it.intent == "remind") split(it) else listOf(it) }
+        return if (parts.size == r.parts.size) r else Reading(r.text, r.words, parts)
+    }
+
+    /**
+     * "Set an alarm for 6 am and another for 7 am", "take medicine at 8 am and 8 pm": a step that is nothing but one more
+     * time belongs to the alarm, timer or reminder before it.
+     */
+    private fun again(r: Reading): Reading {
+        val out = ArrayList<Part>()
+        for (p in r.parts) {
+            val last = out.lastOrNull()
+            val noun = last?.let { nouns[it.intent] }
+            if (last == null || noun == null) { out += p; continue }
+            var from = last.to
+            while (from < p.to && r.words[from].w.let { it in more || it.removeSuffix("s") == noun }) from++
+            val slot = if (last.intent == "timer") "DUR" else "WHEN"
+            val ws = time(plain(r.said(from, p.to)))
+            val open = from == p.to || last.intent == "timer" && Numbers.parse(ws) != null
+            val fits = open || if (slot == "DUR") When.duration(ws) != null else When.moment(ws, world.now())?.hasTime == true
+            // "… and set an alarm for 7" is a step of its own.
+            if (!fits || p.intent == last.intent && !open && (last.to until from).any { r.words[it].w == "set" || r.words[it].w.removeSuffix("s") == noun }) { out += p; continue }
+            out[out.size - 1] = last.copy(slots = if (from == p.to) last.slots else last.slots + Span(slot, from, p.to), to = p.to, more = if (open) 0.9f else minOf(p.more, 0.2f))
+        }
+        return if (out.size == r.parts.size) r else Reading(r.text, r.words, out)
+    }
+
     /** "text Rahul and Priya I'm coming": a name the model took for the start of the message is one more person to send it to. */
-    fun people(r: Reading): Reading {
+    private fun people(r: Reading): Reading {
         fun split(p: Part): List<Part> {
             val to = p.slots.lastOrNull { it.slot == "CONTACT" } ?: return listOf(p)
             val said = p.slot("TEXT") ?: return listOf(p)
@@ -111,6 +156,8 @@ class Meaning(private val world: World, val directory: Directory) {
     }
 
     private fun step(r: Reading, p: Part, scene: Scene): Step = with(Ctx(r, p, scene)) {
+        // Better to ask again than to do something nobody asked for.
+        if (p.sure < 0.45f || p.sure < 0.7f && p.more > 0.9f) return done(Act.NOTHING, Haste.END)
         when (val i = p.intent) {
             // ------------------------------------------------ apps and getting around
             "open" -> open()
@@ -242,8 +289,8 @@ class Meaning(private val world: World, val directory: Directory) {
             "landscape", "portrait" -> { set("mode", i); done(Act.ROTATE) }
 
             // ------------------------------------------------ clock and calendar
-            "alarm" -> { moment(); free("text", "TEXT", Kind.TEXT); if (said("wake", "uthana", "utha", "jagana", "jaga", "up", "sleep")) set("wake", "1"); done(Act.ALARM, Haste.PAUSE) }
-            "timer" -> { duration("dur"); free("text", "TEXT", Kind.TEXT); done(Act.TIMER, Haste.PAUSE) }
+            "alarm" -> { if (said("wake", "uthana", "utha", "jagana", "jaga", "up", "sleep")) set("wake", "1"); moment(); free("text", "TEXT", Kind.TEXT); done(Act.ALARM, whole("when", then = Haste.PAUSE)) }
+            "timer" -> { durations("dur"); free("text", "TEXT", Kind.TEXT); done(Act.TIMER, whole("dur", then = Haste.PAUSE)) }
             "stopwatch_start" -> done(Act.STOPWATCH)
             "stopwatch_stop" -> { set("op", "stop"); done(Act.STOPWATCH) }
             "show_alarms" -> done(Act.SHOW_ALARMS)
@@ -255,8 +302,8 @@ class Meaning(private val world: World, val directory: Directory) {
             }
             "snooze" -> { duration("dur"); done(Act.SNOOZE, Haste.WORD) }
             "cancel_timer" -> done(Act.CANCEL_TIMER)
-            "remind" -> { moment(); free("text", "TEXT", Kind.TEXT); done(Act.REMINDER, Haste.LONG) }
-            "event" -> { moment(); free("text", "TEXT", Kind.TEXT); done(Act.EVENT, Haste.LONG) }
+            "remind" -> { moment(); free("text", "TEXT", Kind.TEXT); done(Act.REMINDER, whole("when", "text", then = Haste.LONG)) }
+            "event" -> { moment(); free("text", "TEXT", Kind.TEXT); done(Act.EVENT, whole("when", "text", then = Haste.LONG)) }
             "calendar" -> { moment(); if (said("tomorrow", "tomorrow's", "kal")) set("day", "1"); done(Act.CALENDAR, Haste.WORD) }
 
             // ------------------------------------------------ places
@@ -281,7 +328,7 @@ class Meaning(private val world: World, val directory: Directory) {
             // ------------------------------------------------ searching and asking
             "search" -> search()
             // "Search on YouTube how to tie a tie" is asked there, whatever kind of question it is.
-            "google" -> if (p.slot("APP") != null) search() else { if (!free("query", "QUERY", Kind.QUERY)) set("whole", "1"); done(Act.GOOGLE, Haste.PAUSE) }
+            "google" -> if (p.slot("APP") != null) search() else { if (!query()) set("whole", "1"); done(Act.GOOGLE, Haste.PAUSE) }
             "translate" -> {
                 free("text", "QUERY", Kind.TEXT)
                 set("lang", words("LANG").lastOrNull()?.let { Vocab.lookup(Kind.LANG, listOf(it)) } ?: "hi")
@@ -396,6 +443,13 @@ class Meaning(private val world: World, val directory: Directory) {
 
     private fun Ctx.play(video: Boolean): Step {
         if (!free("song", "QUERY", Kind.SONG)) return done(Act.RESUME, Haste.WORD)
+        slots["song"]!!.let { v ->
+            // "Something by Arijit" is anything by him, "something relaxing" relaxing music, and just "something" whatever comes.
+            if (v.raw.trim().lowercase() == "something else") { slots.clear(); return done(Act.NEXT_TRACK, Haste.PAUSE) }
+            if (whatever.matches(v.raw.trim())) { slots.clear(); return done(Act.RESUME, Haste.PAUSE) }
+            val s = v.raw.trim().replace(anyBy, "").let { t -> something.find(t)?.let { t.substring(it.range.last + 1) + if (video) "" else " music" } ?: t }
+            if (s.isNotEmpty() && s != v.raw) slots["song"] = v.copy(raw = s, words = plain(s))
+        }
         val named = p.slot("APP") != null
         val key = appKey(Kind.MUSICAPP)
         if (named && key == null) {
@@ -407,8 +461,18 @@ class Meaning(private val world: World, val directory: Directory) {
         return done(Act.PLAY, Haste.PAUSE)
     }
 
+    /** "Search gluten free menus": words right behind a search that the model left over belong to it, unless they start something else. */
+    private fun Ctx.query(): Boolean {
+        if (!free("query", "QUERY", Kind.QUERY)) return false
+        val s = p.slot("QUERY")!!
+        var to = s.to
+        while (to < p.to && r.words[to].w !in after && p.slots.none { to >= it.from && to < it.to }) to++
+        if (to > s.to) r.said(s.from, to).let { slots["query"] = Value(Kind.QUERY, it, plain(it), 1.0) }
+        return true
+    }
+
     private fun Ctx.search(): Step {
-        val q = free("query", "QUERY", Kind.QUERY)
+        val q = query()
         val ws = names(words("APP"))
         // "Search on YouTube" and nothing more yet: get there, the words will come.
         if (!q) app()?.let { put("app", it); return done(Act.OPEN_APP, Haste.PAUSE) }
@@ -466,14 +530,68 @@ class Meaning(private val world: World, val directory: Directory) {
         put(name, Value(Kind.DURATION, said, ws, 1.0, seconds = s))
     }
 
+    /** Every length of a timer: "5 and 10 minutes" are two. */
+    private fun Ctx.durations(name: String) {
+        val slot = if (p.slot("DUR") != null) "DUR" else if (p.slot("WHEN") != null) "WHEN" else "NUM"
+        val ws = apart(slot).filter { it != "in" && it != "after" && it != "baad" && it != "mein" }
+        // "5 minutes and 30 seconds" is one, even if the model hears two.
+        val several = When.lengths(ws).ifEmpty { listOf(When.duration(ws) ?: return duration(name)) }
+        several.forEachIndexed { k, s -> put(if (k == 0) name else "$name${k + 1}", Value(Kind.DURATION, all(slot), ws, 1.0, seconds = s)) }
+    }
+
+    /** "Set an alarm …": without a time it isn't finished, however long its owner thinks about it. */
+    private fun Ctx.whole(vararg names: String, then: Haste): Haste = if (names.all { it in slots }) then else Haste.END
+
+    /** What stands in the step's [slot]s, wherever in the sentence they were said. */
+    private fun Ctx.all(slot: String): String = p.slots.filter { it.slot == slot }.joinToString(" ") { r.said(it.from, it.to) }
+
+    /** The words of [all]. "Tomorrow … at 5 pm" is one time in two places; with an "and" between them they are two. */
+    private fun Ctx.apart(slot: String): List<String> {
+        val spans = p.slots.filter { it.slot == slot }
+        val out = ArrayList<String>()
+        for ((k, s) in spans.withIndex()) {
+            if (k > 0) {
+                val between = (spans[k - 1].to until s.from).filter { i -> p.slots.none { i >= it.from && i < it.to } }.map { r.words[it].w }
+                // "… at 5 and Dad at 6": whatever that is, it isn't another time for the same thing.
+                if (between.any { w -> w !in more && w !in aside && nouns.values.none { it == w.removeSuffix("s") } }) break
+                if (between.any { it in setOf("and", "aur", "another", "again", "also", "one") }) out += "and"
+            }
+            out += time(plain(r.said(s.from, s.to)))
+        }
+        return out
+    }
+
+    /** When it is for: one time or several, on one day or every so often. */
     private fun Ctx.moment() {
         val slot = if (p.slot("WHEN") != null) "WHEN" else if (p.slot("DUR") != null) "DUR" else return
-        val said = raw(slot)!!
-        val ws = time(plain(said))
         val now = world.now()
-        val m = When.moment(ws, now) ?: When.duration(ws)?.let { When.moment(listOf("in") + ws, now) }
-            ?: When.moment(ws.filter { it !in setOf("before", "every", "daily", "after", "lunch", "bed", "later", "sharp", "about") }, now) ?: return
-        put("when", Value(Kind.WHEN, said, ws, 1.0, moment = m))
+        fun soon(w: List<String>): Moment? = When.duration(w)?.let { When.moment(listOf("in") + w, now) }
+        fun one(w: List<String>): Moment? = When.moment(w, now) ?: soon(w)
+            ?: w.filter { it !in setOf("before", "every", "daily", "after", "lunch", "bed", "later", "sharp", "about") }.let { soon(it) ?: When.moment(it, now) }
+        val said = apart(slot)
+        // "Remind me to drink water every 2 hours", the first time two hours from now.
+        if (p.intent == "remind") When.every(said)?.let { (secs, rest) ->
+            set("every", "$secs")
+            val first = one(rest)?.takeIf { it.hasTime } ?: Moment(now.plusSeconds(secs).withNano(0), hasDate = false, hasTime = true)
+            return put("when", Value(Kind.WHEN, all(slot), said, 1.0, moment = first))
+        }
+        // "Set a daily alarm for 7": it doesn't have to stand next to the time.
+        val (days, ws) = When.repeats(said) ?: (When.repeats(loose)?.first to said)
+        if (p.intent != "event") days?.let { set("days", it.joinToString("")) }
+        val found = When.several(ws, now).ifEmpty {
+            // If all of it makes no sense, the part that does: "at 5 Dad at 6".
+            listOfNotNull(one(ws) ?: p.slots.filter { it.slot == slot }.firstNotNullOfOrNull { one(time(plain(r.said(it.from, it.to)))) }
+                ?: (ws.size - 1 downTo 1).firstNotNullOfOrNull { one(ws.take(it)) })
+        }
+        found.forEachIndexed { k, m -> put(if (k == 0) "when" else "when${k + 1}", Value(Kind.WHEN, all(slot), ws, 1.0, moment = half(m, now))) }
+    }
+
+    /** Which half of the day "at six" means: waking up and what is done every day happen in the morning, and so does "an alarm for 5 tomorrow". */
+    private fun Ctx.half(m: Moment, now: LocalDateTime): Moment {
+        if (!m.ambiguous || !m.hasTime) return m
+        val h = m.at.hour % 12
+        val early = "wake" in fixed || "days" in fixed && h in 4..11 || p.intent == "alarm" && m.hasDate && h in 4..6
+        return if (early || "days" in fixed) When.settle(m, now, early) else m
     }
 
     /** Hindi clock words into the ones [When] reads: "sade saat baje" is 7:30, "das minute baad" is in 10 minutes. */
@@ -500,7 +618,7 @@ class Meaning(private val world: World, val directory: Directory) {
     private fun Ctx.level(act: Act, said: String): Step {
         // "Increase the volume to 80" sets it; "… by 20" adds to it.
         val to = p.slot("NUM")?.let { n -> n.from > p.from && r.words[n.from - 1].w == "to" || r.words[n.from].w == "to" } == true
-        val op = if (to && said in setOf("up", "down")) "set" else said
+        val op = if (to && said in setOf("up", "down")) "set" else if (said == "up" && loose.any { it in quieter }) "down" else said
         set("op", op)
         var ws = words("NUM").filter { it != "to" && it != "by" }
         // "… by 20 | percent": the number belongs to it.
@@ -521,9 +639,13 @@ class Meaning(private val world: World, val directory: Directory) {
     }
 
     private fun Ctx.setting(onoff: String): Step {
-        val ws = words("OPT")
+        // "Lights off", "don't let anyone disturb me": the thing itself is all that is left without the small words.
+        val ws = words("OPT").ifEmpty { if (loose.any { it.startsWith("disturb") }) listOf("dnd") else plain(loose.filter { it !in small }.joinToString(" ")) }
+        val said = raw("OPT") ?: ws.joinToString(" ")
+        // "No calls, please", "turn off notifications": nothing may ring.
+        if (names(ws).singleOrNull() in ringing && (onoff == "off" || "back" in loose || "again" in loose)) { slots["setting"] = Value(Kind.SETTING, said, ws, 1.0, key = "dnd", keys = listOf("dnd")); set("onoff", if (onoff == "off") "on" else "off"); return done(Act.TOGGLE, Haste.WORD) }
         // "Light mode" is the dark one switched off, not the torch.
-        if (names(ws) in light) { slots["setting"] = Value(Kind.SETTING, raw("OPT")!!, ws, 1.0, key = "dark", keys = listOf("dark")); set("onoff", if (onoff == "off") "on" else "off"); return done(Act.TOGGLE) }
+        if (names(ws) in light) { slots["setting"] = Value(Kind.SETTING, said, ws, 1.0, key = "dark", keys = listOf("dark")); set("onoff", if (onoff == "off") "on" else "off"); return done(Act.TOGGLE) }
         val keys = settings(ws)
         set("onoff", onoff)
         if (keys == null) {
@@ -535,9 +657,12 @@ class Meaning(private val world: World, val directory: Directory) {
             free("label", "OPT", Kind.LABEL)
             return done(Act.TOGGLE_LABEL, Haste.PAUSE)
         }
-        slots["setting"] = Value(Kind.SETTING, raw("OPT")!!, ws, 1.0, key = keys.first(), keys = keys)
-        // "Turn on Wi-Fi" could still become "Wi-Fi hotspot", "data" "data saver".
-        canGrow = p.slot("OPT")!!.to == p.to && Vocab.setting.any { (k, ways) -> k !in keys && ways.any { it.startsWith(ws.joinToString(" ") + " ") } }
+        slots["setting"] = Value(Kind.SETTING, said, ws, 1.0, key = keys.first(), keys = keys)
+        // "Turn on Wi-Fi" could still become "Wi-Fi hotspot", "data" "data saver", and "switch to light" "light mode".
+        canGrow = p.slot("OPT")?.let { o ->
+            o.to == p.to && (Vocab.setting.any { (k, ways) -> k !in keys && ways.any { it.startsWith(ws.joinToString(" ") + " ") } } ||
+                ws == listOf("light") && o.from > 0 && r.words[o.from - 1].w != "the")
+        } == true
         return done(Act.TOGGLE)
     }
 
@@ -572,6 +697,28 @@ class Meaning(private val world: World, val directory: Directory) {
     companion object {
         /** Words the lookups understand: split names joined ("you tube"), punctuation gone, nothing stripped from the front. */
         fun plain(s: String): List<String> = Words.merged(s).map { it.w }
+
+        /** The steps that can have several times, by what they are called. */
+        private val nouns = mapOf("alarm" to "alarm", "timer" to "timer", "remind" to "reminder", "event" to "event")
+        /** What people say around one more time: "and another one for …". */
+        private val more = setOf("and", "aur", "another", "again", "also", "one", "other", "second", "third", "then", "plus", "a", "an", "the", "for", "at", "around", "by", "set", "too")
+        /** What stands between the two halves of one time: "remind me *tomorrow* to call mom *at 5*". */
+        private val aside = setOf("to", "that", "me", "about", "remind", "of", "please", "it", "is", "on", "in")
+        private val small = setOf(
+            "no", "any", "more", "turn", "switch", "turned", "put", "make", "set", "get", "keep", "on", "off", "the", "my", "a", "an", "all", "please", "can", "could", "would", "will", "you", "it", "me", "i",
+            "want", "need", "like", "to", "enable", "disable", "start", "stop", "activate", "deactivate", "just", "now", "this", "that", "and", "up", "down", "hey", "jarvis", "for", "some",
+            "karo", "kar", "do", "de", "dena", "band", "bandh", "chalu", "shuru", "jalao", "jala", "bujhao", "bujha", "ko",
+        )
+        private val ringing = setOf("calls", "call", "notifications", "notification", "alerts", "interruptions", "people")
+        private val quieter = setOf("quiet", "quieter", "softer", "softly", "lower", "kam", "dheere", "dhire")
+        /** What can follow a search without being part of it. */
+        private val after = setOf(
+            "on", "in", "for", "from", "using", "with", "and", "then", "now", "please", "to", "at", "by", "via", "through", "again", "karo", "kar", "do", "na", "yaar", "bro", "jarvis",
+            "me", "mein", "pe", "par", "ko", "or", "online", "search", "find", "look", "google", "open", "play", "click", "tap", "press", "select", "scroll",
+        )
+        private val whatever = Regex("(just )?((something|anything|whatever)( (nice|good|cool|new|random|fun|(that )?you (like|want|think)|i like|from my playlist))?|(a|any|some|the) (random |good |nice )?(song|songs|music|tunes?|track)|music|songs?)", RegexOption.IGNORE_CASE)
+        private val anyBy = Regex("^(something|anything|(a |any |some |the )?(songs?|music|tracks?)) (by|from|of) ", RegexOption.IGNORE_CASE)
+        private val something = Regex("^(something|anything) (?!in |on |about |called |just )", RegexOption.IGNORE_CASE)
 
         private val article = Regex("^(the|a|an) ", RegexOption.IGNORE_CASE)
         private val asking = Regex("^(to|that|for) ", RegexOption.IGNORE_CASE)

@@ -70,6 +70,9 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
     /** What steps are writing right now, so a longer version replaces the shorter one. */
     internal val writing = HashMap<Int, Writing>()
 
+    /** How to take back what each step did, for a corrected version of it. */
+    private val undos = HashMap<Int, () -> Outcome>()
+
     /** The words that were in the box when Send was pressed, and when that was. */
     internal var justSent: Pair<String, Long>? = null
 
@@ -80,17 +83,21 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
     internal val later = ArrayDeque<() -> Unit>()
     private var idling = false
 
-    /** A step didn't get where it was going, so nothing may be typed or pressed until another one does. */
-    private var lost = false
+    /** The step that didn't get where it was going: nothing may be typed or pressed until it does after all, or another one does. */
+    private var lost: Int? = null
+
+    /** What the step right before this one wrote into the box, if that is what it did. */
+    internal fun lastTyped(): String? = doing.entries.lastOrNull()?.takeIf { it.value.act == Act.TYPE }?.let { writing[it.key]?.now }
 
     /** The owner starts talking. */
     fun begin() {
         if (doing.isNotEmpty()) before = doing.values.toList()
         doing = LinkedHashMap()
         writing.clear()
+        undos.clear()
         justSent = null
         later.clear()
-        lost = false
+        lost = null
         phone.landed(false)
         phone.returning = false
         startApp = phone.foreground()
@@ -110,7 +117,7 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
      * played or pressed yet; [run] with the same [id] finishes it, [drop] takes it back.
      */
     fun draft(id: Int, cmd: Command) {
-        if (lost || phone.locked()) return
+        if (lost != null && lost != id || phone.locked()) return
         step = id
         leaving(id)
         runCatching {
@@ -137,13 +144,22 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
     fun run(id: Int, cmd: Command): Outcome {
         step = id
         leaving(id)
-        if (lost && cmd.act in onTheSpot) return Outcome.fail("Skipped", "The step before it didn't work.")
+        // An alarm that turns out to be for 7:30 takes the place of the one at 7; one more alarm doesn't.
+        val more = cmd.flag("plus")
+        val old = undos.remove(id)
+        if (old != null && !more && cmd.act in replaced) runCatching { old() }
+        val adrift = lost != null && lost != id
+        if (adrift && cmd.act in onTheSpot) return Outcome.fail("Skipped", "The step before it didn't work.")
         val out = try {
-            if (lost && cmd.act == Act.SEARCH && !cmd.has("app")) google(cmd.text("query") ?: "") else execute(cmd)
+            if (adrift && cmd.act == Act.SEARCH && !cmd.has("app")) google(cmd.text("query") ?: "") else execute(cmd)
         } catch (e: Exception) { Outcome.fail("Couldn't finish that", e.message?.take(120)) }
-        if (cmd.act in leads) lost = !out.ok
+        if (cmd.act in leads) lost = if (out.ok) null else id
         writing.remove(id)?.let { if (cmd.act == Act.TYPE) writing[id] = it }
-        if (out.undo != null) lastUndo = out.undo
+        out.undo?.let { u ->
+            val undo = if (more && old != null) { { old(); u() } } else u
+            undos[id] = undo
+            lastUndo = undo
+        }
         if (cmd.act !in notRepeated) doing[id] = cmd
         return out
     }
@@ -359,9 +375,15 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
         }
     }
 
-    /** Like [waitFor], but looks only once when nothing was opened or pressed lately: then the screen is all there is. */
-    internal fun look(atLeast: Long = 0, cond: (ScreenSnapshot) -> Boolean): ScreenSnapshot? =
-        waitFor(maxOf(atLeast, phone.movedAt + FILLING - phone.clock()), cond)
+    /**
+     * Like [waitFor], but looks only once when nothing was opened or pressed lately: then the screen is all there is.
+     * With [patient], an app that was just opened gets longer to show it.
+     */
+    internal fun look(patient: Boolean = false, cond: (ScreenSnapshot) -> Boolean): ScreenSnapshot? =
+        waitFor(filled(patient) - phone.clock(), cond)
+
+    /** Until when the screen may still be filling. */
+    internal fun filled(patient: Boolean = false): Long = maxOf(phone.movedAt + FILLING, if (patient) phone.arrivedAt + ARRIVING else Long.MIN_VALUE)
 
     /** Waits until the last press shows and the screen is at rest again, at most [ms]. */
     internal fun still(ms: Long, quiet: Long = 70) {
@@ -409,7 +431,8 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
     internal fun needScreen(): Outcome? {
         if (phone.locked() && !phone.unlock()) return Outcome.fail("Unlock your phone first", "Tip: Smart Lock with your earbuds keeps it unlocked in your pocket.")
         land()?.let { return Outcome.fail("${appLabel(it)} didn't open") }
-        if (phone.screen() == null) return Outcome.fail("Jarvis can't see the screen", "Turn on Jarvis in Settings → Accessibility.")
+        // Between two screens there is a moment with none.
+        if (look { true } == null) return Outcome.fail("Jarvis can't see the screen", "Turn on Jarvis in Settings → Accessibility.")
         return null
     }
 
@@ -557,7 +580,11 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
     internal companion object {
         /** How long an app may take to fill its screen after it was opened or something in it was pressed. */
         const val FILLING = 3000L
+        /** How long the first text box may take after an app was started from nothing. */
+        const val ARRIVING = 6000L
         const val SYSTEM_UI = "com.android.systemui"
+        /** Doing these again with corrected words means taking back what they did the first time. */
+        private val replaced = setOf(Act.ALARM, Act.REMINDER)
         private val notRepeated = setOf(Act.AGAIN, Act.UNDO, Act.CANCEL, Act.HELP, Act.NOTHING)
 
         /** These work on whatever is in front, so they must not run when the step before them didn't get there. */

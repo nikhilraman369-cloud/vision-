@@ -37,8 +37,8 @@ object Vocab {
         "hotspot" to listOf("hotspot", "mobile hotspot", "wifi hotspot", "personal hotspot", "portable hotspot", "tethering"),
         "location" to listOf("location", "gps", "location services", "location access"),
         "nfc" to listOf("nfc"),
-        "torch" to listOf("torch", "flashlight", "flash", "light", "torchlight"),
-        "dnd" to listOf("dnd", "focus mode", "do not disturb mode"),
+        "torch" to listOf("torch", "flashlight", "flash", "light", "torchlight", "lights", "lamp", "phone light"),
+        "dnd" to listOf("dnd", "focus mode", "do not disturb mode", "do not disturb"),
         "rotate" to listOf("autorotate", "rotation", "rotate", "autorotation", "autorotate screen"),
         "dark" to listOf("dark mode", "night mode", "dark"),
         "saver" to listOf("batterysaver", "power saving mode", "batterysaver mode", "low power mode", "power saving", "ultra power saving"),
@@ -220,6 +220,6 @@ object Vocab {
         return keys.distinct().takeIf { it.size >= 2 }
     }
 
-    /** Every way of saying anything in a closed list, for the phrasebook. */
+    /** Every way of saying anything in a closed list. */
     fun waysOf(kind: Kind): List<String> = of(kind).values.flatten()
 }

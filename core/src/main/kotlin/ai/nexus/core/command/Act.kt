@@ -1,6 +1,6 @@
 package ai.nexus.core.command
 
-/** Groups for the command guide and the phrasebook PDF. */
+/** What kind of thing an action is; decides its icon and colour. */
 enum class Cat(val title: String, val blurb: String) {
     APPS("Apps & navigation", "Open, close and move between apps and screens."),
     SCREEN("Touch & typing", "Everything your thumb does on the screen: tap, scroll, swipe, type."),
@@ -79,6 +79,6 @@ enum class Act(val cat: Cat) {
     /** Small talk, or half a sentence: there is nothing to do. */
     NOTHING(Cat.META),
 
-    /** Nothing in the phrasebook fit: tap it on screen if it is there, open it if it is an app, else search it. */
+    /** None of the others: tap it on screen if it is there, open it if it is an app, else search it. */
     ANYTHING(Cat.META),
 }

@@ -52,7 +52,7 @@ echo "::endgroup::"
 
 adb logcat -d -v epoch > /tmp/logcat.txt
 echo "=== LOG"
-grep -E " (JarvisTest|JarvisTiming|FakeEars|FakeChat) *:| ActivityTaskManager: (START|Displayed|Background)| ActivityTaskManager: .*(BAL|blocked)|AndroidRuntime.*(FATAL|ai.nexus|Exception|	at )|ActivityManager: .*ANR|ForegroundService.*nexus" /tmp/logcat.txt | grep -v "FakeEars: heard" | cut -c1-400 | tail -1500
+grep -E " (JarvisTest|JarvisTiming|JarvisTrace|FakeEars|FakeChat) *:| ActivityTaskManager: (START|Displayed|Background)| ActivityTaskManager: .*(BAL|blocked)|AndroidRuntime.*(FATAL|ai.nexus|Exception|	at )|ActivityManager: .*ANR|ForegroundService.*nexus" /tmp/logcat.txt | grep -v "FakeEars: heard" | cut -c1-400 | tail -3000
 echo "=== WARNINGS"
 grep -E " [WEF] .*(ai\.nexus|nexus)" /tmp/logcat.txt | cut -c1-300 | sort -k5 -u | head -60
 echo "=== SHOTS"

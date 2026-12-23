@@ -6,10 +6,13 @@ import ai.nexus.app.listen.Session
 import ai.nexus.app.listen.SessionState
 import ai.nexus.app.listen.Source
 import ai.nexus.app.listen.Stage
+import ai.nexus.app.phone.Reminders
 import ai.nexus.app.service.JarvisAccessibility
 import ai.nexus.app.service.JarvisService
 import ai.nexus.app.sys
 import android.app.Instrumentation
+import android.app.Notification
+import android.app.NotificationManager
 import android.app.UiAutomation
 import android.content.BroadcastReceiver
 import android.content.ComponentName
@@ -74,6 +77,7 @@ class DeviceTest : Instrumentation() {
         ui = getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         say("Android ${Build.VERSION.RELEASE} (${Build.VERSION.SDK_INT}), ${Build.SUPPORTED_ABIS.first()}, ${Runtime.getRuntime().availableProcessors()} cores")
         sh("mkdir -p /data/local/tmp/shots")
+        sh("setprop log.tag.JarvisTrace DEBUG")
         sh("settings put secure voice_recognition_service ai.nexus.app.test/ai.nexus.app.device.FakeEars")
         sh("settings put secure enabled_accessibility_services ai.nexus.app/ai.nexus.app.service.JarvisAccessibility")
         sh("settings put secure accessibility_enabled 1")
@@ -95,6 +99,7 @@ class DeviceTest : Instrumentation() {
         part("home, then an app") { afterHome() }
         part("ask Claude, then YouTube") { comprehensive() }
         part("settings") { settings() }
+        part("clock") { clock() }
         part("screen") { screen() }
         part("message") { message() }
         part("volume key") { volumeKey() }
@@ -194,9 +199,11 @@ class DeviceTest : Instrumentation() {
         Thread.sleep(3_000)
         shoot("youtube")
         check(front() == "com.google.android.youtube", "YouTube is in front at the end (${front()})")
-        check(sent() == listOf("how to make cake"), "exactly the right words were sent (${sent()})")
+        val first = sent()
+        check(first == listOf("how to make cake"), "exactly the right words were sent ($first)")
         talk("open claude and type hello and send it and then type how are you and send it")
-        check(sent().drop(1) == listOf("hello", "how are you"), "two messages one after the other (${sent().drop(1)})")
+        val then = sent().drop(first.size)
+        check(then == listOf("hello", "how are you"), "two messages one after the other ($then)")
         say(sh("dumpsys activity activities").lines().filter { "ResumedActivity" in it }.joinToString("\n"))
     }
 
@@ -215,6 +222,26 @@ class DeviceTest : Instrumentation() {
         talk("set an alarm for 7 am and start a timer for 5 minutes", shots = listOf(4_200L to "alarm"))
         shoot("timer")
         talk("what's my battery", shots = listOf(1_700L to "battery"))
+    }
+
+    private fun clock() {
+        sh("input keyevent KEYCODE_HOME"); Thread.sleep(1_000)
+        talk("set an alarm for 6 and 7 am", shots = listOf(3_400L to "alarms"))
+        say("alarms: " + sh("dumpsys alarm").lines().filter { "triggerTime=" in it }.distinct().take(6).joinToString("\n"))
+        talk("show my alarms")
+        Thread.sleep(1_500); shoot("alarm-list")
+        for (t in listOf("6:00", "7:00")) check(until(3_000) { ui.rootInActiveWindow?.findAccessibilityNodeInfosByText(t).orEmpty().isNotEmpty() }, "the clock has an alarm at $t")
+        // A reminder that comes back, and the button that ends it.
+        val nm = targetContext.sys<NotificationManager>()
+        fun shown() = nm.activeNotifications.firstOrNull { it.notification.extras.getString(Notification.EXTRA_TEXT) == "Drink water" }
+        check(Reminders.schedule(targetContext, "Drink water", System.currentTimeMillis() + 1_000, emptyList(), 2), "a reminder every two seconds is set")
+        check(until(15_000) { shown() != null }, "it is shown")
+        val first = shown()?.postTime ?: 0
+        check(until(15_000) { (shown()?.postTime ?: 0) > first }, "it comes back")
+        shown()?.notification?.actions?.firstOrNull()?.actionIntent?.send()
+        check(until(3_000) { shown() == null }, "its button ends it")
+        Thread.sleep(8_000)
+        check(shown() == null, "for good")
     }
 
     private fun screen() {

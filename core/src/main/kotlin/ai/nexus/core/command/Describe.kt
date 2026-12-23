@@ -35,9 +35,9 @@ object Describe {
             Act.TOGGLE -> setting(c)?.let { s ->
                 when (c.key("onoff") ?: c.text("onoff")) { "on" -> "Turn on $s"; "off" -> "Turn off $s"; else -> "Switch $s" }
             } ?: title(c)
-            Act.ALARM -> join(if (c.flag("wake")) "Wake you up" else "Alarm", whenText(c, now) ?: c.value("dur")?.seconds?.let { "in " + dur(it) }, text)
-            Act.TIMER -> join("Timer", c.value("dur")?.seconds?.let { dur(it) }, text)
-            Act.REMINDER -> join("Remind you", text, whenText(c, now))
+            Act.ALARM -> join(if (c.flag("wake")) "Wake you up" else "Alarm", whenText(c, now) ?: c.value("dur")?.seconds?.let { "in " + dur(it) }, often(c), text)
+            Act.TIMER -> join("Timer", c.all("dur").mapNotNull { it.seconds }.takeIf { it.isNotEmpty() }?.let { listed(it.map(::dur)) }, text)
+            Act.REMINDER -> join("Remind you", text, whenText(c, now), often(c))
             Act.EVENT -> join("Add to calendar", text, whenText(c, now))
             Act.NOTE -> join(if (c.flag("list")) "Add to your list" else "Note", text ?: quote(c.text("item")))
             Act.VOLUME -> level("Volume", c, percent = false)
@@ -203,9 +203,38 @@ object Describe {
         }
     }
 
+    private fun often(c: Command): String? = c.text("days")?.let { d -> repeated(d.map { it.digitToInt() }) } ?: c.text("every")?.toLongOrNull()?.let(::every)
+
+    /** "every hour", "every 90 min", "every 2 days". */
+    fun every(seconds: Long): String = "every " + when {
+        seconds == 604800L -> "week"
+        seconds % 86400 == 0L -> "${seconds / 86400} days"
+        seconds == 3600L -> "hour"
+        seconds == 60L -> "minute"
+        else -> dur(seconds)
+    }
+
+    /** "every day", "on weekdays", "every Monday and Friday". */
+    fun repeated(days: List<Int>): String = when (days.sorted()) {
+        (1..7).toList() -> "every day"
+        (1..5).toList() -> "on weekdays"
+        listOf(6, 7) -> "on weekends"
+        else -> "every " + listed(days.sorted().map { java.time.DayOfWeek.of(it).getDisplayName(java.time.format.TextStyle.FULL, Locale.ENGLISH) })
+    }
+
+    /** "a", "a and b", "a, b and c". */
+    fun listed(all: List<String>): String = if (all.size < 2) all.joinToString("") else all.dropLast(1).joinToString(", ") + " and " + all.last()
+
     private fun whenText(c: Command, now: LocalDateTime): String? {
-        val v = c.value("when") ?: return null
+        val all = c.all("when")
+        if (all.size > 1) return listed(all.map { whenText(it, c, now) ?: it.raw })
+        return whenText(all.firstOrNull() ?: return null, c, now)
+    }
+
+    private fun whenText(v: Value, c: Command, now: LocalDateTime): String? {
         v.moment?.let { m ->
+            // What happens every Monday has no date.
+            if ("days" in c.fixed) return if (m.hasTime) m.at.format(DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)) else null
             val date = m.at.toLocalDate()
             val day = when (date) {
                 now.toLocalDate() -> "today"

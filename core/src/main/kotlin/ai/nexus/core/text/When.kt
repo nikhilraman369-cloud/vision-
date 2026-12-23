@@ -1,6 +1,7 @@
 package ai.nexus.core.text
 
 import java.time.DayOfWeek
+import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -36,6 +37,8 @@ object When {
         "thursday" to DayOfWeek.THURSDAY, "thu" to DayOfWeek.THURSDAY, "thurs" to DayOfWeek.THURSDAY,
         "friday" to DayOfWeek.FRIDAY, "fri" to DayOfWeek.FRIDAY, "saturday" to DayOfWeek.SATURDAY, "sat" to DayOfWeek.SATURDAY,
         "sunday" to DayOfWeek.SUNDAY, "sun" to DayOfWeek.SUNDAY,
+        "somvar" to DayOfWeek.MONDAY, "mangalvar" to DayOfWeek.TUESDAY, "budhvar" to DayOfWeek.WEDNESDAY, "guruvar" to DayOfWeek.THURSDAY,
+        "shukravar" to DayOfWeek.FRIDAY, "shanivar" to DayOfWeek.SATURDAY, "ravivar" to DayOfWeek.SUNDAY, "itvar" to DayOfWeek.SUNDAY,
     )
 
     /** "7am" → 7 am, "10min" → 10 min, "730pm" → 7:30 pm. */
@@ -181,7 +184,8 @@ object When {
         val h = hourOf(ws.take(1)) ?: return null
         var rest = ws.drop(1)
         if (rest.firstOrNull() == "oh" || rest.firstOrNull() == "o") rest = rest.drop(1)
-        if (rest.isEmpty()) return null
+        // "7 30 8" is half past seven and eight, not 7:38.
+        if (rest.isEmpty() || rest.size > 1 && rest.any { it[0].isDigit() }) return null
         val m = if (rest.size == 1 && Regex("""^\d{2}$""").matches(rest[0])) rest[0].toInt() else Numbers.parseInt(rest) ?: return null
         if (m !in 0..59) return null
         return Triple(h, m, h >= 13)
@@ -314,6 +318,182 @@ object When {
             at = at.plusDays(1)
         }
         return Moment(at, hasDate = date != null, hasTime = true, ambiguous = ambiguous)
+    }
+
+    /** "At six" settled on the [morning] or the evening. */
+    fun settle(m: Moment, now: LocalDateTime, morning: Boolean): Moment {
+        if (!m.ambiguous || !m.hasTime) return m
+        var at = m.at.withHour(m.at.hour % 12 + if (morning) 0 else 12)
+        if (!at.isAfter(now)) at = at.plusDays(1)
+        return m.copy(at = at, ambiguous = false)
+    }
+
+    // ------------------------------------------------------------------ again and again
+
+    private val each = setOf("every", "each", "har")
+    private val daily = setOf("daily", "everyday", "roz", "rozana")
+    private val parts = setOf("morning", "evening", "afternoon", "night", "subah", "shaam", "raat", "dopahar")
+
+    private fun weekday(w: String): Int? = weekdays[w]?.value
+    /** "mondays". */
+    private fun weekdaysOf(w: String): Int? = if (w.endsWith("days")) weekday(w.dropLast(1)) else null
+
+    /**
+     * "every day", "on weekdays", "every monday and friday", "monday to friday": the days something repeats on (1 is
+     * Monday), and [input] without the words that said so. Null when it happens once.
+     */
+    fun repeats(input: List<String>): Pair<Set<Int>, List<String>>? {
+        val days = sortedSetOf<Int>()
+        val rest = ArrayList<String>()
+        val ws = input
+        var i = 0
+        fun on() { while (rest.lastOrNull() in setOf("on", "from", "the")) rest.removeAt(rest.size - 1) }
+        while (i < ws.size) {
+            val w = ws[i]
+            val next = ws.getOrNull(i + 1)
+            when {
+                w in daily -> { days += 1..7; i++ }
+                w in each && (next == "day" || next == "din" || next == "roz") || w == "all" && next == "days" -> { days += 1..7; i += 2 }
+                w in each && next in parts -> { days += 1..7; i++ }
+                w in setOf("weekdays", "workdays") || w in each && next in setOf("weekday", "workday") || w in setOf("week", "working") && next == "days" -> { on(); days += 1..5; i += if (w in setOf("weekdays", "workdays")) 1 else 2 }
+                w == "weekends" || w in each && next == "weekend" -> { on(); days += 6..7; i += if (w == "weekends") 1 else 2 }
+                weekday(w) != null && next in setOf("to", "through", "till", "until", "se") && ws.getOrNull(i + 2)?.let { weekday(it) } != null -> {
+                    on()
+                    var d = weekday(w)!!
+                    val end = weekday(ws[i + 2])!!
+                    while (true) { days += d; if (d == end) break; d = d % 7 + 1 }
+                    i += 3
+                }
+                w in each && next?.let { weekday(it) } != null || weekdaysOf(w) != null -> {
+                    on()
+                    if (w in each) i++
+                    // "every monday, wednesday and friday"
+                    while (true) {
+                        days += weekday(ws[i]) ?: weekdaysOf(ws[i])!!
+                        i++
+                        val k = if (ws.getOrNull(i) in ands) i + 1 else i
+                        if (ws.getOrNull(k)?.let { weekday(it) ?: weekdaysOf(it) } == null) break
+                        i = k
+                    }
+                }
+                else -> { rest += w; i++ }
+            }
+        }
+        return if (days.isEmpty()) null else days to rest
+    }
+
+    /** "every 2 hours", "every half an hour", "har ghante": how often, in seconds, and [input] without it. Days are for [repeats]. */
+    fun every(input: List<String>): Pair<Long, List<String>>? {
+        val i = input.indexOfFirst { it in each }
+        if (i < 0) return null
+        for (k in minOf(input.size, i + 6) downTo i + 2)
+            duration(input.subList(i + 1, k))?.let { if (it >= 60 && it != 86400L) return it to input.take(i) + input.drop(k) }
+        return null
+    }
+
+    // ------------------------------------------------------------------ several at once
+
+    private val ands = setOf("and", "aur", "&")
+    private val halves = setOf("am", "pm")
+
+    /** Words around a time that say nothing about when: "another for 7", "one at six". */
+    private val around = setOf("another", "again", "also", "one", "second", "other", "too", "for", "at", "a", "an", "the", "set", "then", "plus", "more")
+
+    /** [input] cut where one time ends and the next begins: at an "and", and after an "am" that a number follows. */
+    private fun pieces(input: List<String>): List<List<String>> {
+        val out = ArrayList<MutableList<String>>()
+        var now = ArrayList<String>()
+        val ws = explode(input)
+        for ((i, w) in ws.withIndex()) {
+            if (w in ands) { if (now.isNotEmpty()) out += now; now = ArrayList(); continue }
+            now += w
+            if (w in halves && ws.getOrNull(i + 1)?.firstOrNull()?.isDigit() == true) { out += now; now = ArrayList() }
+        }
+        if (now.isNotEmpty()) out += now
+        // "one at six": the "one" is an alarm, not an hour.
+        return out.map { p -> var k = 0; while (k < p.size - 1 && p[k] in around && (p[k] != "one" || p[k + 1] in setOf("at", "for"))) k++; p.drop(k) }
+    }
+
+    /** "5 30 5 45": two times without an "and" between them. */
+    private fun cut(p: List<String>, now: LocalDateTime): List<List<String>> {
+        fun time(ws: List<String>) = moment(ws, now)?.hasTime == true
+        // "6 7 and 8 am": nobody says 6:07 like that.
+        val hours = p.size == 2 && p.all { w -> Numbers.parseInt(listOf(w)) in 1..9 && w != "05" && !w.startsWith("0") }
+        if (!hours && time(p)) return listOf(p)
+        for (k in p.size - 1 downTo 1) if (time(p.take(k))) cut(p.drop(k), now).let { rest -> if (rest.all(::time)) return listOf(p.take(k)) + rest }
+        return listOf(p)
+    }
+
+    /** "One minute two minutes": a unit that isn't smaller than the last one belongs to the next length. */
+    private fun cutLengths(p: List<String>): List<List<String>> {
+        val out = arrayListOf(ArrayList<String>())
+        var open = ArrayList<String>()
+        var last = Long.MAX_VALUE
+        for (w in p) {
+            open += w
+            val u = unitSeconds[w] ?: continue
+            if (u >= last) out += ArrayList<String>()
+            out.last() += open
+            open = ArrayList()
+            last = u
+        }
+        out.last() += open
+        return out
+    }
+
+    /**
+     * "6 and 7 am", "6:30, 7 and 7:30 tomorrow morning", "8 am and 8 pm": every time that was said. Empty when [input] is
+     * a single time. What is said once counts for all of them, and hours without am or pm end up next to each other.
+     */
+    fun several(input: List<String>, now: LocalDateTime): List<Moment> {
+        val parts = pieces(input).let { ps -> if (ps.size > 1) ps.flatMap { cut(it, now) } else ps }
+        if (parts.size !in 2..8) return emptyList()
+        val said = parts.map { p -> moment(p, now)?.takeIf { it.hasTime } ?: return emptyList() }
+        val dated = said.any { it.hasDate }
+
+        /** The first time after [t] that fits what was said in place [i]. */
+        fun next(i: Int, t: LocalDateTime): LocalDateTime? {
+            val m = said[i]
+            val step = if (m.ambiguous) 12L else 24L
+            if (m.hasDate) return listOf(m.at.withHour(m.at.hour % 12), m.at.withHour(m.at.hour % 12 + 12)).filter { m.ambiguous || it == m.at }.firstOrNull { it.isAfter(t) }
+            var at = LocalDateTime.of(t.toLocalDate().minusDays(1), m.at.toLocalTime())
+            while (!at.isAfter(t)) at = at.plusHours(step)
+            return at
+        }
+
+        fun from(first: LocalDateTime): List<LocalDateTime>? {
+            val out = arrayListOf(first)
+            for (i in 1 until said.size) out += next(i, out.last()) ?: return null
+            return out
+        }
+
+        val starts = ArrayList<LocalDateTime>()
+        if (said[0].hasDate) starts += if (said[0].ambiguous) listOf(said[0].at, said[0].at.withHour((said[0].at.hour + 12) % 24)) else listOf(said[0].at)
+        else { var at = now; while (starts.size < 20) { at = next(0, at)!!; starts += at } }
+        // The closest together wins; between equals, the time that would have been taken by itself.
+        val best = starts.mapNotNull(::from).minWithOrNull(compareBy<List<LocalDateTime>>({ Duration.between(it.first(), it.last()) }, { it.first() != said[0].at }, { it.first() })) ?: return said
+        val open = said.all { it.ambiguous }
+        return best.map { at ->
+            var t = at
+            // Without a date each one is simply the next time the clock shows it.
+            if (!dated) { t = LocalDateTime.of(now.toLocalDate(), at.toLocalTime()); if (!t.isAfter(now)) t = t.plusDays(1) }
+            Moment(t, hasDate = dated, hasTime = true, ambiguous = open)
+        }
+    }
+
+    /** "5 and 10 minutes", "5 minutes and another for 10 minutes": every length that was said, in seconds. Empty when it is one ("5 minutes and 30 seconds"). */
+    fun lengths(input: List<String>): List<Long> {
+        val parts = pieces(input).flatMap(::cutLengths)
+            // "5 10 and 15 minutes".
+            .flatMap { p -> if (p.size > 1 && p.all { w -> w.all(Char::isDigit) }) p.map { listOf(it) } else listOf(p) }
+        if (parts.size !in 2..8) return emptyList()
+        fun unit(p: List<String>) = p.lastOrNull { it in unitSeconds }
+        val last = unit(parts.last()) ?: return emptyList()
+        val units = parts.map { unitSeconds.getValue(unit(it) ?: last) }
+        // "Two and a half hours", "a hundred and twenty minutes": the "and" is inside one number.
+        if (parts.drop(1).any { it[0] == "half" || it[0] == "quarter" } || input.any { it == "hundred" || it == "thousand" }) return emptyList()
+        if (units.zipWithNext().all { (a, b) -> b < a }) return emptyList()
+        return parts.map { p -> duration(p) ?: duration(p + last) ?: return emptyList() }
     }
 
     /** The hour (0-23) to set an alarm for [c] after [now]: "at 6" in the afternoon means 6 pm. */

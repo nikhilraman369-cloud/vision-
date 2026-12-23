@@ -218,20 +218,23 @@ internal fun Executor.draftMessage(cmd: Command) {
     if (needScreen() != null) return
     val s = openWhatsAppChat(c, wa, null) ?: return
     val box = chatBox(s)?.takeIf { !notOnWhatsApp(s) } ?: return
-    writeInto(box, text, c.name)
+    writeInto(s, box, text, c.name)
 }
 
 /** The answer appears in the open chat while it is being said. */
 internal fun Executor.draftReply(raw: String) {
     if ((phone.coming?.pkg ?: phone.foreground()) !in chatApps || needScreen() != null || safeHere() != null) return
     val s = look { isChatScreen(it) } ?: return
-    writeInto(chatBox(s)!!, dictation(raw), null)
+    writeInto(s, chatBox(s)!!, dictation(raw), null)
 }
 
-private fun Executor.writeInto(box: UiNode, text: String, to: String?) {
+private fun Executor.writeInto(s: ScreenSnapshot, box: UiNode, text: String, to: String?) {
     val w = writing[step]?.takeIf { it.to == to } ?: Writing(shown(box), to = to, opened = to != null).also { writing[step] = it }
-    if (shown(box) != text && fill(box, text)) w.now = text
+    if (shown(box) != text && fillChat(s, box, text)) w.now = text
 }
+
+/** Like [fill], but never in another chat than the one on [s]. */
+private fun Executor.fillChat(s: ScreenSnapshot, box: UiNode, text: String): Boolean = fill(box, text) { sc -> chatBox(sc)?.takeIf { chatWith(sc) == chatWith(s) } }
 
 private fun Executor.whatsappFor(app: String): String? = when (app) {
     "whatsapp" -> installedFirst(listOf(Intents.WHATSAPP, Intents.WHATSAPP_BUSINESS))
@@ -281,7 +284,7 @@ internal fun Executor.whatsappSend(c: ContactInfo, text: String, app: String): O
         return if (numberOf(c) != null) sms(c, text, confirmFirst = false).let { if (it.ok) Outcome.done("Texted ${c.name}", "Not on WhatsApp, so sent as SMS.") else it } else Outcome.fail("${c.name} isn't on WhatsApp")
     }
     val box = chatBox(s) ?: return Outcome.fail("Couldn't open the chat")
-    if (shown(box).trim() != text.trim() && !fill(box, text)) return Outcome.fail("Couldn't type in WhatsApp")
+    if (shown(box).trim() != text.trim() && !fillChat(s, box, text)) return Outcome.fail("Couldn't type in WhatsApp")
     if (!send()) return Outcome.fail("Couldn't press Send", "The message is typed: tap send.")
     backToStart()
     return Outcome.done("Sent to ${c.name}", text)
@@ -294,7 +297,7 @@ private fun Executor.appSend(app: String, c: ContactInfo, text: String): Outcome
     needScreen()?.let { return it }
     val s = chatInApp(pkg, c.name) ?: return Outcome.fail("Couldn't find ${c.name} in $label")
     val box = chatBox(s) ?: return Outcome.fail("Couldn't open the chat")
-    if (!fill(box, text)) return Outcome.fail("Couldn't type in $label")
+    if (!fillChat(s, box, text)) return Outcome.fail("Couldn't type in $label")
     if (!send()) return Outcome.fail("Couldn't press Send", "The message is typed: tap send.")
     backToStart()
     return Outcome.done("Sent to ${c.name} on $label", text)
@@ -337,7 +340,7 @@ internal fun Executor.reply(raw: String, cmd: Command?): Outcome {
             val name = chatWith(s)
             if (!confirm("Reply" + (name?.let { " to $it" } ?: ""), text)) { drop(step); return Outcome.done("Cancelled") }
             val box = chatBox(s)!!
-            if (shown(box) != text && !fill(box, text)) return Outcome.fail("Couldn't type here")
+            if (shown(box) != text && !fillChat(s, box, text)) return Outcome.fail("Couldn't type here")
             return if (send()) Outcome.done("Replied" + (name?.let { " to $it" } ?: ""), text) else Outcome.fail("Couldn't press Send", "The message is typed: tap send.")
         }
     }

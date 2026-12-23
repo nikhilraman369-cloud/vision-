@@ -1,8 +1,9 @@
 package ai.nexus.core.exec
 
-import ai.nexus.core.text.Moment
-
 import ai.nexus.core.command.Command
+import ai.nexus.core.command.Describe
+import ai.nexus.core.command.Describe.listed
+import ai.nexus.core.command.Describe.repeated
 import ai.nexus.core.screen.ScreenSnapshot
 import ai.nexus.core.text.When
 import java.time.Duration
@@ -31,36 +32,47 @@ private val clockPackages = listOf("com.google.android.deskclock", "com.android.
 private fun Executor.clockApp(): String? = world.defaultApp("clock")?.takeIf { phone.installed(it) } ?: installedFirst(clockPackages)
 private fun isClock(pkg: String) = pkg in clockPackages || pkg.contains("clock", ignoreCase = true)
 
+/** The days a step repeats on, 1 for Monday to 7 for Sunday. */
+private fun often(cmd: Command): List<Int> = cmd.text("days")?.map { it.digitToInt() }.orEmpty()
+
 internal fun Executor.alarm(cmd: Command): Outcome {
     val now = phone.now()
+    val days = often(cmd)
     // "Set an alarm for 30 minutes" means half an hour from now.
-    val m = cmd.value("when")?.moment ?: cmd.value("dur")?.seconds?.let { Moment(now.plusSeconds(it).withSecond(0).withNano(0), hasDate = false, hasTime = true) }
-        ?: return started(IntentSpec(Intents.SET_ALARM), "New alarm", "Pick a time.")
-    var at = m.at
-    // "Wake me up at 6:30" means the morning, even said in the afternoon; so does "an alarm for 5 tomorrow".
-    if (m.ambiguous && at.hour >= 12 && (cmd.flag("wake") || (m.hasDate && at.hour in 16..18))) {
-        at = at.minusHours(12); if (at.isBefore(now)) at = at.plusDays(1)
-    }
+    val times = cmd.all("when").mapNotNull { v -> v.moment?.let { if (cmd.flag("wake")) When.settle(it, now, morning = true) else it }?.at }.ifEmpty { cmd.all("dur").mapNotNull { it.seconds }.map { now.plusSeconds(it).withSecond(0).withNano(0) } }
+    if (times.isEmpty()) return started(IntentSpec(Intents.SET_ALARM), "New alarm", "Pick a time.")
     val label = cmd.text("text")?.let { cap(it) }
-    if (Duration.between(now, at).toHours() >= 24) {
-        // Clock apps only take a time of day; days ahead become a reminder instead.
-        return if (phone.remind(label ?: "Alarm", at)) Outcome.done("Reminder set for ${whenText(at)}", "Alarms only work within a day, so this is a reminder.")
-        else Outcome.fail("Couldn't set it")
-    }
-    if (!phone.start(Intents.alarm(at.hour, at.minute, label))) return Outcome.fail("No clock app for alarms")
-    // A clock that shows its editor anyway: save it, once nothing else is waiting.
+    // Clock apps only take a time of day; days ahead become a reminder instead.
+    val (far, near) = times.partition { days.isEmpty() && Duration.between(now, it).toHours() >= 24 }
+    if (far.any { !phone.remind(label ?: "Alarm", it) }) return Outcome.fail("Couldn't set it")
+    val forget = { far.forEach { phone.forget(label ?: "Alarm", it) } }
+    if (near.isEmpty()) return Outcome.done("Reminder set for ${listed(far.map { whenText(it) })}", "Alarms only work within a day, so this is a reminder.", undo = { forget(); Outcome.done("Reminder removed") })
+    // A clock that shows its editor anyway: save it.
     fun save(s: ScreenSnapshot) = if (isClock(s.packageName)) Find.byLabels(s, listOf("Save", "Done", "OK", "✓", "Tick")) { !it.editable } else null
-    if (!phone.locked()) later += { waitFor(700) { save(it) != null }?.let { s -> press(s, save(s)!!); still(400); backToStart() } }
-    val h = at.hour; val min = at.minute
-    return Outcome.done("Alarm set for ${fmtTime(at)}", whenText(at).substringBefore(" at ").let { d -> if (d.startsWith("in ")) d else cap(d) } + (label?.let { " · $it" } ?: ""),
-        undo = { phone.start(Intents.dismissAlarm("android.time", h, min)); Outcome.done("Alarm removed") })
+    fun saved(ms: Long): Boolean = waitFor(ms) { save(it) != null }?.let { s -> press(s, save(s)!!); still(400); true } ?: false
+    near.forEachIndexed { k, at ->
+        // The clock takes them one at a time.
+        if (k > 0 && (phone.locked() || !saved(350))) phone.sleep(if (phone.locked()) 350 else 50)
+        if (!phone.start(Intents.alarm(at.hour, at.minute, label, days))) return Outcome.fail("No clock app for alarms")
+    }
+    if (!phone.locked()) later += { if (saved(700)) backToStart() }
+    val day = if (days.isNotEmpty()) cap(repeated(days)) else near.map { at -> whenText(at).substringBefore(" at ").let { d -> if (d.startsWith("in ")) d else cap(d) } }.distinct().joinToString(", ")
+    val more = if (far.isEmpty()) "" else " · reminder ${listed(far.map { whenText(it) })}"
+    return Outcome.done("Alarm${if (near.size > 1) "s" else ""} set for ${listed(near.map { fmtTime(it) })}", day + more + (label?.let { " · $it" } ?: ""), undo = {
+        val gone = near.mapIndexed { k, at -> if (k > 0) phone.sleep(350); phone.start(Intents.dismissAlarm("android.time", at.hour, at.minute)) }.all { it }
+        forget()
+        if (gone) Outcome.done(if (near.size > 1) "Alarms removed" else "Alarm removed") else Outcome.fail("Couldn't remove it", "Switch it off in the clock.")
+    })
 }
 
 internal fun Executor.timer(cmd: Command): Outcome {
-    val secs = cmd.value("dur")?.seconds ?: cmd.num("dur")?.toLong() ?: return started(IntentSpec(Intents.SET_TIMER), "New timer", "Pick a length.")
+    val all = cmd.all("dur").mapNotNull { it.seconds }.ifEmpty { listOfNotNull(cmd.num("dur")?.toLong()) }.ifEmpty { return started(IntentSpec(Intents.SET_TIMER), "New timer", "Pick a length.") }
     val label = cmd.text("text")?.let { cap(it) }
-    if (!phone.start(Intents.timer(secs, label))) return Outcome.fail("No clock app for timers")
-    return Outcome.done("Timer: ${duration(secs)}", label)
+    all.forEachIndexed { k, secs ->
+        if (k > 0) phone.sleep(350)
+        if (!phone.start(Intents.timer(secs, label))) return Outcome.fail("No clock app for timers")
+    }
+    return Outcome.done("Timer${if (all.size > 1) "s" else ""}: ${listed(all.map { duration(it) })}", label)
 }
 
 internal fun Executor.stopwatch(stop: Boolean): Outcome {
@@ -118,12 +130,21 @@ internal fun Executor.cancelTimer(): Outcome {
 internal fun Executor.reminder(cmd: Command): Outcome {
     val text = cmd.text("text")?.let { cap(dictation(it)) } ?: "Reminder"
     val now = phone.now()
-    val m = cmd.value("when")?.moment
-    var at = m?.at ?: if (now.hour < 17) now.withHour(18).withMinute(0) else now.plusHours(1)
-    at = at.withSecond(0).withNano(0)
-    if (at.isBefore(now)) at = at.plusDays(1)
-    if (!phone.remind(text, at)) return Outcome.fail("Couldn't set the reminder", "Allow Jarvis to post notifications and set alarms in Setup.")
-    return Outcome.done("Reminder ${whenText(at)}", text)
+    val days = often(cmd)
+    val every = cmd.text("every")?.toLongOrNull() ?: 0
+    val said = cmd.all("when").mapNotNull { it.moment?.at }.ifEmpty { listOf(if (days.isNotEmpty()) now.withHour(9).withMinute(0) else if (now.hour < 17) now.withHour(18).withMinute(0) else now.plusHours(1)) }
+    val times = said.map { t ->
+        var at = t.withSecond(0).withNano(0)
+        while (!at.isAfter(now) || days.isNotEmpty() && at.dayOfWeek.value !in days) at = at.plusDays(1)
+        at
+    }
+    if (times.any { !phone.remind(text, it, days, every) }) return Outcome.fail("Couldn't set the reminder", "Allow Jarvis to post notifications and set alarms in Setup.")
+    val at = when {
+        every > 0 -> "${Describe.every(every)}, first at ${fmtTime(times.first())}"
+        days.isNotEmpty() -> "${repeated(days)} at ${listed(times.map { fmtTime(it) })}"
+        else -> listed(times.map { whenText(it) })
+    }
+    return Outcome.done("Reminder $at", text, undo = { times.forEach { phone.forget(text, it) }; Outcome.done("Reminder removed") })
 }
 
 internal fun Executor.event(cmd: Command): Outcome {

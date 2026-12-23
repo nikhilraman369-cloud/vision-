@@ -1,6 +1,7 @@
 package ai.nexus.app.service
 
 import ai.nexus.app.sys
+import ai.nexus.app.trace
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.ComponentName
@@ -156,6 +157,8 @@ class JarvisAccessibility : AccessibilityService() {
     // ---------------------------------------------------------------- reading the screen
 
     private val dirty = AtomicBoolean(true)
+    /** A node that should be there didn't answer: Android's own memory of the screen can't be trusted. */
+    private val stale = AtomicBoolean(false)
     @Volatile private var cached: ScreenSnapshot? = null
     @Volatile private var cachedAt = 0L
     private val nextId = AtomicInteger(1)
@@ -173,8 +176,11 @@ class JarvisAccessibility : AccessibilityService() {
     /** What's on screen now, without Jarvis's own bubble and cards. */
     fun snapshot(): ScreenSnapshot? {
         val c = cached
-        if (c != null && !dirty.get() && SystemClock.uptimeMillis() - cachedAt < 250) return c
-        dirty.set(false)
+        val news = dirty.getAndSet(false)
+        val from = SystemClock.uptimeMillis()
+        if (c != null && !news && from - cachedAt < 250) return c
+        // Nobody reported a change and somebody is still looking for something: ask the app itself, not Android's memory of it.
+        if ((stale.getAndSet(false) || !news) && Build.VERSION.SDK_INT >= 33) runCatching { clearCache() }
         val size = screenSize()
         val ws = runCatching { windows }.getOrNull().orEmpty()
         val keyboard = ws.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
@@ -182,7 +188,8 @@ class JarvisAccessibility : AccessibilityService() {
         val shade = ws.firstOrNull { w ->
             w.type == AccessibilityWindowInfo.TYPE_SYSTEM && Rect().also { w.getBoundsInScreen(it) }.height() > size.y / 2 && w.root?.packageName == SYSTEMUI
         }
-        val root = shade?.root ?: appWindow(includeOwn = false)?.root ?: rootInActiveWindow?.takeIf { it.packageName?.toString() != packageName } ?: return null
+        val root = shade?.root ?: appWindow(includeOwn = false)?.root ?: rootInActiveWindow?.takeIf { it.packageName?.toString() != packageName }
+        if (root == null) { trace { "no screen: " + ws.joinToString { w -> "${w.type} ${owners[w.id]}" } }; return null }
         val map = HashMap<Int, AccessibilityNodeInfo>(512)
         val budget = intArrayOf(3000)
         val tree = convert(root, 0, budget, map) ?: return null
@@ -190,6 +197,7 @@ class JarvisAccessibility : AccessibilityService() {
         val snap = ScreenSnapshot(root.packageName?.toString() ?: "", tree, null, size.x, size.y, keyboard)
         cached = snap
         cachedAt = SystemClock.uptimeMillis()
+        trace { "read ${snap.packageName}: ${snap.nodes.size} nodes, ${snap.nodes.count { it.editable }} boxes, ${cachedAt - from} ms" + if (news) "" else ", unasked" }
         return snap
     }
 
@@ -234,10 +242,13 @@ class JarvisAccessibility : AccessibilityService() {
 
     private fun done(ok: Boolean): Boolean { if (ok) dirty.set(true); return ok }
 
+    /** It didn't work: whatever was read before is old. */
+    private fun refused(why: String): Boolean { trace { why }; stale.set(true); dirty.set(true); return false }
+
     // ---------------------------------------------------------------- acting on nodes
 
     fun click(node: UiNode): Boolean {
-        var n = liveNode(node) ?: return false
+        var n = liveNode(node) ?: return refused("the button is gone")
         repeat(6) {
             if (n.isClickable && n.isEnabled && n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return done(true)
             n = n.parent ?: return false
@@ -269,11 +280,11 @@ class JarvisAccessibility : AccessibilityService() {
     }
 
     fun setText(node: UiNode, text: String): Boolean {
-        val n = liveNode(node) ?: return false
+        val n = liveNode(node) ?: return refused("the box is gone")
         if (n.isPassword) return false
         if (!n.isFocused) n.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
-        if (!n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return false
+        if (!n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return refused("the box takes no text")
         // Cursor to the end, like a person would leave it.
         val sel = Bundle().apply {
             putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, text.length)

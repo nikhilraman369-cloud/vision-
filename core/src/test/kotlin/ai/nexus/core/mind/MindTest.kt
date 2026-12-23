@@ -29,7 +29,7 @@ class MindTest {
         val lines = javaClass.getResource("/phrases.txt")!!.readText().lines().filter { " => " in it }
         val ok = lines.count { line ->
             val (said, want) = line.split(" => ", limit = 2)
-            val got = Bench.plainly(Bench.effect(Bench.meaning.steps(Bench.mind.read(said), Scene(null)).map { it.command }))
+            val got = Bench.plainly(Bench.effect(Bench.meaning.steps(Bench.meaning.whole(Bench.mind.read(said)), Scene(null)).map { it.command }))
             val was = Bench.plainly(want.split(" | "))
             // A question is googled as it was said, however much of it the old matcher called the query.
             (got == was || was == listOf("GOOGLE[]") && got.size == 1 && got[0].startsWith("GOOGLE[")).also { if (!it) log.append("$said\n    got  ${got.joinToString(" | ")}\n    was  ${was.joinToString(" | ")}\n") }
@@ -94,6 +94,63 @@ class MindTest {
             val did = Bench.say(said).fired.joinToString(" | ") { f ->
                 val c = f.command
                 listOfNotNull(c.act.name, c.value("app")?.app?.pkg, c.value("contact")?.contact?.name, c.text("text"), c.text("song")).joinToString(" ")
+            }
+            if (did == right) null else "$said: $did"
+        }
+        assertTrue(bad.isEmpty(), bad.joinToString("\n", "\n"))
+    }
+
+    /** Several times at once, what repeats, and small words that decide everything. It is half past two on a Saturday. */
+    @Test fun `times, repeats and little words`() {
+        assumeTrue(Bench.ready)
+        val want = """
+            set an alarm for 6 and 7 am => ALARM 13 06:00 13 07:00
+            set two alarms one at six and one at seven => ALARM 12 18:00 12 19:00
+            set alarms for 6 30 and 7 30 => ALARM 12 18:30 12 19:30
+            set an alarm for 6 am and another for 7 am => ALARM 13 06:00 13 07:00
+            wake me up at 6 and again at 6 30 => ALARM 13 06:00 13 06:30
+            set alarms at 6 am 6 15 am and 6 30 am => ALARM 13 06:00 13 06:15 13 06:30
+            set an alarm for 5 30 5 45 and 6 am => ALARM 13 05:30 13 05:45 13 06:00
+            wake me up tomorrow at 6 and 6 30 => ALARM 13 06:00 13 06:30
+            set an alarm for 6 am and an alarm for 7 am => ALARM 13 06:00 | ALARM 13 07:00 plus
+            set an alarm for 6 am and open youtube => ALARM 13 06:00 | OPEN_APP
+            set an alarm for tomorrow at 5 => ALARM 13 05:00
+            set an alarm for every day at 7 am => ALARM 13 07:00 days=1234567
+            wake me up every day at 6 => ALARM 13 06:00 days=1234567
+            set a daily alarm for 7 am => ALARM 13 07:00 days=1234567
+            set an alarm for 6 30 monday to friday => ALARM 13 06:30 days=12345
+            wake me up at 6 on weekdays and at 9 on weekends => ALARM 13 06:00 days=12345 | ALARM 13 09:00 days=67
+            remind me tomorrow to call mom at 5 pm => REMINDER 13 17:00 call mom
+            remind me at 5 pm to call mom tomorrow => REMINDER 13 17:00 call mom
+            remind me to take medicine at 8 am and 8 pm => REMINDER 13 08:00 12 20:00 take medicine
+            remind me to call mom at 5 and dad at 6 => REMINDER 12 17:00 call mom | REMINDER 12 18:00 dad
+            every monday at 9 remind me to submit the report => REMINDER 13 09:00 submit the report days=1
+            remind me to drink water every 2 hours => REMINDER 12 16:30 drink water every=7200
+            set timers for 5 and 10 minutes => TIMER 300 600
+            set a timer for 5 minutes and another for 10 minutes => TIMER 300 600
+            set a timer for 5 minutes and 30 seconds => TIMER 330
+            turn on the lights => TOGGLE torch onoff=on
+            turn the lights off => TOGGLE torch onoff=off
+            switch to light mode => TOGGLE dark onoff=off
+            make it dark => TOGGLE dark onoff=on
+            don't let anyone disturb me => TOGGLE dnd onoff=on
+            no calls please => TOGGLE dnd onoff=on
+            be quiet => VOLUME op=down
+            play whatever you want => RESUME
+            play something relaxing => PLAY relaxing music
+            search gluten free menus => SEARCH gluten free menus
+            i'm going to sleep =>
+            stop people from disturbing me =>
+            hmm let me see =>
+            it's too dark in here =>
+        """.trimIndent().lines()
+        val bad = want.mapNotNull { line ->
+            val (said, right) = line.split("=>").map { it.trim() }
+            val did = Bench.say(said).fired.joinToString(" | ") { f ->
+                val c = f.command
+                (listOf(c.act.name) + c.all("when").map { it.moment!!.at.format(java.time.format.DateTimeFormatter.ofPattern("dd HH:mm")) } + c.all("dur").map { "${it.seconds}" } +
+                    listOfNotNull(c.key("setting"), c.text("text"), c.text("song"), c.text("query")) + listOf("onoff", "op", "days", "every").mapNotNull { k -> c.fixed[k]?.let { "$k=$it" } } +
+                    listOfNotNull("plus".takeIf { c.flag(it) })).joinToString(" ")
             }
             if (did == right) null else "$said: $did"
         }

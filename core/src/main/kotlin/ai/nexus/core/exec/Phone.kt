@@ -181,7 +181,10 @@ interface Phone {
     fun orientation(mode: String): Boolean
 
     // ---------------------------------------------------------------- time, places, files, web
-    fun remind(text: String, at: LocalDateTime): Boolean
+    /** Shows [text] at [at], and again on every one of [days] (1 for Monday to 7 for Sunday) or [every] so many seconds, if given. */
+    fun remind(text: String, at: LocalDateTime, days: List<Int> = emptyList(), every: Long = 0): Boolean
+    /** Takes a reminder back. */
+    fun forget(text: String, at: LocalDateTime)
     fun addEvent(title: String, start: LocalDateTime, allDay: Boolean): Boolean
     /** Events on [day], or null without calendar access. */
     fun events(day: LocalDate): List<CalendarItem>?

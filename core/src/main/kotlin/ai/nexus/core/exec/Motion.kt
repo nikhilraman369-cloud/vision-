@@ -21,12 +21,16 @@ class Motion(private val phone: Phone) : Phone by phone {
     var movedAt = Long.MIN_VALUE / 2
         private set
 
+    /** When the last app that was opened came to the front. */
+    var arrivedAt = Long.MIN_VALUE / 2
+        private set
+
     /** Go back to where the user was once nothing else is waiting. */
     var returning = false
 
     /** What was coming is here (or never came). */
     fun landed(arrived: Boolean) {
-        if (arrived) movedAt = phone.clock()
+        if (arrived) { movedAt = phone.clock(); arrivedAt = movedAt }
         coming = null
         stirred = false
     }

@@ -2,6 +2,7 @@ package ai.nexus.app
 
 import android.app.Application
 import android.content.Context
+import android.util.Log
 import android.os.Process
 import ai.nexus.app.listen.HeadsetVr
 import ai.nexus.app.listen.Session
@@ -49,5 +50,8 @@ class JarvisApp : Application() {
 }
 
 /** A system service. They always exist on a phone; this keeps every call site non-null whatever the SDK's annotations say. */
+/** For the emulator test only: says what is going on when `setprop log.tag.JarvisTrace DEBUG` was run over adb. Silent otherwise. */
+inline fun trace(what: () -> String) { if (Log.isLoggable("JarvisTrace", Log.DEBUG)) Log.d("JarvisTrace", what()) }
+
 inline fun <reified T : Any> Context.sys(): T =
     requireNotNull(getSystemService(T::class.java)) { "missing system service ${T::class.java.simpleName}" }

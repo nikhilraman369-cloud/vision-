@@ -1,6 +1,7 @@
 package ai.nexus.app.overlay
 
 import ai.nexus.app.sys
+import ai.nexus.app.trace
 import android.app.KeyguardManager
 import android.content.Intent
 import android.graphics.Canvas
@@ -300,6 +301,7 @@ class Overlay(private val service: JarvisAccessibility) {
     /** You touched the app under Jarvis at [at]. Jarvis's own taps and the bubble don't count, however late the news of them comes. */
     private fun touchedOutside(at: Long) {
         main.postDelayed({
+            trace { "a touch at $at; the bubble's $bubbleTouched, Jarvis's own $gestureFrom to $gestureTo" }
             if (at - bubbleTouched > 400 && (at < gestureFrom - 50 || at > gestureTo + 150)) app.session.touchedElsewhere(at)
         }, 40)
     }

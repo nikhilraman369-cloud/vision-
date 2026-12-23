@@ -52,9 +52,8 @@ jobs:
           name: nexus-debug-apk
           path: nexus.apk
 
-      # Publishes the APK and the phrasebook at fixed, easy links:
+      # Publishes the APK at a fixed, easy link:
       # https://github.com/<owner>/<repo>/releases/download/latest-build/nexus.apk
-      # https://github.com/<owner>/<repo>/releases/download/latest-build/Jarvis-Phrasebook.pdf
       # Work-in-progress commits ("[wip]" in the message) are built and tested but not published.
       - name: Publish download
         if: ${{ !contains(github.event.head_commit.message, '[wip]') }}
@@ -64,12 +63,10 @@ jobs:
           name: Jarvis latest build
           body: |
             Download **nexus.apk** below and open it on your Android phone to install.
-            **Jarvis-Phrasebook.pdf** lists every command with tested ways to say it.
+            There is no list of commands: say it your own way.
             Built from commit ${{ github.sha }}.
             Signing: ${{ env.SIGNING }}
-          files: |
-            nexus.apk
-            docs/Jarvis-Phrasebook.pdf
+          files: nexus.apk
           make_latest: true
           prerelease: false
 

@@ -1,4 +1,7 @@
-"""Reads the model's output back into steps, and scores it against the exam."""
+"""Reads the model's output back into steps, and scores it against the exam.
+
+The app does this in core/mind/Mind.kt, which goes a little further: it reads doubtful parts once more by themselves,
+sends one text to several people, and understands "no, cancel" at the end. MindTest scores that version."""
 import re
 import numpy as np
 from grammar import INTENTS, SLOTS, NEED

@@ -41,6 +41,8 @@ data class Command(
     fun keys(name: String): List<String> = slots[name]?.keys?.takeIf { it.isNotEmpty() } ?: listOfNotNull(key(name))
     fun num(name: String): Double? = slots[name]?.num ?: fixed[name]?.toDoubleOrNull()
     fun flag(name: String): Boolean = fixed[name] == "1" || fixed[name] == "true"
+    /** Every value of [name] when several were said: "when", "when2", "when3". */
+    fun all(name: String): List<Value> = listOfNotNull(slots[name]) + generateSequence(2) { it + 1 }.map { slots["$name$it"] }.takeWhile { it != null }.filterNotNull()
 
     override fun toString(): String = buildString {
         append(act)

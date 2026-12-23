@@ -147,6 +147,44 @@ class SpeedTest {
         assertEquals(listOf("hello", "how are you"), p.sent)
     }
 
+    /** On a slow phone the box is on screen before it takes any words, and what it took may be gone when the app is through starting. */
+    @Test fun `an app that is still starting gets the words as soon as it takes them`() {
+        val p = phone { chatApp(splash = 600, ready = 700, button = 30); takesTextFrom = 1900 }
+        val rig = Rig(p)
+        rig.x.begin()
+        rig.x.run(0, rig.commands("open Claude").single())
+        for (t in listOf("how", "how to make")) rig.x.draft(1, rig.commands("type $t").single())
+        assertTrue(rig.x.run(1, rig.commands("type how to make cake").single()).ok)
+        assertTrue(rig.x.run(2, rig.commands("send it").single()).ok)
+        assertEquals(listOf("how to make cake"), p.sent)
+        assertTrue(p.t in 1900..2100, "${p.t} ms")
+    }
+
+    @Test fun `words an app lost while it was starting are written again before Send`() {
+        val p = phone { chatApp(splash = 300, ready = 400, button = 30) }
+        val rig = Rig(p)
+        rig.x.begin()
+        rig.x.run(0, rig.commands("open Claude").single())
+        assertTrue(rig.x.run(1, rig.commands("type hello").single()).ok)
+        // The app begins its screen anew.
+        p.screenNow = Ui.screen(CLAUDE, Ui.node(hint = "Chat with Claude", edit = true, focused = true, b = Bounds(40, 2100, 900, 2250)))
+        assertTrue(rig.x.run(2, rig.commands("send it").single()).ok)
+        assertEquals(listOf("hello"), p.sent)
+    }
+
+    /** The first try failed because the box came late. The corrected words are the same step: they still count, and so does Send. */
+    @Test fun `a corrected step runs even though its first try failed`() {
+        val p = phone { screenNow = Ui.screen(CLAUDE) }
+        val rig = Rig(p)
+        rig.x.begin()
+        assertTrue(!rig.x.run(1, rig.commands("type how to make").single()).ok)
+        assertEquals("Skipped", rig.x.run(2, rig.commands("send it").single()).text)
+        p.screenNow = Ui.waChat("Priya", null)
+        assertTrue(rig.x.run(1, rig.commands("type how to make cake").single()).ok)
+        assertTrue(rig.x.run(2, rig.commands("send it").single()).ok)
+        assertEquals(listOf("how to make cake"), p.sent)
+    }
+
     /** When an app never opens, nothing may be typed or sent into whatever is in front instead. */
     @Test fun `a chain stops at the step that failed`() {
         val p = phone { installedPkgs -= CLAUDE; screenNow = Ui.waChat("Priya", "half a message") }

@@ -1,5 +1,6 @@
 package ai.nexus.core.exec
 
+import ai.nexus.core.command.Act
 import ai.nexus.core.screen.ScreenSnapshot
 import ai.nexus.core.screen.UiNode
 
@@ -187,7 +188,7 @@ internal fun Executor.doubleTap(label: String?): Outcome {
 
 /** The box to type into, tapping a search icon first when there's no box yet. */
 internal fun Executor.field(openSearch: Boolean = false): UiNode? {
-    look { Find.input(it) != null || openSearch && Find.searchButton(it) != null }?.let { s -> Find.input(s)?.let { return it } } ?: return null
+    look(patient = true) { Find.input(it) != null || openSearch && Find.searchButton(it) != null }?.let { s -> Find.input(s)?.let { return it } } ?: return null
     // Only a search icon so far: the box may be right behind it.
     if (phone.clock() - phone.movedAt < Executor.FILLING) waitFor(250) { Find.input(it) != null }?.let { return Find.input(it) }
     val s = phone.screen() ?: return null
@@ -211,8 +212,24 @@ private fun Executor.heldBefore(f: UiNode): String {
     return shown(f)
 }
 
-/** Puts [text] into [f]. Most boxes take it as they are; some want to be tapped first. */
-internal fun Executor.fill(f: UiNode, text: String): Boolean = phone.setText(f, text) || phone.click(f) && phone.setText(f, text)
+/**
+ * Puts [text] into [f]. Most boxes take it as they are; some want to be tapped first. An app that is still drawing its
+ * first screen shows boxes that take nothing yet, or puts new ones in their place: as long as it may be doing that,
+ * [again] looks for the box once more, in the same app only.
+ */
+internal fun Executor.fill(f: UiNode, text: String, again: (ScreenSnapshot) -> UiNode? = { Find.input(it) }): Boolean {
+    val until = filled(patient = true)
+    val app = phone.screen()?.packageName
+    var box = f
+    var tapped = Long.MIN_VALUE / 2
+    while (true) {
+        if (phone.setText(box, text)) return true
+        if (phone.clock() - tapped > 700) { tapped = phone.clock(); if (phone.click(box) && phone.setText(box, text)) return true }
+        if (stopped() || phone.clock() >= until) return false
+        phone.awaitChange(60)
+        box = phone.screen()?.takeIf { it.packageName == app }?.let(again)?.takeIf { !it.password } ?: box
+    }
+}
 
 /**
  * Writes [text] into the box on screen, after whatever was there before this step. While the owner is still talking
@@ -323,8 +340,12 @@ internal fun Executor.enter(): Outcome {
 internal fun Executor.sendNow(): Outcome {
     needScreen()?.let { return it }
     safeHere()?.let { return it }
+    // An app that was still starting may have begun its screen anew, without the words that were already in it.
+    val typed = lastTyped()?.takeIf { it.isNotBlank() }
+    fun gone(sc: ScreenSnapshot) = typed != null && Find.input(sc)?.let { !it.password && shown(it).isBlank() } == true
     // Send buttons often appear, or wake up, only once there is text in the box.
-    val s = look { sendable(it) != null }
+    var s = look { sendable(it) != null || gone(it) }
+    if (s != null && gone(s)) { fill(Find.input(s)!!, typed!!); s = look { sendable(it) != null } }
     justSent = s?.let { Find.input(it) }?.let { shown(it) to phone.clock() }
     if (s != null && press(s, sendable(s)!!)) return Outcome.done("Sent")
     field()?.let { f -> if (phone.textOp(f, TextOp.ENTER)) return Outcome.done("Sent") }

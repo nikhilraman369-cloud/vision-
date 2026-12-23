@@ -219,7 +219,9 @@ internal fun Executor.connectWifi(label: String): Outcome {
     if (!startFirst(listOf(IntentSpec("android.settings.panel.action.WIFI"), Intents.settings("WIFI_SETTINGS")))) return Outcome.fail("Couldn't open Wi-Fi")
     needScreen()?.let { return it }
     var hit: UiNode? = null
-    val s = waitFor(6000) { sc -> Find.best(sc, label, 0.75) { !it.editable }.also { hit = it } != null } ?: return Outcome.fail("Can't see $label", "Is it in range?")
+    // "Connect to my home Wi-Fi": the network may be called just "Home".
+    val short = label.replace(Regex(" (wi-?fi|wi fi|network|internet|hotspot)( network)?$", RegexOption.IGNORE_CASE), "")
+    val s = waitFor(6000) { sc -> (Find.best(sc, label, 0.75) { !it.editable } ?: Find.best(sc, short, 0.75) { !it.editable }).also { hit = it } != null } ?: return Outcome.fail("Can't see $label", "Is it in range?")
     press(s, hit!!)
     if (waitFor(800) { after -> after.nodes.any { it.password && it.editable } } != null) return Outcome.done("Enter the password for $label", "Jarvis never types passwords.")
     backToStart()

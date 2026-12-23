@@ -688,7 +688,8 @@ class AndroidPhone(private val app: JarvisApp) : Phone {
 
     // ================================================================ time, places, files, web
 
-    override fun remind(text: String, at: LocalDateTime): Boolean = Reminders.schedule(ctx, text, Intents.millis(at))
+    override fun remind(text: String, at: LocalDateTime, days: List<Int>, every: Long): Boolean = Reminders.schedule(ctx, text, Intents.millis(at), days, every)
+    override fun forget(text: String, at: LocalDateTime) = Reminders.forget(ctx, text, Intents.millis(at))
 
     override fun addEvent(title: String, start: LocalDateTime, allDay: Boolean): Boolean {
         if (!granted(Manifest.permission.WRITE_CALENDAR) || !granted(Manifest.permission.READ_CALENDAR)) return false

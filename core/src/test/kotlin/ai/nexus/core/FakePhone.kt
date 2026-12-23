@@ -131,6 +131,8 @@ open class FakePhone(val world: FakeWorld = FakeWorld()) : Phone {
     var whenOpened: (String) -> Unit = {}
     var onType: (UiNode, String) -> Unit = { _, _ -> }
     var qsScreen: ScreenSnapshot? = null
+    /** Until then no box takes any words. */
+    var takesTextFrom = 0L
 
     /** Shows [s], remembering the screen before it for BACK. */
     fun show(s: ScreenSnapshot?) { back.addLast(screenNow); screenNow = s }
@@ -212,7 +214,7 @@ open class FakePhone(val world: FakeWorld = FakeWorld()) : Phone {
     override fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, ms: Long): Boolean { log += "swipe $x1,$y1>$x2,$y2"; return true }
     override fun pinch(zoomIn: Boolean): Boolean { log += "pinch ${if (zoomIn) "in" else "out"}"; return true }
     override fun scroll(node: UiNode, forward: Boolean): Boolean { log += "scroll ${if (forward) "down" else "up"}"; return true }
-    override fun setText(node: UiNode, text: String): Boolean { log += "settext $text"; edit(node.id) { it.copy(text = text) }; onType(node, text); return true }
+    override fun setText(node: UiNode, text: String): Boolean { if (t < takesTextFrom) return false; log += "settext $text"; edit(node.id) { it.copy(text = text) }; onType(node, text); return true }
     override fun textOp(node: UiNode, op: TextOp): Boolean { log += "textop $op"; return true }
     override fun customAction(node: UiNode, label: String): Boolean { log += "action $label ${node.label}"; return true }
     override fun setProgress(node: UiNode, fraction: Float): Boolean { log += "progress $fraction"; return true }
@@ -271,7 +273,11 @@ open class FakePhone(val world: FakeWorld = FakeWorld()) : Phone {
     override fun pairedDevices(): List<String> = listOf("boAt Airdopes 141", "Car Audio")
     override fun orientation(mode: String): Boolean { log += "orientation $mode"; return Perm.WRITE_SETTINGS in perms }
 
-    override fun remind(text: String, at: LocalDateTime): Boolean { log += "remind $text @ $at"; return true }
+    override fun remind(text: String, at: LocalDateTime, days: List<Int>, every: Long): Boolean {
+        log += "remind $text @ $at" + (if (days.isEmpty()) "" else " on ${days.joinToString("")}") + if (every == 0L) "" else " every $every"
+        return true
+    }
+    override fun forget(text: String, at: LocalDateTime) { log += "forget $text @ $at" }
     override fun addEvent(title: String, start: LocalDateTime, allDay: Boolean): Boolean { log += "event $title @ $start" + if (allDay) " allday" else ""; return true }
     override fun events(day: LocalDate): List<CalendarItem>? = events.filter { it.start.toLocalDate() == day }
     override fun latestMedia(kind: String): String? = media[kind]

@@ -55,10 +55,13 @@ object Intents {
     fun googleSearch(q: String) = IntentSpec(WEB_SEARCH, extras = mapOf(QUERY to q))
     fun googleUrl(q: String) = view("https://www.google.com/search?q=${encPlus(q)}")
 
-    fun alarm(hour: Int, minute: Int, label: String?, skipUi: Boolean = true) = IntentSpec(
+    /** [days] it repeats on, 1 for Monday to 7 for Sunday; none for once. */
+    fun alarm(hour: Int, minute: Int, label: String?, days: List<Int> = emptyList()) = IntentSpec(
         SET_ALARM,
         extras = buildMap {
-            put(EXTRA_HOUR, hour); put(EXTRA_MINUTES, minute); put(EXTRA_SKIP_UI, skipUi)
+            put(EXTRA_HOUR, hour); put(EXTRA_MINUTES, minute); put(EXTRA_SKIP_UI, true)
+            // Android's calendar starts the week with 1 for Sunday.
+            if (days.isNotEmpty()) put(EXTRA_DAYS, days.map { it % 7 + 1 })
             if (!label.isNullOrBlank()) put(EXTRA_MESSAGE, label)
         },
     )

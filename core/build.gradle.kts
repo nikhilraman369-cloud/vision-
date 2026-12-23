@@ -28,8 +28,6 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
-    // Optional: write the phrasebook as JSON for the PDF generator (see PhrasebookExportTest).
-    System.getProperty("phrasebook.out")?.let { systemProperty("phrasebook.out", it) }
     // Another copy of the language model to test ("-Dbrain.dir=…"); normally the one the app ships.
     System.getProperty("brain.dir")?.let { systemProperty("brain.dir", it) }
     System.getProperty("brain.trace")?.let { systemProperty("brain.trace", it) }
