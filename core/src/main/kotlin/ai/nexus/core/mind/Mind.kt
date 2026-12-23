@@ -37,8 +37,17 @@ data class Part(
     val slots: List<Span>,
     val from: Int,
     val to: Int,
+    /** The words that say when, if it isn't now: "… in 30 minutes". */
+    val wait: Span? = null,
 ) {
     fun slot(name: String): Span? = slots.firstOrNull { it.slot == name }
+
+    /** The step without the words that say when. */
+    val own: Part get() {
+        val w = wait ?: return this
+        return if (w.from <= from && w.to in from + 1 until to) copy(from = w.to, wait = null)
+            else if (w.to >= to && w.from in from + 1 until to) copy(to = w.from, wait = null) else copy(wait = null)
+    }
 }
 
 /** A transcript as the model read it. */

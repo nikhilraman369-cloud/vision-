@@ -118,6 +118,8 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
         lost = null
         phone.landed(false)
         phone.returning = false
+        phone.opened.clear()
+        tended = null
         startApp = phone.foreground()
         backTo = startApp
         left.clear()
@@ -165,7 +167,7 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
         // An alarm that turns out to be for 7:30 takes the place of the one at 7; one more alarm doesn't.
         val more = cmd.flag("plus")
         val old = undos.remove(id)
-        if (old != null && !more && cmd.act in replaced) runCatching { old() }
+        if (cmd.act == Act.LATER) runCatching { tooEarly(doing[id], old) } else if (old != null && !more && cmd.act in replaced) runCatching { old() }
         val adrift = lost != null && lost != id
         if (adrift && cmd.act in onTheSpot) return Outcome.fail("Skipped", "The step before it didn't work.")
         val out = try {
@@ -176,6 +178,20 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
         out.undo?.let { u -> undos[id] = if (more && old != null) { { old(); u() } } else u }
         if (cmd.act !in notRepeated) doing[id] = cmd
         return out
+    }
+
+    /** The last pause stopped something that was playing. */
+    internal var silenced = false
+
+    /** "Stop the music … in 30 minutes": what was done the moment it was said is taken back, because it was meant for later. */
+    private fun tooEarly(was: Command?, undo: (() -> Outcome)?) {
+        when (was?.act) {
+            null -> {}
+            Act.PAUSE, Act.STOP -> if (silenced) phone.media(MediaCmd.PLAY)
+            Act.PLAY, Act.RESUME -> phone.media(MediaCmd.PAUSE)
+            Act.OPEN_APP, Act.HOME -> phone.returning = true
+            else -> undo?.invoke()
+        }
     }
 
     /**
@@ -199,6 +215,47 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
         val start = backTo ?: return
         if (start == Intents.JARVIS || start == phone.foreground()) return
         if (phone.isLauncher(start)) phone.global(Global.HOME) else phone.openApp(start)
+    }
+
+    /** The app that was opened last (null: the home screen), and what has been seen of it. */
+    private class Tended(val pkg: String?) {
+        /** It was in front. */
+        var came = false
+        /** Since when an app that was opened before it has been in front instead. */
+        var covered: Long? = null
+        var again = 0
+    }
+    private var tended: Tended? = null
+
+    /**
+     * "Open Chrome, open YouTube, open Maps": Chrome can bring up one more screen of its own and cover Maps. For a few
+     * seconds, and only while nothing else is to be done, this looks for that and brings the last one to the front again;
+     * never once the owner has touched the screen. Says how soon to look next, or null when it is over.
+     */
+    fun tend(): Long? {
+        val last = phone.opened.lastOrNull() ?: return null
+        val before = phone.opened.filter { last.at - it.at < 10_000 && it.pkg != last.pkg }
+        if (before.isEmpty()) return null
+        val now = phone.clock()
+        if (now - last.at > SETTLING || (phone.touchedAt() ?: return null) > last.at || phone.locked()) return null
+        val t = tended?.takeIf { it.pkg == last.pkg } ?: Tended(last.pkg).also { tended = it }
+        val front = phone.foreground()
+        val home = phone.isLauncher(front)
+        when {
+            if (last.pkg == null) home else front == last.pkg -> { t.came = true; t.covered = null }
+            before.any { if (it.pkg == null) home else it.pkg == front } -> {
+                val since = t.covered ?: now.also { t.covered = it }
+                // It was there and is covered now, or it should have been there long ago.
+                if (t.came || now - since >= COVERED shl t.again) {
+                    if (++t.again > 3) return null
+                    t.came = false; t.covered = null
+                    if (last.pkg == null) phone.global(Global.HOME) else phone.openApp(last.pkg)
+                }
+            }
+            // Something else altogether: somebody wanted that.
+            t.came -> return null
+        }
+        return 100
     }
 
     fun execute(cmd: Command): Outcome = when (cmd.act) {
@@ -323,8 +380,9 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
         Act.SHOW_TIMERS -> started(IntentSpec(Intents.SHOW_TIMERS), "Your timers")
         Act.DISMISS_ALARM -> dismissAlarm(cmd)
         Act.SNOOZE -> snooze(cmd)
-        Act.CANCEL_TIMER -> cancelTimer()
+        Act.CANCEL_TIMER -> if (cmd.flag("sleep")) endSleepTimer() else cancelTimer()
         Act.REMINDER -> reminder(cmd)
+        Act.LATER -> later(cmd)
         Act.EVENT -> event(cmd)
         Act.CALENDAR -> calendar(cmd)
 
@@ -599,6 +657,9 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
         const val FILLING = 3000L
         /** How long the first text box may take after an app was started from nothing. */
         const val ARRIVING = 6000L
+        /** How long apps opened one right after another are looked after, and how long the wrong one may be in front meanwhile. */
+        private const val SETTLING = 3000L
+        private const val COVERED = 700L
         const val SYSTEM_UI = "com.android.systemui"
         /** Doing these again with corrected words means taking back what they did the first time. */
         private val replaced = setOf(Act.ALARM, Act.REMINDER)

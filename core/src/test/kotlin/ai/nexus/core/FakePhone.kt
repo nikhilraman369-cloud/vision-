@@ -277,11 +277,14 @@ open class FakePhone(val world: FakeWorld = FakeWorld()) : Phone {
     override fun pairedDevices(): List<String> = listOf("boAt Airdopes 141", "Car Audio")
     override fun orientation(mode: String): Boolean { log += "orientation $mode"; return Perm.WRITE_SETTINGS in perms }
 
-    override fun remind(text: String, at: LocalDateTime, days: List<Int>, every: Long): Boolean {
-        log += "remind $text @ $at" + (if (days.isEmpty()) "" else " on ${days.joinToString("")}") + if (every == 0L) "" else " every $every"
+    override fun remind(text: String, at: LocalDateTime, days: List<Int>, every: Long, step: String?, say: String?): Boolean {
+        log += (if (step == null) "remind" else "later") + " $text @ $at" + (if (days.isEmpty()) "" else " on ${days.joinToString("")}") + (if (every == 0L) "" else " every $every") + if (say == null) "" else " [$say]"
+        if (step != null) waitingNow += text to at
         return true
     }
-    override fun forget(text: String, at: LocalDateTime) { log += "forget $text @ $at" }
+    val waitingNow = ArrayList<Pair<String, LocalDateTime>>()
+    override fun putOff(): List<Pair<String, LocalDateTime>> = waitingNow.toList()
+    override fun forget(text: String, at: LocalDateTime) { log += "forget $text @ $at"; waitingNow.remove(text to at) }
     override fun addEvent(title: String, start: LocalDateTime, allDay: Boolean): Boolean { log += "event $title @ $start" + if (allDay) " allday" else ""; return true }
     override fun events(day: LocalDate): List<CalendarItem>? = events.filter { it.start.toLocalDate() == day }
     override fun latestMedia(kind: String): String? = media[kind]

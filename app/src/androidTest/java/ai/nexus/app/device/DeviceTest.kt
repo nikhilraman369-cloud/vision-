@@ -176,6 +176,8 @@ class DeviceTest : Instrumentation() {
         val s = talk("open chrome open youtube open settings open maps", shots = listOf(1_500L to "talking", 2_700L to "talking-more"))
         shoot("after-apps")
         allDone(s, 4)
+        // Chrome shows its welcome page seconds after it was opened; it must not stay on top of what was opened later.
+        Thread.sleep(2_000)
         check(until(6_000) { front() == "com.google.android.apps.maps" }, "Maps is in front at the end (${front()})")
         sh("input keyevent KEYCODE_HOME"); Thread.sleep(1_500)
         // Fast talk: about four words a second.
@@ -216,6 +218,10 @@ class DeviceTest : Instrumentation() {
         talk("set the volume to 40 percent and turn on do not disturb")
         val v = audio.getStreamVolume(AudioManager.STREAM_MUSIC); val top = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         check(kotlin.math.abs(v * 100 / top - 40) <= 8, "volume is $v of $top")
+        // Something that is put off waits, and then happens by itself.
+        talk("set the volume to 90 percent in 12 seconds", shots = listOf(4_600L to "later"))
+        check(audio.getStreamVolume(AudioManager.STREAM_MUSIC) == v, "the volume waits (${audio.getStreamVolume(AudioManager.STREAM_MUSIC)}, it was $v)")
+        check(until(14_000) { audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / top >= 80 }, "and changes by itself (${audio.getStreamVolume(AudioManager.STREAM_MUSIC)} of $top)")
         say("do not disturb: " + Settings.Global.getInt(targetContext.contentResolver, "zen_mode", -1))
         talk("turn off do not disturb and set the brightness to 70 percent")
         say("brightness: " + Settings.System.getInt(targetContext.contentResolver, Settings.System.SCREEN_BRIGHTNESS, -1))

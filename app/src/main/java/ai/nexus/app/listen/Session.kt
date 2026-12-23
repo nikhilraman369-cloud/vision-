@@ -24,6 +24,7 @@ import ai.nexus.core.command.Act
 import ai.nexus.core.command.Cat
 import ai.nexus.core.command.Command
 import ai.nexus.core.command.Describe
+import ai.nexus.core.command.Packed
 import ai.nexus.core.exec.Outcome
 import ai.nexus.core.exec.Runner
 import ai.nexus.core.mind.Choice
@@ -218,6 +219,23 @@ class Session(private val app: JarvisApp) : Ears.Listener, Runner.Out {
             over(t, "typed")
         }
     }
+
+    /**
+     * "Stop the music in 30 minutes": now it is time. It is done without a word or a card, and after whatever is being
+     * said or done right now (any thread).
+     */
+    fun due(step: String) {
+        val c = Packed.read(step) ?: return
+        // Long enough to do it with the screen off, and let go by itself.
+        runCatching { app.sys<PowerManager>().newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jarvis:later").acquire(15_000) }
+        mind.post {
+            if (current == null && runner.free) runner.begin()
+            runner.take(listOf(Order.Run(--byItself, c)))
+        }
+    }
+
+    /** Steps nobody is waiting for are counted down from zero. */
+    private var byItself = 0
 
     // ================================================================ what the ears hear (main thread)
 
@@ -453,6 +471,7 @@ class Session(private val app: JarvisApp) : Ears.Listener, Runner.Out {
 
     override fun finished(id: Int, command: Command, outcome: Outcome) {
         trace { "${command.act} ${if (outcome.ok) "done" else "failed"}: ${outcome.text}" }
+        if (id < 0) { if (!outcome.ok) tell(outcome.text, outcome.detail); return }
         mind.post {
             mark(id) { it.progress = if (outcome.ok) Progress.DONE else Progress.FAILED; it.outcome = outcome; it.doing = null }
             if (outcome.ok && current != null) app.haptics.tick()

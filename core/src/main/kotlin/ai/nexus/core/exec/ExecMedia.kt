@@ -155,6 +155,7 @@ internal fun Executor.resume(): Outcome {
 
 internal fun Executor.pause(): Outcome {
     val m = phone.media()
+    silenced = m?.playing == true
     phone.media(MediaCmd.PAUSE)
     return Outcome.done(if (m == null || m.playing) "Paused" else "Already paused", line(m))
 }
@@ -168,7 +169,8 @@ internal fun Executor.stop(): Outcome {
         phone.screen()?.let { s -> shutter(s)?.let { press(s, it); return Outcome.done("Stopped recording") } }
     }
     val m = phone.media()
-    if (m != null && m.playing) { phone.media(MediaCmd.PAUSE); return Outcome.done("Stopped", line(m)) }
+    if (m != null && m.playing) { silenced = true; phone.media(MediaCmd.PAUSE); return Outcome.done("Stopped", line(m)) }
+    silenced = false
     return Outcome.done("Nothing to stop")
 }
 

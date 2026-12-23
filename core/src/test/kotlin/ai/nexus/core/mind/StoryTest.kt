@@ -5,6 +5,8 @@ import ai.nexus.core.FakeWorld
 import ai.nexus.core.Rig
 import ai.nexus.core.Ui
 import ai.nexus.core.command.Act
+import ai.nexus.core.command.Describe
+import ai.nexus.core.command.Packed
 import ai.nexus.core.exec.CallState
 import ai.nexus.core.exec.Global
 import ai.nexus.core.exec.MediaInfo
@@ -155,6 +157,42 @@ class StoryTest {
         }
     }
 
+    /** What to look for, and where. */
+    @Test fun `a search goes to the place it was meant for`() {
+        assumeTrue(Bench.ready)
+        val want = """
+            open youtube and search how to cook rice => OPEN_APP com.google.android.youtube | SEARCH com.google.android.youtube how to cook rice
+            open youtube and look up how to tie a tie => OPEN_APP com.google.android.youtube | SEARCH com.google.android.youtube how to tie a tie
+            open youtube then search how to cook rice on google => OPEN_APP com.google.android.youtube | GOOGLE how to cook rice
+            open youtube and google how to cook rice => OPEN_APP com.google.android.youtube | GOOGLE how to cook rice
+            open youtube and search how to cook rice and play the first one => OPEN_APP com.google.android.youtube | SEARCH com.google.android.youtube how to cook rice | TAP_NTH
+            open chrome and search how to cook rice => OPEN_APP com.android.chrome | SEARCH com.android.chrome how to cook rice
+            search youtube for how to tie a tie => SEARCH com.google.android.youtube how to tie a tie
+            open whatsapp and google virat kohli => OPEN_APP com.whatsapp | GOOGLE virat kohli
+            open google and open youtube => OPEN_APP com.google.android.googlequicksearchbox | OPEN_APP com.google.android.youtube
+            search how to cook rice => GOOGLE how to cook rice
+            google how to cook rice => GOOGLE how to cook rice
+            google maps => OPEN_APP com.google.android.apps.maps
+            open gmail and search for the amazon invoice => OPEN_APP com.google.android.gm | SEARCH com.google.android.gm amazon invoice
+            open amazon and search spotify gift card => OPEN_APP in.amazon.mShop.android.shopping | SEARCH in.amazon.mShop.android.shopping spotify gift card
+            search spotify gift card on amazon => SEARCH in.amazon.mShop.android.shopping spotify gift card
+            open instagram and find the netflix page => OPEN_APP com.instagram.android | SEARCH com.instagram.android netflix
+            open claude and look up how to tie a tie => OPEN_APP com.anthropic.claude | ASK_AI com.anthropic.claude how to tie a tie
+            open claude and search how to make cake => OPEN_APP com.anthropic.claude | ASK_AI how to make cake
+        """.trimIndent().lines()
+        for (word in listOf(240L, 330L)) {
+            val bad = want.mapNotNull { line ->
+                val (said, right) = line.split("=>").map { it.trim() }
+                val did = Bench.say(said, word, 200).fired.joinToString(" | ") { f ->
+                    val c = f.command
+                    listOfNotNull(c.act.name, c.value("app")?.app?.pkg, c.text("query")).joinToString(" ")
+                }
+                if (did == right) null else "$said: $did"
+            }
+            assertTrue(bad.isEmpty(), bad.joinToString("\n", "$word ms a word\n"))
+        }
+    }
+
     /** Talk that is no order, and orders that sound like one. */
     @Test fun `telling something is not asking for it`() {
         assumeTrue(Bench.ready)
@@ -244,5 +282,118 @@ class StoryTest {
         assertTrue(song.any { "love me like you do" in it.lowercase() }, song.toString())
     }
 
-    private companion object { const val SEND = "android.intent.action.SEND" }
+    /** What is left of [said] once every step has its final form. */
+    private fun final(said: String, word: Long = 330) = Bench.say(said, word, 200).fired.associateBy({ it.id }, { it.command }).values
+
+    @Test fun `what is meant for later is done later`() {
+        assumeTrue(Bench.ready)
+        val want = """
+            stop the music in 30 minutes => Stop the music · 3:00 PM
+            stop the music in an hour and a half => Stop the music · 4:00 PM
+            pause the music after 20 minutes => Stop the music · 2:50 PM
+            turn off the music 20 minutes later => Stop the music · 2:50 PM
+            after 20 minutes lock my phone => Lock the phone · 2:50 PM
+            lock my phone in 5 minutes => Lock the phone · 2:35 PM
+            lock the phone after 10 minutes => Lock the phone · 2:40 PM
+            turn off the screen in 10 minutes => Lock the phone · 2:40 PM
+            in 30 minutes stop the music and lock the phone => Stop the music · 3:00 PM | Lock the phone · 3:00 PM
+            in half an hour turn off the wifi => Turn off Wi-Fi · 3:00 PM
+            at 11 pm turn on do not disturb => Turn on Do Not Disturb · 11:00 PM
+            turn on do not disturb every night at 11 => Turn on Do Not Disturb · 11:00 PM · every day
+            turn off the wifi at midnight => Turn off Wi-Fi · 12:00 AM
+            set the volume to 20 in 5 minutes => Volume to 20 · 2:35 PM
+            open youtube at 9 => Open YouTube · 9:00 PM
+            open youtube 10 minutes from now => Open YouTube · 2:40 PM
+            play music at 6 am => Play music · 6:00 AM
+            play kesariya at 7 => Play “kesariya” · 7:00 PM
+            take a photo in 10 seconds => Take a photo · 2:30 PM
+            set a sleep timer for 30 minutes => Stop the music · 3:00 PM
+            sleep timer 20 minutes => Stop the music · 2:50 PM
+            set a 30 minute sleep timer => Stop the music · 3:00 PM
+            cancel the sleep timer => Cancel the sleep timer
+            stop the music when this song ends => Stop the music · after this song
+            stop after this song => Stop the music · after this song
+            turn on do not disturb for an hour => Turn on Do Not Disturb | Turn off Do Not Disturb · 3:30 PM
+            turn off the wifi for 10 minutes => Turn off Wi-Fi | Turn on Wi-Fi · 2:40 PM
+            put the phone on silent for 2 hours => Put the phone on silent | Sound back on · 4:30 PM
+            silent mode till 6 pm => Silent mode | Sound back on · 6:00 PM
+            turn on do not disturb until tomorrow morning => Turn on Do Not Disturb | Turn off Do Not Disturb · tomorrow 9:00 AM
+            play lofi for 30 minutes => Play “lofi” | Stop the music · 3:00 PM
+            pause the music for 5 minutes => Pause | Play music · 2:35 PM
+            call mom in 10 minutes => Remind you · “Call Mummy” · 2:40 PM
+            at 5 call mom => Remind you · “Call Mummy” · 5:00 PM
+            call mom in the evening => Remind you · “Call Mummy” · 6:00 PM
+        """.trimIndent().lines()
+        for (word in listOf(240L, 330L)) {
+            val bad = want.mapNotNull { line ->
+                val (said, right) = line.split("=>").map { it.trim() }
+                val did = final(said, word).joinToString(" | ") { Describe.line(it, NOW) }
+                if (did == right) null else "$said => $did"
+            }
+            assertTrue(bad.isEmpty(), bad.joinToString("\n", "$word ms a word\n"))
+        }
+    }
+
+    @Test fun `a time that belongs to the words stays there`() {
+        assumeTrue(Bench.ready)
+        fun did(said: String) = final(said).joinToString(" | ") { c -> listOfNotNull(c.act.name, c.text("text"), c.text("query"), c.text("song"), c.value("dur")?.seconds?.toString()).joinToString(" ") }
+        assertEquals("MESSAGE i will be there in 10 minutes", did("text rahul i will be there in 10 minutes"))
+        assertEquals("MESSAGE i'll be home at 7", did("tell mom i'll be home at 7"))
+        assertEquals("TIMER 600 | RESUME", did("set a timer for 10 minutes and play some music"))
+        assertEquals("SCREEN_TIMEOUT 300", did("set the screen timeout to 5 minutes"))
+        assertEquals("SEEK_FWD 30", did("skip 30 seconds"))
+        assertEquals("REMINDER call mom", did("in 10 minutes remind me to call mom"))
+        assertEquals("PLAY summer of 69", did("play summer of 69"))
+        assertEquals("VOLUME", did("set volume at 20"))
+    }
+
+    @Test fun `what was done too early is taken back`() {
+        assumeTrue(Bench.ready)
+        // "Stop the music" is done the moment it is said, and then come the words "in 30 minutes".
+        val (p, out) = tell("stop the music in 30 minutes") { mediaNow = MediaInfo("com.spotify.music", true, "Believer", "Imagine Dragons") }
+        assertTrue(p.mediaNow!!.playing, p.log.toString())
+        assertEquals(listOf("later Stop the music @ 2026-12-12T15:00"), p.log.filter { it.startsWith("later") })
+        assertEquals("Stop the music in 30 minutes", out.last().text)
+        // Nothing was playing, so nothing starts now.
+        assertTrue(tell("stop the music in 30 minutes") { mediaNow = MediaInfo("com.spotify.music", false, "Believer", "Imagine Dragons") }.first.log.none { it == "media PLAY" })
+        val (q, _) = tell("turn on do not disturb at 11 pm")
+        assertTrue(q.settingsNow["dnd"] != true, q.log.toString())
+        assertEquals(1, q.log.count { it.startsWith("later") }, q.log.toString())
+        // Only as long as the song goes on.
+        val (r, _) = tell("stop after this song") { mediaNow = MediaInfo("com.spotify.music", true, "Believer", "Imagine Dragons", 60_000, 204_000) }
+        assertEquals(listOf("later Stop the music @ 2026-12-12T14:32:24"), r.log.filter { it.startsWith("later") })
+        val (s, o) = tell("cancel the sleep timer") { waitingNow += "Stop the music" to NOW.plusMinutes(20); waitingNow += "Lock the phone" to NOW.plusMinutes(20) }
+        assertEquals("Sleep timer off", o.single().text)
+        assertEquals(listOf("Lock the phone"), s.waitingNow.map { it.first })
+    }
+
+    @Test fun `a step keeps its meaning while it waits`() {
+        assumeTrue(Bench.ready)
+        for (said in listOf("turn on do not disturb", "set the volume to 20", "open youtube", "play kesariya", "put the phone on silent", "lock the phone", "close whatsapp")) {
+            val c = final(said).single()
+            assertEquals(Live.sign(c), Live.sign(Packed.read(Packed.write(c))!!), said)
+        }
+        // Whatever else is in there, it never calls or writes to anybody by itself.
+        for (said in listOf("call mom", "text mom i'm late", "uninstall whatsapp", "send it")) assertEquals(null, Packed.read(Packed.write(final(said).single())), said)
+        assertEquals(null, Packed.read("nonsense"))
+    }
+
+    @Test fun `steps inside an app stay inside it`() {
+        assumeTrue(Bench.ready)
+        fun did(said: String) = final(said).drop(1).joinToString(" | ") { c -> listOfNotNull(c.act.name, c.value("app")?.app?.label, c.text("query") ?: c.text("label") ?: c.text("text") ?: c.text("place") ?: c.key("url") ?: c.key("btn")).joinToString(" ") }
+        assertEquals("SEARCH Netflix stranger things", did("open netflix and play stranger things"))
+        // Maps opens at once, and the search takes the place of that step.
+        assertEquals("coffee shops", final("open maps and search for coffee shops").single().also { assertEquals(Act.MAP_SEARCH, it.act) }.text("place"))
+        assertEquals("OPEN_URL https://www.youtube.com/playlist?list=WL", did("open youtube and play my watch later"))
+        assertEquals("BUTTON like", did("open instagram and like the first post"))
+        assertEquals("TAP new chat | TYPE hello", did("open claude start a new chat and type hello"))
+        assertEquals("SEARCH Chrome weather in delhi | TAP_NTH", did("open chrome and search weather in delhi then open the first result"))
+        // Said twice in one go, and done once.
+        assertEquals(1, Bench.say("open instagram and go to reels and scroll").fired.count { it.command.act == Act.TAP })
+    }
+
+    private companion object {
+        const val SEND = "android.intent.action.SEND"
+        val NOW: java.time.LocalDateTime = FakePhone(FakeWorld()).now()
+    }
 }

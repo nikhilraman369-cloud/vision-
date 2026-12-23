@@ -105,6 +105,7 @@ class AndroidPhone(private val app: JarvisApp) : Phone {
     override fun awaitChange(ms: Long): Boolean = a11y?.awaitChange(ms) ?: run { if (ms > 0) sleep(ms); false }
     override fun screen(): ScreenSnapshot? = a11y?.snapshot()
     override fun foreground(): String? = a11y?.foreground()
+    override fun touchedAt(): Long? = a11y?.overlay?.touchedAt()
     override fun previousApp(): String? = a11y?.previousApp()
     override fun isLauncher(pkg: String?): Boolean = a11y?.isLauncher(pkg) ?: (pkg?.contains("launcher") == true)
     override fun locked(): Boolean = keyguard.isKeyguardLocked
@@ -696,7 +697,8 @@ class AndroidPhone(private val app: JarvisApp) : Phone {
 
     // ================================================================ time, places, files, web
 
-    override fun remind(text: String, at: LocalDateTime, days: List<Int>, every: Long): Boolean = Reminders.schedule(ctx, text, Intents.millis(at), days, every)
+    override fun remind(text: String, at: LocalDateTime, days: List<Int>, every: Long, step: String?, say: String?): Boolean = Reminders.schedule(ctx, text, Intents.millis(at), days, every, step, say)
+    override fun putOff(): List<Pair<String, LocalDateTime>> = Reminders.putOff(ctx)
     override fun forget(text: String, at: LocalDateTime) = Reminders.forget(ctx, text, Intents.millis(at))
 
     override fun addEvent(title: String, start: LocalDateTime, allDay: Boolean): Boolean {

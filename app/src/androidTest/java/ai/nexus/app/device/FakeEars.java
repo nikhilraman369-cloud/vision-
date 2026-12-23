@@ -73,7 +73,7 @@ public class FakeEars extends RecognitionService {
             }
         });
         if (any) h.postDelayed(() -> finish(cb), t - gap + 900);
-        else h.postDelayed(() -> { h.removeCallbacksAndMessages(null); send(cb, c -> c.error(SpeechRecognizer.ERROR_SPEECH_TIMEOUT)); }, 5000);
+        else h.postDelayed(() -> { h.removeCallbacksAndMessages(null); Log.i(TAG, "nobody spoke"); send(cb, c -> c.error(SpeechRecognizer.ERROR_SPEECH_TIMEOUT)); }, 5000);
     }
 
     private void finish(Callback cb) {
@@ -82,7 +82,7 @@ public class FakeEars extends RecognitionService {
         if (s.isEmpty()) send(cb, c -> c.error(SpeechRecognizer.ERROR_NO_MATCH)); else send(cb, c -> c.results(bundle(s)));
     }
 
-    @Override protected void onStopListening(Callback cb) { finish(cb); }
+    @Override protected void onStopListening(Callback cb) { Log.i(TAG, "asked to finish"); finish(cb); }
 
-    @Override protected void onCancel(Callback cb) { h.removeCallbacksAndMessages(null); }
+    @Override protected void onCancel(Callback cb) { Log.i(TAG, "cancelled"); h.removeCallbacksAndMessages(null); }
 }

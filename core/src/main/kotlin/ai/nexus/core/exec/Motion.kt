@@ -28,6 +28,12 @@ class Motion(private val phone: Phone) : Phone by phone {
     /** Go back to where the user was once nothing else is waiting. */
     var returning = false
 
+    /** What was brought to the front, and when. [pkg] is null for the home screen. */
+    class Opened(val pkg: String?, val at: Long)
+
+    /** Everything that was opened since the owner began to talk, oldest first. Empty once a press may have led anywhere else. */
+    val opened = ArrayList<Opened>()
+
     /** What was coming is here (or never came). */
     fun landed(arrived: Boolean) {
         if (arrived) { movedAt = phone.clock(); arrivedAt = movedAt }
@@ -40,6 +46,7 @@ class Motion(private val phone: Phone) : Phone by phone {
         phone.awaitChange(0) // whatever changed before this is old news
         if (!start()) return false
         returning = false
+        if (pkg == null) opened.clear() else opened += Opened(pkg, phone.clock())
         // An app that is already in front stays as it is; nothing will come.
         if (pkg != null && pkg == from && coming == null && !stirred) return true
         coming = Coming(pkg, from)
@@ -65,13 +72,13 @@ class Motion(private val phone: Phone) : Phone by phone {
 
     override fun global(action: Global): Boolean {
         if (action == Global.SCREENSHOT || action == Global.LOCK) return phone.global(action)
-        if (action == Global.HOME) { coming = null; returning = false }
+        if (action == Global.HOME) { coming = null; returning = false; opened += Opened(null, phone.clock()) } else opened.clear()
         return touching { phone.global(action) }
     }
 
-    override fun click(node: UiNode) = touching { phone.click(node) }
+    override fun click(node: UiNode): Boolean { opened.clear(); return touching { phone.click(node) } }
     override fun longClick(node: UiNode) = touching { phone.longClick(node) }
-    override fun tap(x: Int, y: Int) = touching { phone.tap(x, y) }
+    override fun tap(x: Int, y: Int): Boolean { opened.clear(); return touching { phone.tap(x, y) } }
     override fun doubleTap(x: Int, y: Int) = touching { phone.doubleTap(x, y) }
     override fun longTap(x: Int, y: Int) = touching { phone.longTap(x, y) }
     override fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, ms: Long) = touching { phone.swipe(x1, y1, x2, y2, ms) }

@@ -284,11 +284,14 @@ object When {
         ws.removeAll { it == "on" || it == "the" || it == "of" || it == "this" || it == "coming" || it == "next" }
         // Part of day on its own: "tomorrow morning", "this evening".
         var part = defaultPart
+        // "In the evening", "at night".
+        if (ws.size == 2 && (ws[0] == "in" || ws[0] == "at") && ws[1] in partOfDay && ws[1] != "noon") ws.removeAt(0)
+        val afternoon = ws.size == 1 && (ws[0] == "afternoon" || ws[0] == "dopahar")
         if (ws.size == 1 && ws[0] in partOfDay) { part = partOfDay.getValue(ws[0]); ws.clear() }
         if (ws.isEmpty()) {
             if (date == null && part == null) return null
             val d = date ?: today
-            val t = when (part) { "am" -> LocalTime.of(9, 0); "pm" -> LocalTime.of(18, 0); "night" -> LocalTime.of(21, 0); else -> LocalTime.of(9, 0) }
+            val t = if (afternoon) LocalTime.of(15, 0) else when (part) { "am" -> LocalTime.of(9, 0); "pm" -> LocalTime.of(18, 0); "night" -> LocalTime.of(21, 0); else -> LocalTime.of(9, 0) }
             var at = LocalDateTime.of(d, t)
             if (date == null && at.isBefore(now)) at = at.plusDays(1)
             return Moment(at, hasDate = date != null, hasTime = part != null)

@@ -4,6 +4,7 @@ import ai.nexus.core.command.Command
 import ai.nexus.core.command.Describe
 import ai.nexus.core.command.Describe.listed
 import ai.nexus.core.command.Describe.repeated
+import ai.nexus.core.command.Packed
 import ai.nexus.core.screen.ScreenSnapshot
 import ai.nexus.core.text.When
 import java.time.Duration
@@ -19,7 +20,7 @@ internal fun fmtTime(t: LocalDateTime): String = t.format(DateTimeFormatter.ofPa
 internal fun Executor.whenText(at: LocalDateTime, allDay: Boolean = false): String {
     val now = phone.now()
     val mins = Duration.between(now, at).toMinutes()
-    if (!allDay && mins in 0..59 && at.toLocalDate() == now.toLocalDate()) return "in ${duration((mins.coerceAtLeast(1)) * 60)}"
+    if (!allDay && mins in 0..59 && at.toLocalDate() == now.toLocalDate()) return "in ${duration(if (mins > 0) mins * 60 else Duration.between(now, at).seconds.coerceAtLeast(1))}"
     val day = when (at.toLocalDate()) {
         now.toLocalDate() -> "today"
         now.toLocalDate().plusDays(1) -> "tomorrow"
@@ -138,13 +139,34 @@ internal fun Executor.reminder(cmd: Command): Outcome {
         while (!at.isAfter(now) || days.isNotEmpty() && at.dayOfWeek.value !in days) at = at.plusDays(1)
         at
     }
-    if (times.any { !phone.remind(text, it, days, every) }) return Outcome.fail("Couldn't set the reminder", "Allow Jarvis to post notifications and set alarms in Setup.")
+    if (times.any { !phone.remind(text, it, days, every, say = cmd.text("say")) }) return Outcome.fail("Couldn't set the reminder", "Allow Jarvis to post notifications and set alarms in Setup.")
     val at = when {
         every > 0 -> "${Describe.every(every)}, first at ${fmtTime(times.first())}"
         days.isNotEmpty() -> "${repeated(days)} at ${listed(times.map { fmtTime(it) })}"
         else -> listed(times.map { whenText(it) })
     }
     return Outcome.done("Reminder $at", text, undo = { times.forEach { phone.forget(text, it) }; Outcome.done("Reminder removed") })
+}
+
+/** "Stop the music in 30 minutes", "turn on do not disturb at 11": kept until then, and done by itself. */
+internal fun Executor.later(cmd: Command): Outcome {
+    val step = cmd.text("do")?.let(Packed::read) ?: return Outcome.fail("Couldn't set that up")
+    val now = phone.now()
+    val days = often(cmd)
+    var at = if (cmd.text("after") == "song") songEnd() ?: return Outcome.fail("Can't tell when this song ends", "Say \"in 10 minutes\" instead.")
+        else cmd.value("when")?.moment?.at ?: return Outcome.fail("Say when, like \"in 10 minutes\"")
+    while (!at.isAfter(now) || days.isNotEmpty() && at.dayOfWeek.value !in days) at = at.plusDays(1)
+    val what = Describe.later(step)
+    if (!phone.remind(what, at, days, step = Packed.write(step))) return Outcome.fail("Couldn't set that up", "Allow Jarvis to post notifications and set alarms in Setup.")
+    return Outcome.done("$what ${if (days.isEmpty()) whenText(at) else "${repeated(days)} at ${fmtTime(at)}"}", undo = { phone.forget(what, at); Outcome.done("Called off") })
+}
+
+private fun Executor.songEnd(): LocalDateTime? = phone.media()?.takeIf { it.playing && it.positionMs >= 0 && it.durationMs > it.positionMs }?.let { phone.now().plusSeconds((it.durationMs - it.positionMs) / 1000) }
+
+internal fun Executor.endSleepTimer(): Outcome {
+    val set = phone.putOff().filter { it.first == Describe.SLEEP }.ifEmpty { return Outcome.fail("No sleep timer running") }
+    set.forEach { (text, at) -> phone.forget(text, at) }
+    return Outcome.done("Sleep timer off")
 }
 
 internal fun Executor.event(cmd: Command): Outcome {

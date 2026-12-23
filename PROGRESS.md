@@ -286,11 +286,16 @@ commands.
   "all" of something, never resets the phone, and never passes on an OTP or a card PIN, not even when asked to.
 - **Several at once:** alarms ("6 and 7 am"), repeating ones ("every weekday at 7"), reminders that come back ("every 2
   hours"), one message to several people.
+- **Later:** "stop the music in 30 minutes", "at 11 turn on do not disturb", "silent for two hours", "stop after this song"
+  and a sleep timer are done by themselves when it's time. A silent notification counts down and can call it off. Calls and
+  messages never go out by themselves: "call Mom at 5" becomes a reminder with a button.
 - **New:** your liked songs, "reject the call and text them I'll call back", "take a screenshot and send it to Priya"
   (always the new picture, never an older one).
 - **Honest card:** your words light up as they are done, one line per step. What it didn't understand it says, and leaves.
 - Usage reporting that came with the language model's engine (ONNX Runtime) was taken out of the app.
-- Tests: all 102 core tests pass, the ones about language also with the model in three other number formats. Exam used
+- **The last app you asked for stays in front.** Some apps (Chrome on its first start) push another screen up seconds after
+  they were opened. Jarvis puts the right one back, unless you touched the screen yourself in the meantime.
+- Tests: all 113 core tests pass, the ones about language also with the model in three other number formats. Exam used
   while building: 211, 211 and 209 of 216 sentences right for three simulated speakers (steady, fast, slow); half of the
   steps run at the very last word they need.
 - **Sealed exam:** 130 sentences nobody had looked at, sat once with the finished model: 114, 116 and 111 of 130 right,

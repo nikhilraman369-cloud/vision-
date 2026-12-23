@@ -64,14 +64,20 @@ class Runner(private val x: Executor, private val out: Out, prepare: () -> Unit 
 
     private fun loop() {
         while (true) {
-            val job = synchronized(lock) {
-                running = null
-                while (queue.isEmpty()) lock.wait()
-                val (r, j) = queue.removeFirst()
-                running = r
-                j
-            }
+            val job = next()
             runCatching { work(job) }
+        }
+    }
+
+    /** The next job. Until there is one, the apps that were just opened are looked after; a job never waits for that. */
+    private fun next(): Job {
+        while (true) {
+            synchronized(lock) {
+                queue.removeFirstOrNull()?.let { (r, j) -> running = r; return j }
+                running = null
+            }
+            val pause = runCatching { x.tend() }.getOrNull()
+            synchronized(lock) { if (queue.isEmpty()) lock.wait(pause ?: 0) }
         }
     }
 

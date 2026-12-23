@@ -37,6 +37,10 @@ Apps, tapping, typing and scrolling on any screen, calls, messages (WhatsApp, SM
 video, camera, volume, brightness, Wi-Fi, Bluetooth and the other switches, alarms, timers, reminders, calendar, maps,
 searches in any app, sums, translations, notes, screenshots, and quick questions like "how much battery is left".
 
+Things can wait: "stop the music in 30 minutes", "silent for two hours", "at 11 turn on do not disturb", "stop after this
+song". A silent notification counts down and can call it off. Calls and messages never go out by themselves: "call Mom at 5"
+becomes a reminder with a button.
+
 Alarms, timers and reminders can come in bunches and come back: "6 and 7 am", "every weekday at 7", "remind me to drink
 water every 2 hours". Also: "play my liked songs", "take a screenshot and send it to Priya", "reject the call and text them
 I'll call back". "Undo" takes back everything the last sentence did, as far as that is possible.

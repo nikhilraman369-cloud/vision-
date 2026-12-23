@@ -38,6 +38,7 @@ object Describe {
             Act.ALARM -> join(if (c.flag("wake")) "Wake you up" else "Alarm", whenText(c, now) ?: c.value("dur")?.seconds?.let { "in " + dur(it) }, often(c), text)
             Act.TIMER -> join("Timer", c.all("dur").mapNotNull { it.seconds }.takeIf { it.isNotEmpty() }?.let { listed(it.map(::dur)) }, text)
             Act.REMINDER -> join("Remind you", text, whenText(c, now), often(c))
+            Act.LATER -> join(c.text("do")?.let(Packed::read)?.let(::later) ?: "Later", if (c.text("after") == "song") "after this song" else whenText(c, now), often(c))
             Act.EVENT -> join("Add to calendar", text, whenText(c, now))
             Act.NOTE -> join(if (c.flag("list")) "Add to your list" else "Note", text ?: quote(c.text("item")))
             Act.VOLUME -> level("Volume", c, percent = false)
@@ -54,6 +55,18 @@ object Describe {
             else -> join(title(c), main(c))
         }
     }
+
+    /** A step that was put off, in words that say it without its sentence. */
+    fun later(c: Command): String = when (c.act) {
+        Act.PAUSE, Act.STOP -> SLEEP
+        Act.RESUME -> "Play music"
+        Act.LOCK -> "Lock the phone"
+        Act.RINGER -> when (c.text("ringer")) { "silent" -> "Silent mode"; "vibrate" -> "Vibrate only"; else -> "Sound back on" }
+        else -> line(c.copy(heard = ""))
+    }
+
+    /** What a sleep timer does. */
+    const val SLEEP = "Stop the music"
 
     /** A few natural next steps after [c] ran, each a phrase Jarvis understands. */
     fun followUps(c: Command): List<String> {

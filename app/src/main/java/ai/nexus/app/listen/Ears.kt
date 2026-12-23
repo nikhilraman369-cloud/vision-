@@ -18,6 +18,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognitionService
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.util.Log
 
 /**
  * Turns the microphone into words, as they are spoken. Android's recogniser stops at every pause, so listening starts
@@ -52,6 +53,13 @@ class Ears(private val ctx: Context, private val out: Listener) {
     private val segments = ArrayList<String>()
     private var partial = ""
     private var beganAt = 0L
+    /** One start of the recogniser after another, by number. */
+    private var round = 0
+    /**
+     * The recogniser has answered this round. Android tells all rounds apart by nothing, and a cancelled one can go on
+     * talking for a while: what comes before this is about the round before, and must not end the one that just began.
+     */
+    private var ready = false
 
     private var language: String? = "en-IN"
     private var names: ArrayList<String> = ArrayList()
@@ -159,6 +167,8 @@ class Ears(private val ctx: Context, private val out: Listener) {
         val r = recogniser()
         if (r == null) { fail("Couldn't start listening", null); return }
         inSegment = true
+        ready = false
+        round++
         beganAt = SystemClock.uptimeMillis()
         runCatching { r.startListening(intent()) }.onFailure { inSegment = false; again() }
     }
@@ -184,15 +194,21 @@ class Ears(private val ctx: Context, private val out: Listener) {
     private inner class Hearing(private val of: Int) : RecognitionListener {
         private val late get() = of != era || !active
 
-        override fun onReadyForSpeech(params: Bundle?) {}
-        override fun onBeginningOfSpeech() {}
+        /** Nothing of this round yet. A recogniser that never says it is ready is believed after a moment. */
+        private val early: Boolean get() {
+            if (!ready && SystemClock.uptimeMillis() - beganAt > 400) ready = true
+            return !ready
+        }
+
+        override fun onReadyForSpeech(params: Bundle?) { if (!late) ready = true }
+        override fun onBeginningOfSpeech() { if (!late) ready = true }
         override fun onBufferReceived(buffer: ByteArray?) {}
         override fun onEndOfSpeech() {}
         override fun onEvent(eventType: Int, params: Bundle?) {}
-        override fun onRmsChanged(rmsdB: Float) { if (!late) out.onLevel(rmsdB) }
+        override fun onRmsChanged(rmsdB: Float) { if (!late && ready) out.onLevel(rmsdB) }
 
         override fun onPartialResults(b: Bundle?) {
-            if (late) return
+            if (late || early) return
             val p = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
             if (p.isEmpty() || p == partial) return
             partial = p
@@ -201,7 +217,7 @@ class Ears(private val ctx: Context, private val out: Listener) {
         }
 
         override fun onResults(b: Bundle?) {
-            if (late) return
+            if (late || early) return
             inSegment = false
             val guesses = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty().map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf(partial).filter { it.isNotEmpty() } }
             if (guesses.isNotEmpty()) {
@@ -216,11 +232,21 @@ class Ears(private val ctx: Context, private val out: Listener) {
 
         override fun onError(error: Int) {
             if (late) return
+            val after = SystemClock.uptimeMillis() - beganAt
+            Log.i(Session.TIMING, "the recogniser says $error, $after ms into round $round${if (ready) "" else ", before it was ready"}")
+            // Being refused the microphone is always about now; anything else may be the end of the round before.
+            if (ready || error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS || error == SpeechRecognizer.ERROR_AUDIO) { over(error, after); return }
+            val n = round
+            main.postDelayed({ if (active && inSegment && n == round && !ready) over(error, 0) }, if (error in ends) 900 else 160)
+        }
+
+        /** This round is over, and why. */
+        private fun over(error: Int, after: Long) {
             inSegment = false
             // Words that were shown but never confirmed still count.
             if (partial.isNotBlank()) { segments += partial; partial = "" }
             when (error) {
-                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> if (SystemClock.uptimeMillis() - beganAt < 250) again() else next()
+                in ends -> if (after < 250) again() else next()
                 SpeechRecognizer.ERROR_CLIENT, SpeechRecognizer.ERROR_RECOGNIZER_BUSY, 10 /* too many requests */, 11 /* server disconnected */ -> again()
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS, SpeechRecognizer.ERROR_AUDIO -> when {
                     stopping -> end()
@@ -322,6 +348,8 @@ class Ears(private val ctx: Context, private val out: Listener) {
     }
 
     private companion object {
+        /** How a round ends when nobody spoke. */
+        val ends = setOf(SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
         val GOOGLE = listOf("com.google.android.googlequicksearchbox", "com.google.android.tts")
     }
 }

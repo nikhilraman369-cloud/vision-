@@ -2,6 +2,7 @@ package ai.nexus.core.mind
 
 import ai.nexus.core.command.Act
 import ai.nexus.core.command.Command
+import ai.nexus.core.command.Packed
 import ai.nexus.core.command.Value
 
 /** What the phone should do about one step. [id] stays the same from the first draft to the end. */
@@ -143,7 +144,7 @@ class Live(
         val now = meaning.steps(r, scene)[merged].command
         if (next !in links && sign(now) == sign(d.command)) return r
         // One more time for the alarm that was just set, or a better one: [redo] sees to it.
-        if (d.command.act in clocks && now.act == d.command.act || told(d.command, now)) return r
+        if (d.command.act in clocks && now.act == d.command.act || told(d.command, now) || now.act == Act.LATER) return r
         val tail = read(r.text.substring(r.words[end].start))
         val first = tail.parts.firstOrNull() ?: return r
         if (first.intent == "none" || first.sure < 0.75f || first.more > 0.5f && next !in links) return r
@@ -299,7 +300,9 @@ class Live(
         // "Scroll to the …": whatever it means so far, its end is still missing. So is that of "press sign …" and "make Chrome go …".
         val cut = going || !over && !named && (words.last() in open || s.command.act == Act.TAP && words.last() in halfLabels)
         val unsure = s.part.more > 0.5f && !named || s.part.sure < 0.5f || cut
-        val quiet = when (s.haste) {
+        // "Take a photo in 10 …": not now, by the look of it.
+        val timing = !over && s.command.act in Packed.alone && words.size - s.part.from > 2 && (words.last() in timely || words[words.size - 2] in timely && words.last()[0].isDigit())
+        val quiet = if (timing) Quiet.PAUSE else when (s.haste) {
             Haste.NOW -> when {
                 over && !unsure || begun -> Quiet.NONE
                 // Even if the sentence goes on ("open WhatsApp … and find Mom"), this is never wrong to have done already.
@@ -347,7 +350,9 @@ class Live(
         if (w == d.words && !(d.command.act == Act.OPEN_CHAT && s.command.act == Act.MESSAGE)) return null
         if (alike(d.command, s.command)) { d.at = range(s).toHashSet(); d.words = w; return null }
         val clock = d.command.act in clocks && s.command.act == d.command.act
-        if (did.last() !== d || d.command.act !in harmless && !clock && !told(d.command, s.command) || s.command.act == Act.NOTHING) return null
+        // "Lock the phone … in 5 minutes", "… at 11 … 30".
+        val put = s.command.act == Act.LATER && (d.command.act in Packed.alone || d.command.act == Act.LATER)
+        if (did.last() !== d || d.command.act !in harmless && !clock && !put && !told(d.command, s.command) || s.command.act == Act.NOTHING) return null
         if (now < readyAt(i, s)) { wakeAt = readyAt(i, s); return null }
         val c = if (clock) more(d.command, s.command) else rest(d.command, s.command)
         d.command = s.command; d.at = range(s).toHashSet(); d.words = w
@@ -433,6 +438,8 @@ class Live(
         private val links = Mind.links
         /** No sentence ends with one of these. */
         private val open = setOf("to", "the", "a", "an", "my", "by", "for", "at", "of", "with", "from", "till", "until", "into", "go")
+        /** What a time begins with. */
+        private val timely = setOf("in", "after")
         private val nots = setOf("don't", "dont", "never", "forget")
         private val lets = setOf("make", "let", "have")
         private val halfLabels = setOf("sign", "log")
@@ -474,6 +481,8 @@ class Live(
 
         /** The same thing in other words, or the same search with its place no longer mentioned. */
         private fun alike(old: Command, new: Command): Boolean = sign(old) == sign(new) ||
+            // "Open Instagram and go to reels": the app it is in was only named once more.
+            old.act == Act.TAP && new.act == Act.TAP && old.text("label") == new.text("label") && (old.value("app") == null) != (new.value("app") == null) ||
             old.act in searches && new.act in searches && old.text("query") == new.text("query") && (new.value("app") == null || new.value("app")?.app == old.value("app")?.app)
 
         /** Two commands with the same signature do the same thing. */

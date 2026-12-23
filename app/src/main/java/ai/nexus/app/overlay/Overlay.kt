@@ -302,9 +302,14 @@ class Overlay(private val service: JarvisAccessibility) {
     private fun touchedOutside(at: Long) {
         main.postDelayed({
             trace { "a touch at $at; the bubble's $bubbleTouched, Jarvis's own $gestureFrom to $gestureTo" }
-            if (at - bubbleTouched > 400 && (at < gestureFrom - 50 || at > gestureTo + 150)) app.session.touchedElsewhere(at)
+            if (at - bubbleTouched > 400 && (at < gestureFrom - 50 || at > gestureTo + 150)) { elsewhere = at; app.session.touchedElsewhere(at) }
         }, 40)
     }
+
+    @Volatile private var elsewhere = 0L
+
+    /** When you last touched something other than Jarvis; null while the card isn't there, because only the card notices. */
+    fun touchedAt(): Long? = if (cardAdded) elsewhere else null
 
     /** Whether one of Jarvis's own windows lies over a point. */
     private fun inTheWay(p: FloatArray): Boolean {

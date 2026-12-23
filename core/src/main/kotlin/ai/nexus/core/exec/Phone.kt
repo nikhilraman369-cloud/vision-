@@ -86,6 +86,8 @@ interface Phone {
     /** The app used before the one in front (not the launcher, not Jarvis). */
     fun previousApp(): String?
     fun isLauncher(pkg: String?): Boolean
+    /** When the owner last touched something other than Jarvis, on [clock] (0: not lately); null when Jarvis can't tell. */
+    fun touchedAt(): Long? = 0
     fun locked(): Boolean
     /** Asks the system to dismiss the lock screen; true once it is gone (instantly when Smart Lock trusts the earbuds). */
     fun unlock(): Boolean
@@ -183,8 +185,14 @@ interface Phone {
     fun orientation(mode: String): Boolean
 
     // ---------------------------------------------------------------- time, places, files, web
-    /** Shows [text] at [at], and again on every one of [days] (1 for Monday to 7 for Sunday) or [every] so many seconds, if given. */
-    fun remind(text: String, at: LocalDateTime, days: List<Int> = emptyList(), every: Long = 0): Boolean
+    /**
+     * Shows [text] at [at], and again on every one of [days] (1 for Monday to 7 for Sunday) or [every] so many seconds, if
+     * given. With [step] (see [ai.nexus.core.command.Packed]) that is done by itself instead; with [say] there is a button
+     * that does what these words say.
+     */
+    fun remind(text: String, at: LocalDateTime, days: List<Int> = emptyList(), every: Long = 0, step: String? = null, say: String? = null): Boolean
+    /** The steps that are waiting to be done by themselves: their text and when. */
+    fun putOff(): List<Pair<String, LocalDateTime>> = emptyList()
     /** Takes a reminder back. */
     fun forget(text: String, at: LocalDateTime)
     fun addEvent(title: String, start: LocalDateTime, allDay: Boolean): Boolean
