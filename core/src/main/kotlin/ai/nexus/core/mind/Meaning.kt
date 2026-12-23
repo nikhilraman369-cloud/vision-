@@ -51,7 +51,7 @@ data class Step(
 class Meaning(private val world: World, val directory: Directory) {
 
     /** The model's reading with what belongs together put together: one more person for a message, one more time for an alarm. */
-    fun whole(r: Reading): Reading = again(errands(people(r)))
+    fun whole(r: Reading): Reading = again(errands(people(plainly(r))))
 
     /** "Remind me to call Mom at 5 and Dad at 6": two reminders, the second one with only its own words. */
     private fun errands(r: Reading): Reading {
@@ -93,19 +93,76 @@ class Meaning(private val world: World, val directory: Directory) {
         return if (out.size == r.parts.size) r else Reading(r.text, r.words, out)
     }
 
-    /** "text Rahul and Priya I'm coming": a name the model took for the start of the message is one more person to send it to. */
+    /**
+     * "text Rahul and Priya I'm coming": a name the model took for the start of the message is one more person to send it to,
+     * and in "text Mom I'm coming" the only one.
+     */
     private fun people(r: Reading): Reading {
+        fun name(said: Span): Int? =
+            (2 downTo 1).firstOrNull { n -> said.to - said.from > n && (directory.findContacts((0 until n).map { r.words[said.from + it].w }).firstOrNull()?.second ?: 0.0) >= 0.95 }
+        fun named(p: Part): Part {
+            val said = p.slot("TEXT")
+            if (p.intent != "message" || said == null || said.from == p.from || p.slot("CONTACT") != null) return p
+            val n = name(said) ?: return p
+            return p.copy(slots = p.slots.flatMap { if (it === said) listOf(Span("CONTACT", it.from, it.from + n), it.copy(from = it.from + n)) else listOf(it) })
+        }
+        /** "Mom Dad": two names in a row, unless somebody is called that. */
+        fun persons(s: Span): List<Span> {
+            fun known(from: Int, to: Int) = (directory.findContacts((from until to).map { r.words[it].w }).firstOrNull()?.second ?: 0.0) >= 0.85
+            if (s.to - s.from < 2 || known(s.from, s.to)) return listOf(s)
+            val out = ArrayList<Span>()
+            var i = s.from
+            while (i < s.to) {
+                if (r.words[i].w in setOf("and", "aur")) { i++; continue }
+                val n = (minOf(3, s.to - i) downTo 1).firstOrNull { known(i, i + it) } ?: return listOf(s)
+                out += Span("CONTACT", i, i + n)
+                i += n
+            }
+            return out
+        }
+        /** "Send good morning to Mom and Dad": one step for each of them, with the same words. */
+        fun each(p: Part): List<Part> {
+            if (p.intent != "send_photo" && p.intent != "send_location" && !(p.intent == "message" && p.slot("TEXT") != null)) return listOf(p)
+            val who = p.slots.filter { it.slot == "CONTACT" }.flatMap(::persons)
+            if (who.size < 2) return listOf(p)
+            val rest = p.slots.filter { it.slot != "CONTACT" }
+            return who.mapIndexed { k, c -> p.copy(slots = (rest + c).sortedBy { it.from }, from = if (k == 0) p.from else c.from, to = if (k == who.size - 1) p.to else c.to) }
+        }
         fun split(p: Part): List<Part> {
             val to = p.slots.lastOrNull { it.slot == "CONTACT" } ?: return listOf(p)
             val said = p.slot("TEXT") ?: return listOf(p)
             if (p.intent != "message" || said.from - to.to != 1 || r.words[to.to].w !in setOf("and", "aur")) return listOf(p)
-            val n = (2 downTo 1).firstOrNull { n -> said.to - said.from > n && (directory.findContacts((0 until n).map { r.words[said.from + it].w }).firstOrNull()?.second ?: 0.0) >= 0.95 } ?: return listOf(p)
+            val n = name(said) ?: return listOf(p)
             val text = said.copy(from = said.from + n)
             return listOf(p.copy(slots = p.slots.map { if (it === said) text else it }, to = to.to)) +
                 split(p.copy(slots = listOf(Span("CONTACT", said.from, text.from)) + p.slots.filter { it.slot != "CONTACT" && it !== said } + text, from = said.from))
         }
-        val parts = r.parts.flatMap(::split)
-        return if (parts.size == r.parts.size) r else Reading(r.text, r.words, parts)
+        val parts = r.parts.map(::named).flatMap(::split).flatMap(::each)
+        return if (parts == r.parts) r else Reading(r.text, r.words, parts)
+    }
+
+    /**
+     * What is plain from the words alone, however unsure the model is: "open calendar", word for word the name of an app,
+     * and "play this song".
+     */
+    private fun plainly(r: Reading): Reading {
+        val opens = setOf("open", "launch")
+        fun literally(p: Part): Part {
+            val from = (p.from until p.to).firstOrNull { r.words[it].w !in Mind.links } ?: return p
+            val verb = r.words[from].w
+            if (p.sure >= 0.9f && (verb !in opens || p.intent == "open")) return p
+            if (verb == "play" && from + 1 < p.to && whatever.matches(r.said(from + 1, p.to)))
+                return p.copy(intent = "play", sure = 0.97f, more = minOf(p.more, 0.2f), slots = listOf(Span("QUERY", from + 1, p.to)), from = from)
+            if (verb !in opens) return p
+            // The "open" of the next step is often taken for the end of this one.
+            val to = if (r.words[p.to - 1].w in opens) p.to - 1 else p.to
+            // "Open the message" is the one that just came, not the app.
+            if (from + 1 < to && r.words[from + 1].w == "the") return p
+            val conf = directory.findApp(names((from + 1 until to).map { r.words[it].w }))?.second ?: 0.0
+            return if (conf < 0.97) p else p.copy(intent = "open", sure = 0.97f, more = minOf(p.more, 0.2f), slots = listOf(Span("APP", from + 1, to)), from = from)
+        }
+        val parts = r.parts.map(::literally)
+        return if (parts == r.parts) r else Reading(r.text, r.words, parts)
     }
 
     fun steps(r: Reading, scene: Scene): List<Step> {
@@ -233,8 +290,17 @@ class Meaning(private val world: World, val directory: Directory) {
             // ------------------------------------------------ messages
             "message" -> { person(); set("msgapp", messenger()); done(Act.MESSAGE, if (free("text", "TEXT", Kind.TEXT)) Haste.END else Haste.PAUSE) }
             // "I want to chat on WhatsApp" names nobody: the app itself.
-            "open_chat" -> if (p.slot("CONTACT") == null && p.slot("APP") != null) open() else { person(); set("msgapp", messenger()); done(Act.OPEN_CHAT, if (exact && p.slot("CONTACT") != null) Haste.WORD else Haste.PAUSE) }
-            "reply" -> { free("text", "TEXT", Kind.TEXT); if (p.slot("CONTACT") != null) { person(); set("msgapp", appKey(Kind.MSGAPP)); done(Act.REPLY_TO, Haste.END) } else done(Act.REPLY, Haste.END) }
+            "open_chat" -> if (p.slot("CONTACT") == null && p.slot("APP") != null) open() else {
+                person(); set("msgapp", messenger())
+                // "Text Mom …" goes on with what to tell her, or with somebody else.
+                done(Act.OPEN_CHAT, if (exact && p.slot("CONTACT") != null && !(said("text", "message", "msg", "tell", "send", "whatsapp") && !said("open", "chat", "show"))) Haste.WORD else Haste.PAUSE)
+            }
+            "reply" -> {
+                // A lone "haan" is talk, not something to send to whoever wrote last.
+                if (loose.isEmpty()) return done(Act.NOTHING, Haste.END)
+                free("text", "TEXT", Kind.TEXT)
+                if (p.slot("CONTACT") != null) { person(); set("msgapp", appKey(Kind.MSGAPP)); done(Act.REPLY_TO, Haste.END) } else done(Act.REPLY, Haste.END)
+            }
             "send_photo" -> { person(); set("msgapp", messenger()); set("media", media()); done(Act.SEND_PHOTO, Haste.LONG) }
             "send_location" -> { person(); set("msgapp", messenger()); done(Act.SEND_LOCATION, Haste.LONG) }
             "email" -> {
@@ -447,7 +513,9 @@ class Meaning(private val world: World, val directory: Directory) {
             // "Something by Arijit" is anything by him, "something relaxing" relaxing music, and just "something" whatever comes.
             if (v.raw.trim().lowercase() == "something else") { slots.clear(); return done(Act.NEXT_TRACK, Haste.PAUSE) }
             if (whatever.matches(v.raw.trim())) { slots.clear(); return done(Act.RESUME, Haste.PAUSE) }
-            val s = v.raw.trim().replace(anyBy, "").let { t -> something.find(t)?.let { t.substring(it.range.last + 1) + if (video) "" else " music" } ?: t }
+            // "Some sad songs": "sad" alone would be a song of that name.
+            val more = p.slot("QUERY")!!.to.takeIf { it < p.to && r.words[it].w in songs && plain(v.raw).all { w -> w in moods } }?.let { " " + r.words[it].w } ?: ""
+            val s = (v.raw.trim() + more).replace(anyBy, "").let { t -> something.find(t)?.let { t.substring(it.range.last + 1) + if (video) "" else " music" } ?: t }
             if (s.isNotEmpty() && s != v.raw) slots["song"] = v.copy(raw = s, words = plain(s))
         }
         val named = p.slot("APP") != null
@@ -716,7 +784,13 @@ class Meaning(private val world: World, val directory: Directory) {
             "on", "in", "for", "from", "using", "with", "and", "then", "now", "please", "to", "at", "by", "via", "through", "again", "karo", "kar", "do", "na", "yaar", "bro", "jarvis",
             "me", "mein", "pe", "par", "ko", "or", "online", "search", "find", "look", "google", "open", "play", "click", "tap", "press", "select", "scroll",
         )
-        private val whatever = Regex("(just )?((something|anything|whatever)( (nice|good|cool|new|random|fun|(that )?you (like|want|think)|i like|from my playlist))?|(a|any|some|the) (random |good |nice )?(song|songs|music|tunes?|track)|music|songs?)", RegexOption.IGNORE_CASE)
+        private val whatever = Regex("(just )?((something|anything|whatever)( (nice|good|cool|new|random|fun|(that )?you (like|want|think)|i like|from my playlist))?|(a|any|some|the) (random |good |nice )?(song|songs|music|tunes?|track)|music|songs?|(this|that)( (song|one|music|track|video))?|it|the video)", RegexOption.IGNORE_CASE)
+        private val songs = setOf("songs", "song", "music", "tunes", "beats", "playlist", "gaane", "gane", "gaana", "gana", "hits")
+        private val moods = setOf(
+            "sad", "happy", "romantic", "love", "old", "new", "latest", "party", "workout", "gym", "relaxing", "calm", "slow", "soft", "chill", "peaceful",
+            "hindi", "english", "punjabi", "bollywood", "tamil", "telugu", "haryanvi", "bhojpuri", "marathi", "bengali", "korean", "lofi", "devotional", "motivational",
+            "energetic", "dance", "sleep", "study", "focus", "trending", "top", "best", "rap", "rock", "pop", "jazz", "classical", "indie", "90s", "80s", "2000s",
+        )
         private val anyBy = Regex("^(something|anything|(a |any |some |the )?(songs?|music|tracks?)) (by|from|of) ", RegexOption.IGNORE_CASE)
         private val something = Regex("^(something|anything) (?!in |on |about |called |just )", RegexOption.IGNORE_CASE)
 

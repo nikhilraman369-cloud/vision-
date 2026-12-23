@@ -500,6 +500,7 @@ class Session(private val app: JarvisApp) : Ears.Listener, Runner.Out {
         val o = when {
             all.isEmpty() -> if (steps.isEmpty()) Outcome.fail("I didn't get that", "Say it another way.") else Outcome.done("Cancelled")
             bad != null -> bad
+            t.live.missed != null -> Outcome.fail("Didn't get “${t.live.missed}”", if (all.size == 1) all[0].text else "The rest is done.")
             all.size == 1 -> all[0]
             else -> Outcome(true, all.map { it.text }.filter { it.isNotBlank() }.distinct().joinToString(" · "), all.lastOrNull { it.answer }?.detail, answer = all.any { it.answer }, undo = all.lastOrNull { it.undo != null }?.undo)
         }

@@ -68,6 +68,7 @@ Every step has a `Haste`:
   else ("open YouTube … Music"), the new meaning runs, provided that does no harm.
 - While a step waits, its `Draft` gets it ready: the app opens and the words appear in the box as you say them.
 - "No, call Dad" replaces the step before it; "no, cancel" at the end drops everything that hasn't gone out.
+- What the model isn't sure of is left alone, and the card says which part wasn't understood.
 - `Loudness` tells the voice from the room, and `Lag` learns how far the recogniser's words trail behind the voice on this
   phone. Together they tell a finished sentence from a word that is still on its way.
 
@@ -94,6 +95,7 @@ screens are refused; in the Play Store only "Install" is ever pressed.
 
 - `:core:test` needs no Android. `MindTest` puts the shipped model through the exam, whole and word by word with three
   simulated speakers, and through every example the old phrasebook understood. `SpeedTest` runs commands against a clock
-  that only moves while Jarvis waits: anything above zero is Jarvis's fault. `ExecutorTest` walks through whole screens.
+  that only moves while Jarvis waits: anything above zero is Jarvis's fault. `ExecutorTest` walks through whole screens,
+  `ClockTest` follows a sentence all the way to what the clock app is told.
 - `app/src/androidTest` with `ci/device.sh` runs the real app on an Android 16 emulator: a scripted voice speaks through
   Android's own speech interface, keys are pressed for real, and the log shows what opened and how long after its word.

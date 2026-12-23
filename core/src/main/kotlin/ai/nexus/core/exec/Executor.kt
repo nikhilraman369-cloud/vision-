@@ -48,8 +48,6 @@ data class ExecSettings(
 class Executor(real: Phone, val world: World, val directory: Directory, @Volatile var settings: ExecSettings = ExecSettings()) {
     val phone = Motion(real)
 
-    private var lastUndo: (() -> Outcome)? = null
-
     /** What this utterance did so far, and what the one before it did ("do that again"). */
     private var doing = LinkedHashMap<Int, Command>()
     private var before: List<Command> = emptyList()
@@ -70,8 +68,9 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
     /** What steps are writing right now, so a longer version replaces the shorter one. */
     internal val writing = HashMap<Int, Writing>()
 
-    /** How to take back what each step did, for a corrected version of it. */
-    private val undos = HashMap<Int, () -> Outcome>()
+    /** How to take back what each step of this utterance did, and those of the last one that did anything. */
+    private val undos = LinkedHashMap<Int, () -> Outcome>()
+    private var undosBefore: List<() -> Outcome> = emptyList()
 
     /** The words that were in the box when Send was pressed, and when that was. */
     internal var justSent: Pair<String, Long>? = null
@@ -94,6 +93,7 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
         if (doing.isNotEmpty()) before = doing.values.toList()
         doing = LinkedHashMap()
         writing.clear()
+        if (undos.isNotEmpty()) undosBefore = undos.values.toList()
         undos.clear()
         justSent = null
         later.clear()
@@ -155,11 +155,7 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
         } catch (e: Exception) { Outcome.fail("Couldn't finish that", e.message?.take(120)) }
         if (cmd.act in leads) lost = if (out.ok) null else id
         writing.remove(id)?.let { if (cmd.act == Act.TYPE) writing[id] = it }
-        out.undo?.let { u ->
-            val undo = if (more && old != null) { { old(); u() } } else u
-            undos[id] = undo
-            lastUndo = undo
-        }
+        out.undo?.let { u -> undos[id] = if (more && old != null) { { old(); u() } } else u }
         if (cmd.act !in notRepeated) doing[id] = cmd
         return out
     }
@@ -526,9 +522,12 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
     }
 
     private fun undo(): Outcome {
-        val u = lastUndo ?: return Outcome.fail("Nothing to undo", "Undo works for toggles, volume, brightness, alarms and the ringer.")
-        lastUndo = null
-        return u()
+        // "… no, undo that" means the step before it; said by itself, everything the last sentence did.
+        val last = undos.keys.lastOrNull()
+        val all = if (last != null) listOf(undos.remove(last)!!) else undosBefore.asReversed().also { undosBefore = emptyList() }
+        if (all.isEmpty()) return Outcome.fail("Nothing to undo", "Undo works for toggles, volume, brightness, alarms and the ringer.")
+        val outs = all.map { it() }
+        return outs.firstOrNull { !it.ok } ?: outs.singleOrNull() ?: Outcome.done(outs.asReversed().map { it.text }.distinct().joinToString(" · "))
     }
 
     private fun calc(cmd: Command): Outcome {

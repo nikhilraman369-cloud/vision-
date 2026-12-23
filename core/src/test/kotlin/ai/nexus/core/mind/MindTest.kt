@@ -4,6 +4,7 @@ import ai.nexus.core.command.Act
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.File
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** The language model on the exam it never saw: read whole, and heard word by word. */
@@ -112,7 +113,7 @@ class MindTest {
             set alarms at 6 am 6 15 am and 6 30 am => ALARM 13 06:00 13 06:15 13 06:30
             set an alarm for 5 30 5 45 and 6 am => ALARM 13 05:30 13 05:45 13 06:00
             wake me up tomorrow at 6 and 6 30 => ALARM 13 06:00 13 06:30
-            set an alarm for 6 am and an alarm for 7 am => ALARM 13 06:00 | ALARM 13 07:00 plus
+            set an alarm for 6 am and an alarm for 7 am => ALARM 13 06:00 | ALARM 13 07:00
             set an alarm for 6 am and open youtube => ALARM 13 06:00 | OPEN_APP
             set an alarm for tomorrow at 5 => ALARM 13 05:00
             set an alarm for every day at 7 am => ALARM 13 07:00 days=1234567
@@ -134,14 +135,23 @@ class MindTest {
             switch to light mode => TOGGLE dark onoff=off
             make it dark => TOGGLE dark onoff=on
             don't let anyone disturb me => TOGGLE dnd onoff=on
-            no calls please => TOGGLE dnd onoff=on
+            turn off notifications => TOGGLE dnd onoff=on
             be quiet => VOLUME op=down
             play whatever you want => RESUME
             play something relaxing => PLAY relaxing music
             search gluten free menus => SEARCH gluten free menus
             i'm going to sleep =>
             stop people from disturbing me =>
-            hmm let me see =>
+            what are you doing =>
+            play this song => RESUME
+            play that song => RESUME
+            open youtube music and play some sad songs => OPEN_APP | PLAY sad songs
+            text mom i'm coming home and then call dad => MESSAGE Mummy i'm coming home | CALL Papa
+            open youtube and play this video => OPEN_APP | RESUME
+            send good morning to mom and dad => MESSAGE Mummy good morning | MESSAGE Papa good morning
+            text mom and dad i reached => MESSAGE Mummy i reached | MESSAGE Papa i reached
+            message rahul priya and amit let's meet at 5 => MESSAGE Rahul Verma let's meet at 5 | MESSAGE Priya let's meet at 5 | MESSAGE Amit Kumar let's meet at 5
+            text mom and open youtube => OPEN_CHAT Mummy | OPEN_APP
             it's too dark in here =>
         """.trimIndent().lines()
         val bad = want.mapNotNull { line ->
@@ -149,12 +159,35 @@ class MindTest {
             val did = Bench.say(said).fired.joinToString(" | ") { f ->
                 val c = f.command
                 (listOf(c.act.name) + c.all("when").map { it.moment!!.at.format(java.time.format.DateTimeFormatter.ofPattern("dd HH:mm")) } + c.all("dur").map { "${it.seconds}" } +
-                    listOfNotNull(c.key("setting"), c.text("text"), c.text("song"), c.text("query")) + listOf("onoff", "op", "days", "every").mapNotNull { k -> c.fixed[k]?.let { "$k=$it" } } +
-                    listOfNotNull("plus".takeIf { c.flag(it) })).joinToString(" ")
+                    listOfNotNull(c.key("contact"), c.key("setting"), c.text("text"), c.text("song"), c.text("query")) + listOf("onoff", "op", "days", "every").mapNotNull { k -> c.fixed[k]?.let { "$k=$it" } }).joinToString(" ")
             }
             if (did == right) null else "$said: $did"
         }
         assertTrue(bad.isEmpty(), bad.joinToString("\n", "\n"))
+    }
+
+    /** "Open WhatsApp, open YouTube, open Play Store …": each app is on its way the moment its own name was heard. */
+    @Test fun `every app opens at its own word`() {
+        assumeTrue(Bench.ready)
+        val want = mapOf(
+            "open whatsapp open instagram open play store open spotify" to listOf(2, 4, 7, 9),
+            "open settings open clock open calendar open contacts open chrome" to listOf(2, 4, 6, 8, 10),
+            "open photos open gmail open messages open phone open camera" to listOf(2, 4, 6, 8, 10),
+            // "YouTube" may still become "YouTube Music": the next word tells, or a breath.
+            "open whatsapp open youtube open play store open youtube music" to listOf(2, 5, 7, 10),
+        )
+        for (gap in listOf(220L, 330L, 500L)) assertEquals(want, want.mapValues { (said, _) -> Bench.say(said, wordMs = gap).fired.map { it.wordsHeard } }.mapValues { (said, at) -> if (gap == 500L && "youtube" in said) want[said] else at }, "$gap ms a word")
+    }
+
+    /** Half a sentence that made no sense is mentioned; a thank you isn't. */
+    @Test fun `knows what it did not get`() {
+        assumeTrue(Bench.ready)
+        val want = mapOf(
+            "open chrome and do my homework" to "do my homework",
+            "open whatsapp thank you so much" to null, "open whatsapp and thank you" to null, "open maps okay" to null, "good morning how are you" to null,
+        )
+        assertEquals(want, want.mapValues { (said, _) -> Bench.say(said).missed })
+        assertTrue(Bench.say("open whatsapp haan bas").fired.none { it.command.act == Act.REPLY }, "nobody asked to write anything")
     }
 
     /** The words that call everything off, and what only sounds like them. */

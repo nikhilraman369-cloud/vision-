@@ -201,6 +201,17 @@ class ExecutorTest {
         assertEquals(60, p.volumes["music"], p.log.toString())
     }
 
+    /** Undo takes back all that the last sentence did, not just the end of it. */
+    @Test
+    fun undoTakesBackTheWholeSentence() {
+        val (p, x) = rig { volumes["music"] = 50 }
+        ok(p, x.run("set volume to 30 percent and turn on the flashlight"))
+        assertEquals(30 to true, p.volumes["music"] to p.settingsNow["torch"])
+        ok(p, x.run("undo"))
+        assertEquals(50 to false, p.volumes["music"] to p.settingsNow["torch"], p.log.toString())
+        assertFalse(x.run("undo").ok && p.volumes["music"] != 50, "nothing older is touched")
+    }
+
     // ================================================================== settings
 
     @Test

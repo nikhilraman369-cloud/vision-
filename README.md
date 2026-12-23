@@ -36,6 +36,9 @@ Apps, tapping, typing and scrolling on any screen, calls, messages (WhatsApp, SM
 video, camera, volume, brightness, Wi-Fi, Bluetooth and the other switches, alarms, timers, reminders, calendar, maps,
 searches in any app, sums, translations, notes, screenshots, and quick questions like "how much battery is left".
 
+Alarms, timers and reminders can come in bunches and come back: "6 and 7 am", "every weekday at 7", "remind me to drink
+water every 2 hours". "Undo" takes back everything the last sentence did, as far as that is possible.
+
 Messages, songs and switches happen behind a still picture of your screen, so you don't watch Jarvis tap through
 WhatsApp. You feel what happens instead of hearing it: a tick when it listens, a tick per step, two pulses when all is
 done, three strong buzzes when something couldn't be done (the card says why).

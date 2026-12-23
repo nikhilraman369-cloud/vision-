@@ -28,6 +28,8 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    // A failure on the build server says what went wrong right in the log.
+    testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
     // Another copy of the language model to test ("-Dbrain.dir=…"); normally the one the app ships.
     System.getProperty("brain.dir")?.let { systemProperty("brain.dir", it) }
     System.getProperty("brain.trace")?.let { systemProperty("brain.trace", it) }

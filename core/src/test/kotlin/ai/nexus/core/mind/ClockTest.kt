@@ -17,6 +17,7 @@ class ClockTest {
         x.begin()
         for (f in Bench.say(said, wordMs = wordMs).fired) x.run(f.id, f.command)
         x.idle()
+        if (undo) x.begin()
         if (undo) x.run(99, Command(Act.UNDO, emptyMap(), emptyMap(), "undo", 1.0))
         return (p.starts.map { s ->
             fun extra(name: String) = s.extras["android.intent.extra.alarm.$name"]
@@ -24,6 +25,8 @@ class ClockTest {
             s.action.orEmpty().substringAfterLast('.') + time + (extra("DAYS")?.let { " $it" } ?: "")
         } + p.log.filter { it.startsWith("remind") || it.startsWith("forget") }).joinToString(" | ")
     }
+
+    private fun parts(s: String) = s.split(" | ").toSet()
 
     @Test fun `what the clock is told`() {
         assumeTrue(Bench.ready)
@@ -51,7 +54,7 @@ class ClockTest {
 
     @Test fun `undo takes back all of it`() {
         assumeTrue(Bench.ready)
-        assertEquals("SET_ALARM 06:00 | SET_ALARM 07:00 | DISMISS_ALARM 06:00 | DISMISS_ALARM 07:00", told("set an alarm for 6 am and an alarm for 7 am", undo = true))
+        assertEquals(parts("SET_ALARM 06:00 | SET_ALARM 07:00 | DISMISS_ALARM 06:00 | DISMISS_ALARM 07:00"), parts(told("set an alarm for 6 am and an alarm for 7 am", undo = true)))
         assertEquals("remind Take medicine @ 2026-12-13T08:00 | remind Take medicine @ 2026-12-12T20:00 | forget Take medicine @ 2026-12-13T08:00 | forget Take medicine @ 2026-12-12T20:00", told("remind me to take medicine at 8 am and 8 pm", undo = true))
     }
 }

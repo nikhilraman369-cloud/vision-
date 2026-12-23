@@ -80,6 +80,12 @@ class Live(
     /** Nothing said is left undone. */
     val settled: Boolean get() = steps.indices.all { i -> steps[i].command.act == Act.NOTHING || match(i) != null }
     val ran: Int get() = did.size
+    /** What sounded like something to do and made no sense: "open YouTube and *make me a sandwich*". Small talk doesn't count. */
+    val missed: String? get() {
+        val r = reading ?: return null
+        val p = steps.firstOrNull { it.command.act == Act.NOTHING && it.part.intent != "none" && it.part.to - it.part.from > 2 }?.part ?: return null
+        return r.text.substring(r.words[p.from].start, r.words[p.to - 1].end)
+    }
     /** The sentence hangs in the air: "… and", "… then open". */
     val hanging: Boolean get() = words.lastOrNull() in links || steps.lastOrNull()?.let { it.command.act == Act.NOTHING && it.part.more > 0.5f } == true
 
@@ -119,12 +125,17 @@ class Live(
         val d = did.lastOrNull { it.at.isNotEmpty() } ?: return r
         val end = d.to
         if (end >= r.words.size) return r
-        r.parts.firstOrNull { it.from < end && it.to > end } ?: return r
+        val merged = r.parts.indexOfFirst { it.from < end && it.to > end }
+        if (merged < 0) return r
+        // "open clock open | calendar": the second "open" was taken for the end of the first step, and begins the next one.
+        if (merged > 0 && r.parts[merged].from > d.from && sign(meaning.steps(r, scene)[merged - 1].command) == sign(d.command)) {
+            d.at = d.at.filterTo(HashSet()) { it < r.parts[merged].from }
+            return r
+        }
         val next = r.words[end].w
         if (d.open && next !in links) return r
         if (meaning.goesOn(d.command, next)) return r
         // "shut Spotify … down": more words, same thing. After an "and" they would be something else.
-        val merged = r.parts.indexOfFirst { it.from < end && it.to > end }
         val now = meaning.steps(r, scene)[merged].command
         if (next !in links && sign(now) == sign(d.command)) return r
         // One more time for the alarm that was just set, or a better one: [redo] sees to it.
@@ -287,8 +298,8 @@ class Live(
                 else -> Quiet.NONE
             }
             Haste.WORD -> if (over && !unsure || begun) Quiet.NONE else if (unsure) Quiet.PAUSE else Quiet.BREATH
-            // "An alarm for 6 and …" may well go on with "7 am".
-            Haste.PAUSE -> if (begun || linked) Quiet.NONE else if (unsure) Quiet.LONG else if (over && !(s.command.act in clocks && words.last() in links)) Quiet.BREATH else Quiet.PAUSE
+            // "An alarm for 6 and …" may well go on with "7 am", and "text Mom and …" with "Dad".
+            Haste.PAUSE -> if (begun || linked) Quiet.NONE else if (unsure) Quiet.LONG else if (over && !(s.command.act in listed && words.last() in links)) Quiet.BREATH else Quiet.PAUSE
             Haste.LONG -> if (begun || linked) Quiet.NONE else if (unsure) Quiet.END else Quiet.LONG
             Haste.END -> when {
                 next == null || !next.exact || next.command.act == Act.NOTHING -> Quiet.END
@@ -321,7 +332,8 @@ class Live(
      */
     private fun redo(d: Did, i: Int, s: Step, now: Long): Order? {
         val w = range(s).map { words[it] }
-        if (w == d.words) return null
+        // "Text Mom and … Dad I'm here": her chat is open already, and now there is something to send.
+        if (w == d.words && !(d.command.act == Act.OPEN_CHAT && s.command.act == Act.MESSAGE)) return null
         if (alike(d.command, s.command)) { d.at = range(s).toHashSet(); d.words = w; return null }
         val clock = d.command.act in clocks && s.command.act == d.command.act
         if (did.last() !== d || d.command.act !in harmless && !clock || s.command.act == Act.NOTHING) return null
@@ -422,6 +434,9 @@ class Live(
 
         /** One of these can be set for several times, and their owner may still be adding one. */
         private val clocks = setOf(Act.ALARM, Act.TIMER, Act.REMINDER)
+
+        /** After an "and", these may get one more: "an alarm for 6 and 7", "text Mom and Dad". */
+        private val listed = clocks + Act.OPEN_CHAT
 
         /** Doing one of these again with the corrected words is what the speaker wants. */
         private val harmless = setOf(

@@ -90,7 +90,7 @@ object Bench {
     // ---------------------------------------------------------------- the speaker
 
     class Fired(val id: Int, val command: Command, val at: Long, val wordsHeard: Int)
-    class Talk(val fired: List<Fired>, val drafts: Int, val endOfSpeech: Long, val words: Int)
+    class Talk(val fired: List<Fired>, val drafts: Int, val endOfSpeech: Long, val words: Int, val missed: String?)
 
     /**
      * Says [text] at [wordMs] a word. Each word shows up [lag] ms after it was spoken, in bunches of up to [bunch] words
@@ -121,7 +121,7 @@ object Bench {
         val end = live.endAt!!
         run(end, n)
         take(live.finish(end), end, n)
-        return Talk(out, drafts, spoken, ws.size)
+        return Talk(out, drafts, spoken, ws.size, live.missed)
     }
 
     /**
