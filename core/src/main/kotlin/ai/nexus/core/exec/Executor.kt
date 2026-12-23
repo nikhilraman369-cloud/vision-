@@ -661,7 +661,7 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
         /** How long the first text box may take after an app was started from nothing. */
         const val ARRIVING = 6000L
         /** How long apps opened one right after another are looked after, and how long the wrong one may be in front meanwhile. */
-        private const val SETTLING = 3000L
+        private const val SETTLING = 6000L
         private const val COVERED = 700L
         const val SYSTEM_UI = "com.android.systemui"
         /** Doing these again with corrected words means taking back what they did the first time. */

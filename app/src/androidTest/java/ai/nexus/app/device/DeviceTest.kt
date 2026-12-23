@@ -386,14 +386,16 @@ class DeviceTest : Instrumentation() {
         // An app turns the screen on while the key is still held, and Android tells somebody else that it is let go.
         val up = java.util.concurrent.atomic.AtomicLong()
         fun held(ms: Long): () -> Unit = { up.set(0); Thread { hold(115, ms); up.set(SystemClock.uptimeMillis()); say("key let go") }.start() }
-        fun endsWithKey(what: String) {
+        fun endsWithKey(what: String, late: Long = 1_200) {
             until(8_000) { up.get() != 0L }
-            check(ended - up.get() in -400..1_200, "$what: listening ends when the key is let go (${ended - up.get()} ms after)")
+            check(ended - up.get() in -400..late, "$what: listening ends when the key is let go (${ended - up.get()} ms after)")
         }
         talk("open chrome", begin = held(2_300))
         check(power.isInteractive && !lock.isKeyguardLocked, "opening an app lights the screen and leaves the lock screen (${power.isInteractive}, ${lock.isKeyguardLocked})")
         shoot("from-dark")
-        endsWithKey("the screen came on")
+        // Android keeps the release for the app that is opening, until that is ready for keys. If it takes longer than a
+        // pause does, the pause ends listening.
+        endsWithKey("the screen came on", 3_200)
         check(until(5_000) { front() == "com.android.chrome" }, "Chrome is in front (${front()})")
         // From here on another app plays music, and Android would give it the volume keys.
         val music = MediaSession(targetContext, "music").apply { isActive = true }
