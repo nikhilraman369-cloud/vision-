@@ -1,9 +1,7 @@
 package ai.nexus.app.overlay
 
 import ai.nexus.app.sys
-import android.animation.Animator
-import android.animation.AnimatorListenerAdapter
-import android.animation.ValueAnimator
+import android.app.KeyguardManager
 import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -12,12 +10,13 @@ import android.graphics.RectF
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
-import android.view.animation.DecelerateInterpolator
 import ai.nexus.app.JarvisApp
 import ai.nexus.app.listen.SessionState
 import ai.nexus.app.listen.Source
@@ -31,8 +30,8 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 /**
- * The screen-edge glow, the bubble, the card and the tap numbers, drawn above every app and the lock screen
- * (accessibility overlay). During Jarvis's own taps and swipes they let touches through; the glow never takes touches.
+ * The bubble, the card, the screen-edge glow and the tap numbers, drawn above every app and the lock screen
+ * (accessibility overlay). Where they lie in the way of Jarvis's own taps and swipes they let touches through.
  */
 class Overlay(private val service: JarvisAccessibility) {
     private val main = Handler(Looper.getMainLooper())
@@ -55,6 +54,7 @@ class Overlay(private val service: JarvisAccessibility) {
     private val bubbleLp = params(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT)
     private val cardLp = params(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT).apply {
         gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        flags = flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
     }
     /** Edge to edge, over the status and navigation bars too. */
     private val auraLp = params(1, 1).apply {
@@ -80,10 +80,12 @@ class Overlay(private val service: JarvisAccessibility) {
     // ---------------------------------------------------------------- lifecycle
 
     fun start() {
-        // The glow goes in first, so the bubble and the card always sit above it.
+        // The picture goes in first and the glow second, so the bubble and the card always sit above them.
         aura.corner = screenCorner()
         sizeAura()
+        runCatching { wm.addView(coverView, coverLp); coverAdded = true }
         runCatching { wm.addView(aura, auraLp); auraAdded = true }
+        card.setOnTouchListener { _, e -> if (e.actionMasked == MotionEvent.ACTION_OUTSIDE) { touchedOutside(); true } else false }
         unsubscribe += app.session.observe { render(it) }
         unsubscribe += app.session.observeLevel { v -> main.post { bubble.level(v); card.level(v); aura.level(v) } }
         unsubscribe += app.prefs.onChange { main.post { refreshBubble() } }
@@ -95,8 +97,8 @@ class Overlay(private val service: JarvisAccessibility) {
 
     fun stop() {
         unsubscribe.forEach { it() }; unsubscribe.clear()
-        listOf(bubble to bubbleAdded, card to cardAdded, numbers to numbersAdded, aura to auraAdded).forEach { (v, added) -> if (added) runCatching { wm.removeViewImmediate(v) } }
-        bubbleAdded = false; cardAdded = false; numbersAdded = false; auraAdded = false
+        listOf(bubble to bubbleAdded, card to cardAdded, numbers to numbersAdded, aura to auraAdded, coverView to coverAdded).forEach { (v, added) -> if (added) runCatching { wm.removeViewImmediate(v) } }
+        bubbleAdded = false; cardAdded = false; numbersAdded = false; auraAdded = false; coverAdded = false
     }
 
     // ---------------------------------------------------------------- what the session shows
@@ -159,6 +161,7 @@ class Overlay(private val service: JarvisAccessibility) {
     private fun sizeAura() {
         val b = screenBounds()
         auraLp.width = b.width(); auraLp.height = b.height()
+        coverLp.width = b.width(); coverLp.height = b.height()
     }
 
     private fun statusBar(): Int {
@@ -214,7 +217,9 @@ class Overlay(private val service: JarvisAccessibility) {
         main.post {
             if (bubbleAdded && !dragging) sizeBubble()
             if (cardAdded) showCard()
-            if (auraAdded) { sizeAura(); runCatching { wm.updateViewLayout(aura, auraLp) } }
+            sizeAura()
+            if (auraAdded) runCatching { wm.updateViewLayout(aura, auraLp) }
+            if (coverAdded) { lift(); runCatching { wm.updateViewLayout(coverView, coverLp) } }
         }
     }
 
@@ -235,6 +240,7 @@ class Overlay(private val service: JarvisAccessibility) {
         override fun onTouch(v: View, e: MotionEvent): Boolean {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    bubbleTouched = SystemClock.uptimeMillis()
                     downX = e.rawX; downY = e.rawY; startY = bubbleLp.y; moved = false; held = false
                     main.postDelayed(longPress, 600)
                 }
@@ -259,7 +265,7 @@ class Overlay(private val service: JarvisAccessibility) {
                         sizeBubble()
                     } else if (e.actionMasked == MotionEvent.ACTION_UP && !held) {
                         v.performClick()
-                        app.session.toggle(Source.BUBBLE)
+                        app.session.toggle(Source.TAP)
                     }
                 }
             }
@@ -280,131 +286,143 @@ class Overlay(private val service: JarvisAccessibility) {
     }
 
     private fun refreshTouch() {
-        applyTouch(bubbleLp); applyTouch(cardLp)
+        applyTouch(bubbleLp); applyTouch(cardLp); applyTouch(coverLp)
+        if (covered) runCatching { wm.updateViewLayout(coverView, coverLp) }
         if (bubbleAdded) runCatching { wm.updateViewLayout(bubble, bubbleLp) }
         if (cardAdded) runCatching { wm.updateViewLayout(card, cardLp) }
     }
 
-    /** Runs [block] (off the main thread) while the bubble and card ignore touches. */
-    fun <T> touchThrough(block: () -> T): T {
-        onMain { through++; refreshTouch() }
-        Thread.sleep(40)
-        try { return block() } finally { onMain { through--; refreshTouch() } }
+    private var bubbleTouched = 0L
+    @Volatile private var gestureAt = 0L
+
+    /** You touched the app under Jarvis (Jarvis's own taps and the bubble don't count). */
+    private fun touchedOutside() {
+        main.postDelayed({
+            val now = SystemClock.uptimeMillis()
+            if (now - bubbleTouched > 400 && now - gestureAt > 500) app.session.touchedElsewhere()
+        }, 40)
     }
 
-    /** Hides everything for a moment (screenshots, locking). Waits until it is gone when called off the main thread. */
+    /** Whether one of Jarvis's own windows lies over a point. */
+    private fun inTheWay(p: FloatArray): Boolean {
+        if (covered) return true
+        val pad = 4 * d
+        val w = service.resources.displayMetrics.widthPixels
+        if (bubbleAdded) {
+            val l = if (app.prefs.bubbleSide == 1) w - bubbleLp.width else 0
+            if (p[0] >= l - pad && p[0] <= l + bubbleLp.width + pad && p[1] >= bubbleLp.y - pad && p[1] <= bubbleLp.y + bubbleLp.height + pad) return true
+        }
+        return cardAdded && p[1] >= cardLp.y - pad && p[1] <= cardLp.y + card.height + pad
+    }
+
+    /** Runs a gesture (off the main thread) that begins at [starts]. Only if Jarvis's own windows lie there do they have to give way first. */
+    fun <T> touchThrough(starts: List<FloatArray>, block: () -> T): T {
+        gestureAt = SystemClock.uptimeMillis()
+        try {
+            if (starts.none { inTheWay(it) }) return block()
+            onMain { through++; refreshTouch() }
+            Thread.sleep(34)
+            try { return block() } finally { onMain { through--; refreshTouch() } }
+        } finally { gestureAt = SystemClock.uptimeMillis() }
+    }
+
+    /** Hides everything for a moment, so it isn't in a screenshot. Waits two frames when called off the main thread. */
     fun hideFor(ms: Long) {
         val views = listOf(bubble, card, numbers, aura)
-        onMain { views.forEach { it.alpha = 0f } }
+        onMain { views.forEach { it.animate().cancel(); it.alpha = 0f } }
         main.postDelayed({ views.forEach { it.animate().alpha(1f).setDuration(160).start() } }, ms)
-        if (Looper.myLooper() != Looper.getMainLooper()) Thread.sleep(90)
+        if (Looper.myLooper() != Looper.getMainLooper()) Thread.sleep(50)
     }
 
-    // ---------------------------------------------------------------- working in the background
+    // ---------------------------------------------------------------- out of sight
 
-    private var cover: android.widget.ImageView? = null
-    private var coverAnim: ValueAnimator? = null
-    private var coverLevel = 0f
+    /** A still picture of your screen that lies over everything while a step works in another app. It swallows your touches. */
+    private val coverView = android.widget.ImageView(service).apply { scaleType = android.widget.ImageView.ScaleType.FIT_XY; visibility = View.GONE; isClickable = true }
+    private val coverLp = params(1, 1).apply {
+        gravity = Gravity.TOP or Gravity.START
+        if (Build.VERSION.SDK_INT >= 30) fitInsetsTypes = 0
+    }
+    private var coverAdded = false
+    private var picture: android.graphics.Bitmap? = null
+    private var pictureOf: String? = null
+    /** Asked for (any thread), and actually up (main thread). */
+    @Volatile private var covering = false
+    @Volatile private var covered = false
+    /** The picture goes as soon as an app other than this one is in front. */
+    private var leavingFrom: String? = null
+    private var lifting = false
+    private val liftNow = Runnable { lift() }
 
-    private fun own(): List<View> = listOf(aura, card, bubble, numbers)
-
-    /**
-     * Freezes what you see: takes a picture of the screen and lays it over everything, so Jarvis can open WhatsApp,
-     * flip a Quick Settings tile or start a song underneath without anything moving in front of you. The picture then
-     * softly blurs and dims while the glow flows around it, so it reads as "Jarvis is on it", and the card and bubble stay
-     * on top. Touches pass through. Call off the main thread; returns once the cover is up.
-     */
-    fun coverScreen(): Boolean {
-        if (Build.VERSION.SDK_INT < 30 || Looper.myLooper() == Looper.getMainLooper()) return false
-        // Jarvis's own glow, card and bubble step out of the picture for an instant.
-        onMain { own().forEach { it.animate().cancel(); it.alpha = 0f } }
-        Thread.sleep(48)
-        val shot = CountDownLatch(1)
-        var bitmap: android.graphics.Bitmap? = null
+    /** Takes a picture of the screen the moment you start talking, in case a step needs to work out of sight. Costs no waiting. */
+    fun readyCover() {
+        if (Build.VERSION.SDK_INT < 30 || covered || !coverAdded) return
+        picture = null
+        if (!service.sys<PowerManager>().isInteractive || service.sys<KeyguardManager>().isKeyguardLocked) return
+        val front = service.foreground() ?: return
+        if (front == service.packageName) return
         runCatching {
-            service.takeScreenshot(android.view.Display.DEFAULT_DISPLAY, { r -> r.run() }, object : android.accessibilityservice.AccessibilityService.TakeScreenshotCallback {
+            service.takeScreenshot(android.view.Display.DEFAULT_DISPLAY, service.mainExecutor, object : android.accessibilityservice.AccessibilityService.TakeScreenshotCallback {
                 override fun onSuccess(result: android.accessibilityservice.AccessibilityService.ScreenshotResult) {
                     // The bitmap keeps its own reference to the buffer, so ours can be closed right away.
-                    bitmap = runCatching { android.graphics.Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace) }.getOrNull()
+                    if (!covered) { picture = runCatching { android.graphics.Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace) }.getOrNull(); pictureOf = front }
                     runCatching { result.hardwareBuffer.close() }
-                    shot.countDown()
                 }
-                override fun onFailure(errorCode: Int) { shot.countDown() }
+                override fun onFailure(errorCode: Int) {}
             })
-        }.onFailure { shot.countDown() }
-        shot.await(700, TimeUnit.MILLISECONDS)
-        val pic = bitmap
-        var ok = false
-        onMain {
-            runCatching {
-                val v = android.widget.ImageView(service).apply {
-                    scaleType = android.widget.ImageView.ScaleType.FIT_XY
-                    // A private screen (banking, DRM) can't be pictured: a calm black veil stands in for it.
-                    if (pic != null) setImageBitmap(pic) else setBackgroundColor(0xF2000000.toInt())
-                }
-                val size = screenBounds()
-                val lp = params(size.width(), size.height()).apply {
-                    gravity = Gravity.TOP or Gravity.START
-                    flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-                    if (Build.VERSION.SDK_INT >= 30) fitInsetsTypes = 0
-                }
-                wm.addView(v, lp)
-                cover = v
-                coverLevel = 0f
-                // Keep the glow, the card and the bubble above the picture.
-                if (auraAdded) { wm.removeViewImmediate(aura); wm.addView(aura, auraLp); aura.invalidate() }
-                if (cardAdded) { wm.removeViewImmediate(card); wm.addView(card, cardLp) }
-                if (bubbleAdded) { wm.removeViewImmediate(bubble); wm.addView(bubble, bubbleLp) }
-                ok = true
-                if (pic != null) settle(v, 1f, 460L)
-            }
-            own().forEach { it.animate().alpha(1f).setDuration(150).start() }
-        }
-        Thread.sleep(60)
-        return ok
-    }
-
-    /** Clears the blur, then lifts the picture, showing the app you were in again. */
-    fun uncoverScreen() {
-        onMain {
-            val v = cover ?: return@onMain
-            cover = null
-            settle(v, 0f, 230L) {
-                v.animate().alpha(0f).setDuration(130).withEndAction { runCatching { wm.removeViewImmediate(v) } }.start()
-            }
         }
     }
 
-    /** Eases the picture's blur and dim toward [to]: 0 is clear, 1 is settled. */
-    private fun settle(v: android.widget.ImageView, to: Float, ms: Long, then: (() -> Unit)? = null) {
-        coverAnim?.cancel()
-        var cancelled = false
-        coverAnim = ValueAnimator.ofFloat(coverLevel, to).apply {
-            duration = ms
-            interpolator = DecelerateInterpolator(1.6f)
-            addUpdateListener { coverLevel = it.animatedValue as Float; look(v, coverLevel) }
-            addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationCancel(a: Animator) { cancelled = true }
-                override fun onAnimationEnd(a: Animator) { if (!cancelled) then?.invoke() }
-            })
-            start()
+    /** Puts the picture up. Another app takes longer to appear than this, so nothing is seen moving and nothing waits. */
+    fun cover() {
+        covering = true
+        main.postAtFrontOfQueue {
+            main.removeCallbacks(liftNow)
+            lifting = false
+            val pic = picture
+            if (!covered && (pic == null || pictureOf != service.foreground())) { covering = false; return@postAtFrontOfQueue }
+            coverView.animate().cancel()
+            coverView.alpha = 1f
+            if (!covered) {
+                covered = true
+                coverView.setImageBitmap(pic)
+                coverView.visibility = View.VISIBLE
+            }
+            // Whatever happens, the phone is never frozen for long.
+            main.postDelayed(liftNow, 15_000)
         }
     }
 
-    private fun look(v: android.widget.ImageView, f: Float) {
-        runCatching {
-            if (Build.VERSION.SDK_INT >= 31) {
-                if (f < 0.01f) { v.setRenderEffect(null); return@runCatching }
-                val r = (0.5f + 18f * f) * d
-                val k = 1f - 0.30f * f
-                val dim = android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix(floatArrayOf(k, 0f, 0f, 0f, 0f, 0f, k, 0f, 0f, 0f, 0f, 0f, k, 0f, 0f, 0f, 0f, 0f, 1f, 0f)))
-                v.setRenderEffect(android.graphics.RenderEffect.createChainEffect(
-                    android.graphics.RenderEffect.createColorFilterEffect(dim),
-                    android.graphics.RenderEffect.createBlurEffect(r, r, android.graphics.Shader.TileMode.CLAMP)))
-            } else {
-                v.foreground = android.graphics.drawable.ColorDrawable(android.graphics.Color.argb((84 * f).toInt(), 0, 0, 0))
-            }
+    /** Takes the picture away as soon as the app you belong in is back in front. */
+    fun uncover() {
+        if (!covering) return
+        covering = false
+        val front = service.foreground()
+        main.post {
+            if (!covered || lifting) return@post
+            lifting = true
+            leavingFrom = front
+            main.removeCallbacks(liftNow)
+            main.postDelayed(liftNow, if (front == pictureOf) 30 else 700)
         }
+    }
+
+    /** The talk is over; the picture isn't needed any more. */
+    fun forgetPicture() { main.post { if (!covered) picture = null } }
+
+    /** [pkg] came to the front (main thread). */
+    fun arrived(pkg: String) {
+        if (!lifting || pkg == leavingFrom) return
+        lifting = false
+        main.removeCallbacks(liftNow)
+        main.postDelayed(liftNow, 70)
+    }
+
+    private fun lift() {
+        main.removeCallbacks(liftNow)
+        lifting = false
+        covering = false
+        if (!covered) return
+        coverView.animate().alpha(0f).setDuration(110).withEndAction { covered = false; coverView.visibility = View.GONE; coverView.setImageDrawable(null) }.start()
     }
 
     private fun onMain(f: () -> Unit) {

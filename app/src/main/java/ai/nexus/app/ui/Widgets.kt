@@ -258,46 +258,9 @@ class Segmented(ctx: Context, private val options: List<String>, selected: Int, 
     }
 }
 
-/** Simple line icons for the tab bar. */
-class NavIcon(ctx: Context, private val kind: Int) : View(ctx) {
-    private val d = resources.displayMetrics.density
-    var active = false; set(v) { field = v; invalidate() }
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
-
-    override fun onDraw(c: Canvas) {
-        val s = min(width, height).toFloat()
-        val cx = width / 2f; val cy = height / 2f
-        p.color = if (active) Theme.ACCENT else Theme.TEXT_FAINT
-        p.strokeWidth = 2f * d
-        when (kind) {
-            0 -> { // orb
-                c.drawCircle(cx, cy, s * 0.34f, p)
-                p.style = Paint.Style.FILL; c.drawCircle(cx, cy, s * 0.1f, p); p.style = Paint.Style.STROKE
-            }
-            1 -> { // list
-                for (i in -1..1) {
-                    val y = cy + i * s * 0.26f
-                    c.drawLine(cx - s * 0.34f, y, cx - s * 0.26f, y, p)
-                    c.drawLine(cx - s * 0.12f, y, cx + s * 0.36f, y, p)
-                }
-            }
-            else -> { // sliders
-                val xs = floatArrayOf(-0.26f, 0f, 0.26f)
-                val knobs = floatArrayOf(0.12f, -0.16f, 0.06f)
-                for (i in 0..2) {
-                    val x = cx + xs[i] * s
-                    c.drawLine(x, cy - s * 0.36f, x, cy + s * 0.36f, p)
-                    p.style = Paint.Style.FILL
-                    c.drawCircle(x, cy + knobs[i] * s, s * 0.08f, p)
-                    p.style = Paint.Style.STROKE
-                }
-            }
-        }
-    }
-}
-
-/** Line icons drawn on a 24-unit grid, so they stay crisp at any size and match the tab bar. */
-class Glyph(ctx: Context, var kind: String, color: Int = Theme.TEXT) : View(ctx) {
+/** Line icons drawn on a 24-unit grid, so they stay crisp at any size. */
+class Glyph(ctx: Context, kind: String, color: Int = Theme.TEXT) : View(ctx) {
+    var kind = kind; set(v) { if (field != v) { field = v; invalidate() } }
     var color = color; set(v) { field = v; invalidate() }
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -428,6 +391,13 @@ class Glyph(ctx: Context, var kind: String, color: Int = Theme.TEXT) : View(ctx)
             "check" -> path(c) { moveTo(5f, 12.5f); lineTo(9.8f, 17.2f); lineTo(19f, 7.2f) }
             "size" -> { circle(c, 8f, 15f, 3.5f); circle(c, 15.5f, 9.5f, 5.5f) }
             "side" -> { rrect(c, 6.5f, 2.5f, 17.5f, 21.5f, 2.5f); stroke.strokeWidth = 3f; line(c, 17.5f, 9f, 17.5f, 15f); stroke.strokeWidth = 1.75f }
+            "close" -> { line(c, 6.5f, 6.5f, 17.5f, 17.5f); line(c, 17.5f, 6.5f, 6.5f, 17.5f) }
+            "back" -> path(c) { moveTo(15f, 5.5f); lineTo(8.5f, 12f); lineTo(15f, 18.5f) }
+            "sliders" -> {
+                line(c, 4f, 7.5f, 20f, 7.5f); circle(c, 14.5f, 7.5f, 2.4f, filled = true)
+                line(c, 4f, 16.5f, 20f, 16.5f); circle(c, 9f, 16.5f, 2.4f, filled = true)
+            }
+            "power" -> { c.drawArc(RectF(4.5f, 5f, 19.5f, 20f), -55f, 290f, false, stroke); line(c, 12f, 3.2f, 12f, 11.5f) }
             else -> circle(c, 12f, 12f, 8f)
         }
     }

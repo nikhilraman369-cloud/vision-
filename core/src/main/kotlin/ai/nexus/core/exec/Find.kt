@@ -166,7 +166,7 @@ object Find {
             ?: byId(s, "menuitem_search", "menu_search", "action_search", "search_button", "search", "search_icon", "search_bar", "search_box", "search_edit_frame", "menu_item_search")
             ?: byIdPart(s, "search")
 
-    private val sendLabels = listOf("Send", "Send message", "Send now", "Post", "Reply", "Bhejein", "Send SMS", "Send MMS")
+    private val sendLabels = listOf("Send", "Send message", "Send now", "Post", "Reply", "Bhejein", "Send SMS", "Send MMS", "Send prompt", "Submit")
 
     fun sendButton(s: ScreenSnapshot): UiNode? =
         byId(s, "send", "send_button", "send_btn", "row_thread_composer_button_send", "chat_send_button", "composer_send_button", "send_message_button", "sendButton")

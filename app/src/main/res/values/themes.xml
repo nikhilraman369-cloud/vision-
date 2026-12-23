@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.Jarvis" parent="@android:style/Theme.DeviceDefault.NoActionBar">
-        <item name="android:colorAccent">#3DDCFF</item>
-        <item name="android:colorPrimary">#0B0D12</item>
-        <item name="android:colorPrimaryDark">#0B0D12</item>
+        <item name="android:colorAccent">#9A8CFF</item>
+        <item name="android:colorPrimary">#000000</item>
+        <item name="android:colorPrimaryDark">#000000</item>
         <item name="android:windowBackground">@color/bg</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
@@ -13,17 +13,16 @@
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
     </style>
 
-    <!-- The talk sheet that opens from the assistant key, earbuds and the tile: see-through, over any screen. -->
+    <!-- The talk sheet that opens from the earbuds or the locked power button: see-through, over any screen. -->
     <style name="Theme.Jarvis.Listen" parent="@android:style/Theme.DeviceDefault.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowNoTitle">true</item>
-        <item name="android:backgroundDimEnabled">true</item>
-        <item name="android:backgroundDimAmount">0.2</item>
-        <item name="android:windowAnimationStyle">@android:style/Animation.Dialog</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowAnimationStyle">@null</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
-        <item name="android:colorAccent">#3DDCFF</item>
+        <item name="android:colorAccent">#9A8CFF</item>
     </style>
 
     <style name="Theme.Jarvis.Invisible" parent="@android:style/Theme.DeviceDefault.NoActionBar">

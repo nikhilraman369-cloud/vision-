@@ -17,6 +17,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.KeyEvent
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -30,6 +31,7 @@ import ai.nexus.core.exec.Global
 import ai.nexus.core.screen.Bounds
 import ai.nexus.core.screen.ScreenSnapshot
 import ai.nexus.core.screen.UiNode
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -37,7 +39,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Jarvis's eyes and thumbs: reads what is on screen, taps, types, scrolls and swipes, presses Home/Back, and hosts the
- * floating bubble. Also listens for the volume up + down shortcut. Nothing it sees is stored or sent anywhere.
+ * floating bubble. Also watches Volume Up: hold it to talk. Nothing it sees is stored or sent anywhere.
  */
 class JarvisAccessibility : AccessibilityService() {
 
@@ -55,6 +57,7 @@ class JarvisAccessibility : AccessibilityService() {
         instance = this
         overlay.start()
         JarvisService.ensure(this)
+        JarvisApp.get(this).session.warm()
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
@@ -82,21 +85,28 @@ class JarvisAccessibility : AccessibilityService() {
     private val recent = ArrayDeque<String>()
     private var launchers: Set<String> = emptySet()
     private var imes: Set<String> = emptySet()
+    /** Which app a window belongs to, learned from its events: asking the window itself waits for the app behind it. */
+    private val owners = ConcurrentHashMap<Int, String>()
 
     override fun onAccessibilityEvent(e: AccessibilityEvent) {
         if (e.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
-            dirty.set(true)
+            val ws = runCatching { windows }.getOrNull().orEmpty()
+            // Jarvis's own card growing is no news.
+            if (ws.firstOrNull { it.id == e.windowId }?.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) return
+            changed()
             if (::overlay.isInitialized) {
-                val ime = runCatching { windows }.getOrNull()?.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+                val ime = ws.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
                 overlay.keyboard(ime?.let { w -> Rect().also { w.getBoundsInScreen(it) }.top })
             }
             return
         }
         val pkg = e.packageName?.toString() ?: return
+        if (e.windowId >= 0) { if (owners.size > 300) owners.clear(); owners[e.windowId] = pkg }
         if (pkg == packageName) return
-        dirty.set(true)
+        changed()
         if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && pkg != SYSTEMUI && pkg !in imes) {
             lastPkg = pkg
+            if (::overlay.isInitialized) overlay.arrived(pkg)
             if (pkg !in launchers) synchronized(recent) {
                 recent.remove(pkg); recent.addFirst(pkg)
                 while (recent.size > 8) recent.removeLast()
@@ -104,10 +114,33 @@ class JarvisAccessibility : AccessibilityService() {
         }
     }
 
+    // ---------------------------------------------------------------- waiting for the screen to change
+
+    private val change = Object()
+    private var changes = 0L
+    private var noticed = 0L
+
+    private fun changed() { dirty.set(true); synchronized(change) { changes++; change.notifyAll() } }
+
+    /** Waits until anything on screen changes, at most [ms]. A change since the last call counts at once. */
+    fun awaitChange(ms: Long): Boolean = synchronized(change) {
+        val end = SystemClock.uptimeMillis() + ms
+        while (changes == noticed) {
+            val left = end - SystemClock.uptimeMillis()
+            if (left <= 0) break
+            try { change.wait(left) } catch (_: InterruptedException) { break }
+        }
+        (changes != noticed).also { noticed = changes }
+    }
+
     fun isLauncher(pkg: String?) = pkg != null && (pkg in launchers || pkg.contains("launcher"))
 
-    /** The app window in front (Jarvis's own screens included, its bubble not). */
-    fun foreground(): String? = appWindow(includeOwn = true)?.root?.packageName?.toString() ?: lastPkg
+    /** The app window in front (Jarvis's own screens included, its bubble not). Never waits for that app. */
+    fun foreground(): String? {
+        val ws = runCatching { windows }.getOrNull().orEmpty().filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+        val w = ws.firstOrNull { it.isActive || it.isFocused } ?: ws.firstOrNull() ?: return lastPkg
+        return owners[w.id] ?: w.root?.packageName?.toString()?.also { owners[w.id] = it } ?: lastPkg
+    }
 
     fun previousApp(): String? {
         val fg = foreground()
@@ -116,7 +149,7 @@ class JarvisAccessibility : AccessibilityService() {
 
     private fun appWindow(includeOwn: Boolean): AccessibilityWindowInfo? {
         val ws = runCatching { windows }.getOrNull().orEmpty().filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
-        val usable = if (includeOwn) ws else ws.filter { w -> w.root?.packageName?.toString() != packageName }
+        val usable = if (includeOwn) ws else ws.filter { w -> (owners[w.id] ?: w.root?.packageName?.toString()) != packageName }
         return usable.firstOrNull { it.isActive || it.isFocused } ?: usable.firstOrNull()
     }
 
@@ -140,7 +173,7 @@ class JarvisAccessibility : AccessibilityService() {
     /** What's on screen now, without Jarvis's own bubble and cards. */
     fun snapshot(): ScreenSnapshot? {
         val c = cached
-        if (c != null && !dirty.get() && SystemClock.uptimeMillis() - cachedAt < 1500) return c
+        if (c != null && !dirty.get() && SystemClock.uptimeMillis() - cachedAt < 250) return c
         dirty.set(false)
         val size = screenSize()
         val ws = runCatching { windows }.getOrNull().orEmpty()
@@ -269,6 +302,8 @@ class JarvisAccessibility : AccessibilityService() {
     fun imeEnter(node: UiNode): Boolean {
         if (Build.VERSION.SDK_INT < 30) return false
         val n = liveNode(node) ?: return false
+        // Only the box with the cursor has an Enter key.
+        if (!n.isFocused) n.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         return done(n.performAction(AccessibilityAction.ACTION_IME_ENTER.id))
     }
 
@@ -306,7 +341,8 @@ class JarvisAccessibility : AccessibilityService() {
             Global.POWER_DIALOG -> GLOBAL_ACTION_POWER_DIALOG
             Global.SPLIT_SCREEN -> GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN
         }
-        if (g == Global.SCREENSHOT || g == Global.LOCK) overlay.hideFor(1800)
+        if (g == Global.SCREENSHOT) overlay.hideFor(1500)
+        if (g != Global.LOCK && g != Global.SCREENSHOT && g != Global.POWER_DIALOG) JarvisApp.get(this).session.leaving()
         return done(performGlobalAction(action))
     }
 
@@ -320,7 +356,8 @@ class JarvisAccessibility : AccessibilityService() {
         val latch = CountDownLatch(1)
         var ok = false
         val total = strokes.maxOf { it.startTime + it.duration }
-        return overlay.touchThrough {
+        val starts = strokes.map { s -> FloatArray(2).also { android.graphics.PathMeasure(s.path, false).run { if (!getPosTan(0f, it, null)) { val b = android.graphics.RectF(); s.path.computeBounds(b, true); it[0] = b.left; it[1] = b.top } } } }
+        return overlay.touchThrough(starts) {
             val sent = dispatchGesture(g, object : GestureResultCallback() {
                 override fun onCompleted(d: GestureDescription?) { ok = true; latch.countDown() }
                 override fun onCancelled(d: GestureDescription?) { latch.countDown() }
@@ -335,12 +372,12 @@ class JarvisAccessibility : AccessibilityService() {
         moveTo(x1.toFloat().coerceAtLeast(0f), y1.toFloat().coerceAtLeast(0f)); lineTo(x2.toFloat().coerceAtLeast(0f), y2.toFloat().coerceAtLeast(0f))
     }
 
-    fun tap(x: Int, y: Int) = gesture(GestureDescription.StrokeDescription(point(x, y), 0, 60))
+    fun tap(x: Int, y: Int) = gesture(GestureDescription.StrokeDescription(point(x, y), 0, 30))
     fun doubleTap(x: Int, y: Int) = gesture(
-        GestureDescription.StrokeDescription(point(x, y), 0, 50),
-        GestureDescription.StrokeDescription(point(x, y), 140, 50),
+        GestureDescription.StrokeDescription(point(x, y), 0, 30),
+        GestureDescription.StrokeDescription(point(x, y), 110, 30),
     )
-    fun longTap(x: Int, y: Int) = gesture(GestureDescription.StrokeDescription(point(x, y), 0, 850))
+    fun longTap(x: Int, y: Int) = gesture(GestureDescription.StrokeDescription(point(x, y), 0, ViewConfiguration.getLongPressTimeout() + 150L))
     fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, ms: Long) = gesture(GestureDescription.StrokeDescription(line(x1, y1, x2, y2), 0, ms.coerceIn(40, 3000)))
 
     fun pinch(zoomIn: Boolean): Boolean {
@@ -354,42 +391,39 @@ class JarvisAccessibility : AccessibilityService() {
         )
     }
 
-    // ---------------------------------------------------------------- volume up + down together = talk
+    // ---------------------------------------------------------------- hold Volume Up = talk
 
-    private var upDown = 0L
-    private var downDown = 0L
-    private var swallowUntil = 0L
-    private var volumesAtFirst: IntArray? = null
+    private var pressed = false
+    private var talking = false
     private val audio by lazy { sys<AudioManager>() }
-    private val streams = intArrayOf(AudioManager.STREAM_MUSIC, AudioManager.STREAM_RING, AudioManager.STREAM_VOICE_CALL, AudioManager.STREAM_NOTIFICATION)
+    private val startTalking = Runnable { talking = true; JarvisApp.get(this).session.press(Source.VOLUME) }
 
+    /**
+     * Volume Up is a talk button while it is held: press, speak, let go. A short press turns the volume up as always.
+     * During calls, ringing and in the camera (where it takes the photo) the key is left alone.
+     */
     override fun onKeyEvent(event: KeyEvent): Boolean {
-        val code = event.keyCode
-        if (code != KeyEvent.KEYCODE_VOLUME_UP && code != KeyEvent.KEYCODE_VOLUME_DOWN) return false
-        val app = JarvisApp.get(this)
-        if (!app.prefs.volumeCombo) return false
-        val now = SystemClock.uptimeMillis()
-        if (now < swallowUntil) return true
-        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-            val other = if (code == KeyEvent.KEYCODE_VOLUME_UP) downDown else upDown
-            if (other != 0L && now - other < 450) {
-                // Both held: that's the shortcut. Put the volume back where it was and talk.
-                volumesAtFirst?.let { v -> streams.forEachIndexed { i, st -> runCatching { if (audio.getStreamVolume(st) != v[i]) audio.setStreamVolume(st, v[i], 0) } } }
-                upDown = 0; downDown = 0; volumesAtFirst = null
-                swallowUntil = now + 700
-                main.post { app.session.toggle(Source.KEYS) }
-                return true
-            }
-            volumesAtFirst = streams.map { runCatching { audio.getStreamVolume(it) }.getOrDefault(0) }.toIntArray()
-            if (code == KeyEvent.KEYCODE_VOLUME_UP) upDown = now else downDown = now
-        } else if (event.action == KeyEvent.ACTION_UP) {
-            if (code == KeyEvent.KEYCODE_VOLUME_UP) upDown = 0 else downDown = 0
+        if (event.keyCode != KeyEvent.KEYCODE_VOLUME_UP) return false
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            if (pressed) return true
+            val app = JarvisApp.get(this)
+            if (!app.prefs.holdVolume || audio.mode != AudioManager.MODE_NORMAL || foreground().let { it != null && it == app.world.defaultApp("camera") }) return false
+            pressed = true
+            main.postDelayed(startTalking, HOLD_MS)
+            return true
         }
-        return false
+        if (!pressed) return false
+        pressed = false
+        main.removeCallbacks(startTalking)
+        if (talking) { talking = false; JarvisApp.get(this).session.release() }
+        else runCatching { audio.adjustSuggestedStreamVolume(AudioManager.ADJUST_RAISE, AudioManager.USE_DEFAULT_STREAM_TYPE, AudioManager.FLAG_SHOW_UI) }
+        return true
     }
 
     companion object {
         const val SYSTEMUI = "com.android.systemui"
+        /** How long a press has to last to mean "talk". */
+        const val HOLD_MS = 240L
         @Volatile var instance: JarvisAccessibility? = null; private set
 
         fun component(c: Context) = ComponentName(c, JarvisAccessibility::class.java)

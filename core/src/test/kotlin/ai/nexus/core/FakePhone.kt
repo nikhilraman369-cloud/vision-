@@ -56,7 +56,7 @@ object Ui {
  *
  * Its clock only moves when Jarvis waits, so [t] at the end is exactly how long Jarvis made its owner wait.
  */
-class FakePhone(val world: FakeWorld = FakeWorld()) : Phone {
+open class FakePhone(val world: FakeWorld = FakeWorld()) : Phone {
     val log = ArrayList<String>()
     val starts = ArrayList<IntentSpec>()
     private val back = ArrayDeque<ScreenSnapshot?>()

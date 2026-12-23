@@ -13,6 +13,9 @@ class Loudness {
     var quietSince: Long? = null
         private set
 
+    /** The voice can be told from the room, and it is speaking right now. */
+    val speaking: Boolean get() = spoke && quietSince == null
+
     fun level(db: Float, now: Long) {
         if (floor.isNaN()) { floor = db; peak = db; return }
         // Both ends jump out quickly and creep back slowly.

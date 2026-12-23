@@ -1,10 +1,9 @@
 package ai.nexus.app.listen
 
 import ai.nexus.app.sys
-import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
@@ -14,22 +13,28 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.speech.RecognitionListener
+import android.speech.RecognitionService
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 
 /**
- * Listens from the first tap to the second, however long you talk: Android's recogniser stops at every pause,
- * so each finished piece is kept and listening starts again until you tap. Uses the earbuds' microphone when asked.
- * Main thread only.
+ * Turns the microphone into words, as they are spoken. Android's recogniser stops at every pause, so listening starts
+ * again right away and the pieces are joined; it goes on until [stop] or [close]. The recogniser stays connected between
+ * commands, so listening starts at once. Main thread only.
  */
 class Ears(private val ctx: Context, private val out: Listener) {
 
     interface Listener {
-        fun onPartial(text: String)
-        fun onLevel(level: Float)
-        /** What you said: the recogniser's alternatives, most likely first. Empty when nothing was heard. */
-        fun onHeard(alternatives: List<String>)
+        /** Everything said so far. */
+        fun onText(text: String)
+        /** Loudness of the microphone in decibels, about twenty times a second. */
+        fun onLevel(db: Float)
+        /** Sentence number [n] is finished: what was said [before] it, and the recogniser's guesses at it, most likely first. */
+        fun onSentence(n: Int, before: String, guesses: List<String>)
+        /** After [stop]: there will be no more words. */
+        fun onEnd()
         /** The microphone is refused in the background: open the listening screen and call [retryInForeground]. */
         fun onNeedForeground()
         fun onFailed(text: String, detail: String?)
@@ -38,100 +43,124 @@ class Ears(private val ctx: Context, private val out: Listener) {
     private val main = Handler(Looper.getMainLooper())
     private val audio = ctx.sys<AudioManager>()
     private var sr: SpeechRecognizer? = null
+    /** Goes up whenever the recogniser is replaced or a round is thrown away, so late callbacks are ignored. */
+    private var era = 0
 
     private var active = false
     private var stopping = false
     private var inSegment = false
     private val segments = ArrayList<String>()
-    private var lastAlts: List<String> = emptyList()
     private var partial = ""
-    private var startedAt = 0L
-    private var lastVoiceAt = 0L
-    private var silenceMs = 8000L
+    private var beganAt = 0L
+
     private var language: String? = "en-IN"
-    private var bias: ArrayList<String> = ArrayList()
-    private var preferOffline = false
-    private var busyRetries = 0
-    private var askedForeground = false
-    /** Hands-free (pocket, earbuds): the command ends when you pause, nothing to tap. */
-    private var handsFree = false
+    private var names: ArrayList<String> = ArrayList()
     private var headsetVr = false
-    private var lastPartialAt = 0L
+    private var preferOffline = false
+    private var askedForeground = false
+    /** Use whatever recogniser the phone has set, because the one asked for by name didn't work. */
+    private var plain = false
+    private var trouble = 0
 
     private var earbuds = false
     private var vrDevice: android.bluetooth.BluetoothDevice? = null
-    private var scoReceiver: BroadcastReceiver? = null
     private var focus: AudioFocusRequest? = null
     private var oldMode: Int? = null
 
     // ---------------------------------------------------------------- control
 
-    fun start(useEarbuds: Boolean, language: String, bias: List<String>, silenceStopSeconds: Int, handsFree: Boolean = false, headsetVr: Boolean = false) {
-        cancelRecognizer()
+    fun start(useEarbuds: Boolean, language: String, names: List<String>, headsetVr: Boolean = false) {
+        if (inSegment) drop()
         active = true
         stopping = false
-        inSegment = false
-        segments.clear(); lastAlts = emptyList(); partial = ""
-        startedAt = SystemClock.uptimeMillis(); lastVoiceAt = startedAt; lastPartialAt = 0L
-        this.handsFree = handsFree
-        this.headsetVr = headsetVr
-        // Hands-free gives up sooner when nothing is said at all.
-        silenceMs = if (handsFree) 6000L else silenceStopSeconds.coerceIn(3, 30) * 1000L
+        segments.clear(); partial = ""
         this.language = language
-        this.bias = ArrayList(bias)
+        this.names = ArrayList(names)
+        this.headsetVr = headsetVr
         preferOffline = false
-        busyRetries = 0
         askedForeground = false
+        trouble = 0
+        // Listen first; music, earbuds and everything else follow while the first word is on its way.
+        begin()
         takeFocus(useEarbuds)
-        main.removeCallbacks(watchdog)
-        main.postDelayed(watchdog, 500)
-        if (useEarbuds) routeToEarbuds { if (active) begin() } else begin()
+        if (useEarbuds) routeToEarbuds()
     }
 
-    /** The second tap: finish with what was said. */
+    /** No more speech: hand over what is still on its way, then [Listener.onEnd]. */
     fun stop() {
         if (!active || stopping) return
         stopping = true
-        if (inSegment) {
-            runCatching { sr?.stopListening() }
-            main.postDelayed(stopWatchdog, 2200)
-        } else finish()
+        if (inSegment) runCatching { sr?.stopListening() } else end()
     }
 
-    fun cancel() {
+    /** Listening is over. The microphone is given back at once; the music too, unless [keepQuiet] says a song is about to start. */
+    fun close(keepQuiet: Boolean = false) {
         active = false
         stopping = false
-        main.removeCallbacks(watchdog); main.removeCallbacks(stopWatchdog)
-        cancelRecognizer()
-        release()
-    }
-
-    fun retryInForeground() {
-        if (!active) return
-        cancelRecognizer()
-        main.postDelayed({ if (active) begin() }, 250)
-    }
-
-    /** Gives the microphone, the earbuds and the music back. Safe to call more than once. */
-    fun release() {
-        if (active) return
+        drop()
         unrouteEarbuds()
+        if (!keepQuiet) quietOver()
+    }
+
+    /** Lets other sound play again. */
+    fun quietOver() {
+        if (active) return
         focus?.let { runCatching { audio.abandonAudioFocusRequest(it) } }
         focus = null
     }
 
+    /** Another guess turned out to be what was said. */
+    fun correct(n: Int, text: String) { if (active && n < segments.size) segments[n] = text }
+
+    fun retryInForeground() {
+        if (!active) return
+        renew()
+        main.postDelayed({ if (active && !inSegment) begin() }, 120)
+    }
+
+    /** Connects to the recogniser before it is needed. The microphone stays off. */
+    fun warm() {
+        if (active || !SpeechRecognizer.isRecognitionAvailable(ctx)) return
+        val r = recogniser() ?: return
+        if (Build.VERSION.SDK_INT >= 33) runCatching {
+            r.checkRecognitionSupport(intent(), ctx.mainExecutor, object : android.speech.RecognitionSupportCallback {
+                override fun onSupportResult(support: android.speech.RecognitionSupport) {}
+                override fun onError(error: Int) {}
+            })
+        }
+    }
+
     // ---------------------------------------------------------------- the recogniser
 
+    private fun recogniser(): SpeechRecognizer? = sr ?: runCatching {
+        val by = google()
+        (if (by == null) SpeechRecognizer.createSpeechRecognizer(ctx) else SpeechRecognizer.createSpeechRecognizer(ctx, by)).also {
+            era++
+            it.setRecognitionListener(Hearing(era))
+            sr = it
+        }
+    }.getOrNull()
+
+    /** Google's recogniser by name when the phone is set to another one: it streams words fastest. Null keeps the phone's choice. */
+    private fun google(): ComponentName? {
+        if (plain) return null
+        val set = runCatching { Settings.Secure.getString(ctx.contentResolver, "voice_recognition_service") }.getOrNull()?.let { ComponentName.unflattenFromString(it) }
+        if (set != null && set.packageName in GOOGLE) return null
+        val all = runCatching { ctx.packageManager.queryIntentServices(Intent(RecognitionService.SERVICE_INTERFACE), 0) }.getOrNull().orEmpty().mapNotNull { it.serviceInfo }
+        return GOOGLE.firstNotNullOfOrNull { p -> all.firstOrNull { it.packageName == p } }?.let { ComponentName(it.packageName, it.name) }
+    }
+
     private fun begin() {
-        if (!active) return
+        if (!active || inSegment) return
         if (!SpeechRecognizer.isRecognitionAvailable(ctx)) {
             fail("Speech recognition is missing", "Install or enable the Google app (Speech Services by Google).")
             return
         }
-        val r = sr ?: runCatching { SpeechRecognizer.createSpeechRecognizer(ctx) }.getOrNull()?.also { it.setRecognitionListener(listener); sr = it }
+        val r = recogniser()
         if (r == null) { fail("Couldn't start listening", null); return }
         inSegment = true
-        runCatching { r.startListening(intent()) }.onFailure { inSegment = false; recreate() }
+        beganAt = SystemClock.uptimeMillis()
+        runCatching { r.startListening(intent()) }.onFailure { inSegment = false; again() }
     }
 
     private fun intent() = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -141,136 +170,110 @@ class Ears(private val ctx: Context, private val out: Listener) {
         putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
         putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, ctx.packageName)
         putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, preferOffline)
-        if (handsFree) {
-            // Nothing to tap: a natural pause ends the command.
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1400L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1100L)
-        } else {
-            // Keep going through short pauses: you tap when you're done.
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 15000L)
+        // Jarvis decides when you are done, so the recogniser should run through every pause.
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 8000L)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 6000L)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 20000L)
+        if (Build.VERSION.SDK_INT >= 33) {
+            // A message goes out the way it was said.
+            putExtra(RecognizerIntent.EXTRA_MASK_OFFENSIVE_WORDS, false)
+            if (names.isNotEmpty()) putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, names)
         }
-        if (Build.VERSION.SDK_INT >= 33 && bias.isNotEmpty()) putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, bias)
     }
 
-    private val listener = object : RecognitionListener {
+    private inner class Hearing(private val of: Int) : RecognitionListener {
+        private val late get() = of != era || !active
+
         override fun onReadyForSpeech(params: Bundle?) {}
-        override fun onBeginningOfSpeech() { lastVoiceAt = SystemClock.uptimeMillis() }
-        override fun onRmsChanged(rmsdB: Float) {
-            val level = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
-            if (rmsdB > 5.5f) lastVoiceAt = SystemClock.uptimeMillis()
-            out.onLevel(level)
-        }
+        override fun onBeginningOfSpeech() {}
         override fun onBufferReceived(buffer: ByteArray?) {}
         override fun onEndOfSpeech() {}
+        override fun onEvent(eventType: Int, params: Bundle?) {}
+        override fun onRmsChanged(rmsdB: Float) { if (!late) out.onLevel(rmsdB) }
 
         override fun onPartialResults(b: Bundle?) {
+            if (late) return
             val p = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
-            if (p.isEmpty()) return
+            if (p.isEmpty() || p == partial) return
             partial = p
-            busyRetries = 0
-            lastVoiceAt = SystemClock.uptimeMillis()
-            lastPartialAt = lastVoiceAt
-            out.onPartial(joined(p))
+            trouble = 0
+            out.onText(joined(p))
         }
 
         override fun onResults(b: Bundle?) {
+            if (late) return
             inSegment = false
-            val alts = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty().map { it.trim() }.filter { it.isNotEmpty() }
-            if (alts.isNotEmpty()) {
-                busyRetries = 0
-                segments += alts[0]
-                lastAlts = alts
+            val guesses = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty().map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf(partial).filter { it.isNotEmpty() } }
+            if (guesses.isNotEmpty()) {
+                trouble = 0
+                val before = joined("")
                 partial = ""
-                out.onPartial(joined(""))
-                // Hands-free: the recogniser heard you pause, so that was the command.
-                if (handsFree) { stopping = true; finish(); return }
+                segments += guesses[0]
+                out.onSentence(segments.size - 1, before, guesses)
             }
             next()
         }
 
         override fun onError(error: Int) {
+            if (late) return
             inSegment = false
+            // Words that were shown but never confirmed still count.
+            if (partial.isNotBlank()) { segments += partial; partial = "" }
             when (error) {
-                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> next()
-                SpeechRecognizer.ERROR_CLIENT -> if (stopping) finish() else recreate()
-                SpeechRecognizer.ERROR_RECOGNIZER_BUSY, 10 /* too many requests */ -> if (stopping) finish() else recreate()
-                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS, SpeechRecognizer.ERROR_AUDIO -> {
-                    if (hasText()) { finish(); return }
-                    if (!askedForeground) { askedForeground = true; out.onNeedForeground() } else fail("The microphone is busy", "Another app may be using it.")
+                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> if (SystemClock.uptimeMillis() - beganAt < 250) again() else next()
+                SpeechRecognizer.ERROR_CLIENT, SpeechRecognizer.ERROR_RECOGNIZER_BUSY, 10 /* too many requests */, 11 /* server disconnected */ -> again()
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS, SpeechRecognizer.ERROR_AUDIO -> when {
+                    stopping -> end()
+                    !plain && google() != null -> { plain = true; again() }
+                    !askedForeground -> { askedForeground = true; out.onNeedForeground() }
+                    else -> fail("The microphone is busy", "Another app may be using it.")
                 }
-                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER, 11 /* server disconnected */ -> {
-                    if (hasText() || stopping) { finish(); return }
-                    if (!preferOffline) { preferOffline = true; recreate() } else fail("Can't reach speech recognition", "Check your internet connection.")
+                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER -> when {
+                    stopping -> end()
+                    !preferOffline -> { preferOffline = true; again() }
+                    else -> fail("Can't reach speech recognition", "Check your internet connection.")
                 }
-                12, 13 /* language not supported / unavailable */ -> {
-                    if (language != null) { language = null; recreate() } else fail("Speech recognition isn't ready", "Open the Google app once to set it up.")
-                }
-                else -> if (hasText() || stopping) finish() else fail("Listening stopped", "Error $error. Tap to try again.")
+                12, 13 /* language not supported / unavailable */ -> if (language != null) { language = null; again() } else fail("Speech recognition isn't ready", "Open the Google app once to set it up.")
+                else -> if (stopping) end() else fail("Listening stopped", "Error $error. Tap to try again.")
             }
         }
-
-        override fun onEvent(eventType: Int, params: Bundle?) {}
     }
 
-    /** One piece is done: finish if you tapped, otherwise keep listening. */
+    /** One sentence is done: go straight on with the next, unless listening is over. */
     private fun next() {
-        if (!active) return
-        if (stopping) { finish(); return }
-        main.postDelayed({ if (active && !stopping && !inSegment) begin() }, 80)
+        if (stopping) end() else main.post { begin() }
     }
 
-    private fun recreate() {
-        cancelRecognizer()
-        if (!active) return
-        if (++busyRetries > 4) { if (hasText()) finish() else fail("Speech recognition is busy", "Try again in a moment.") ; return }
-        main.postDelayed({ if (active && !stopping) begin() else if (active) finish() }, 300)
+    /** The recogniser stumbled: a fresh one, at once the first time, then with a little more room. */
+    private fun again() {
+        if (stopping) { end(); return }
+        renew()
+        trouble++
+        if (trouble > 6) { fail("Speech recognition is busy", "Try again in a moment."); return }
+        main.postDelayed({ begin() }, if (trouble == 1) 0L else 60L * trouble)
     }
 
-    private fun cancelRecognizer() {
+    /** Throws away what the recogniser is doing, but stays connected to it. */
+    private fun drop() {
         inSegment = false
+        partial = ""
+        sr?.let { r -> era++; runCatching { r.cancel() }; runCatching { r.setRecognitionListener(Hearing(era)) } }
+    }
+
+    private fun renew() {
+        inSegment = false
+        era++
         sr?.let { r -> runCatching { r.cancel() }; runCatching { r.destroy() } }
         sr = null
     }
 
-    private val stopWatchdog = Runnable { if (active && stopping) finish() }
-
-    /** Stops by itself after a long silence or a minute of talking. */
-    private val watchdog = object : Runnable {
-        override fun run() {
-            if (!active) return
-            val now = SystemClock.uptimeMillis()
-            if (!stopping && (now - lastVoiceAt > silenceMs || now - startedAt > 60_000)) { stop(); return }
-            // Hands-free: words came, then nothing new for a while (some recognisers never end the piece by themselves).
-            if (!stopping && handsFree && partial.isNotBlank() && lastPartialAt > 0 && now - lastPartialAt > 2200) { stop(); return }
-            main.postDelayed(this, 400)
-        }
-    }
-
-    private fun hasText() = segments.isNotEmpty() || partial.isNotBlank()
-
     private fun joined(p: String) = (segments + p).filter { it.isNotBlank() }.joinToString(" ")
 
-    private fun finish() {
-        if (!active) return
-        active = false
-        stopping = false
-        main.removeCallbacks(watchdog); main.removeCallbacks(stopWatchdog)
-        val head = segments.dropLast(if (partial.isBlank()) 1 else 0).joinToString(" ")
-        val tails = if (partial.isNotBlank()) listOf(partial) else lastAlts
-        val alts = if (tails.isEmpty()) listOfNotNull(head.takeIf { it.isNotBlank() }) else tails.map { "$head $it".trim() }
-        cancelRecognizer()
-        unrouteEarbuds()
-        out.onHeard(alts.distinct())
-    }
+    private fun end() { if (active) { stopping = true; out.onEnd() } }
 
     private fun fail(text: String, detail: String?) {
         if (!active) return
-        active = false
-        main.removeCallbacks(watchdog); main.removeCallbacks(stopWatchdog)
-        cancelRecognizer()
-        unrouteEarbuds()
+        renew()
         out.onFailed(text, detail)
     }
 
@@ -285,49 +288,28 @@ class Ears(private val ctx: Context, private val out: Listener) {
         if (runCatching { audio.requestAudioFocus(req) }.getOrDefault(AudioManager.AUDIOFOCUS_REQUEST_FAILED) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) focus = req
     }
 
-    /** Routes the microphone to the earbuds (a short "call" link), then continues. Never during a real call. */
-    private fun routeToEarbuds(then: () -> Unit) {
-        if (audio.mode != AudioManager.MODE_NORMAL) { then(); return }
-        var started = false
+    /**
+     * Moves the microphone to the earbuds (a short "call" link). The phone's own microphone listens until the link is
+     * there, so nothing you say first is lost. Never during a real call.
+     */
+    private fun routeToEarbuds() {
+        if (audio.mode != AudioManager.MODE_NORMAL) return
         // The earbuds asked for an assistant: answer with hands-free voice recognition, which also opens their mic.
-        if (headsetVr) HeadsetVr.start()?.let { d -> vrDevice = d; started = true }
-        if (started) {
-            earbuds = true
-        } else if (Build.VERSION.SDK_INT >= 31) {
+        if (headsetVr) HeadsetVr.start()?.let { d -> vrDevice = d; earbuds = true; return }
+        if (Build.VERSION.SDK_INT >= 31) {
             val dev = audio.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
-                ?: audio.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLE_HEADSET }
-            if (dev != null && runCatching { audio.setCommunicationDevice(dev) }.getOrDefault(false)) {
-                started = true
-                if (dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET) { setMode(); earbuds = true; main.postDelayed({ then() }, 350); return }
-            }
-        } else if (audio.isBluetoothScoAvailableOffCall) {
-            @Suppress("DEPRECATION") runCatching { audio.startBluetoothSco(); audio.isBluetoothScoOn = true; started = true }
+                ?: audio.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLE_HEADSET } ?: return
+            if (!runCatching { audio.setCommunicationDevice(dev) }.getOrDefault(false)) return
+        } else {
+            if (!audio.isBluetoothScoAvailableOffCall) return
+            @Suppress("DEPRECATION") if (runCatching { audio.startBluetoothSco(); audio.isBluetoothScoOn = true }.isFailure) return
         }
-        if (!started) { then(); return }
         earbuds = true
-        if (vrDevice == null) setMode()
-        var done = false
-        val go = { if (!done) { done = true; then() } }
-        val r = object : BroadcastReceiver() {
-            override fun onReceive(c: Context, i: Intent) {
-                if (isInitialStickyBroadcast) return
-                if (i.getIntExtra(AudioManager.EXTRA_SCO_AUDIO_STATE, -1) == AudioManager.SCO_AUDIO_STATE_CONNECTED) go()
-            }
-        }
-        scoReceiver = r
-        val filter = IntentFilter(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED)
-        runCatching { if (Build.VERSION.SDK_INT >= 33) ctx.registerReceiver(r, filter, Context.RECEIVER_EXPORTED) else ctx.registerReceiver(r, filter) }
-        main.postDelayed({ go() }, 1600)
-    }
-
-    /** In "communication" mode Android takes speech from the earbuds' microphone. */
-    private fun setMode() {
+        // In "communication" mode Android takes speech from the earbuds' microphone.
         if (oldMode == null) { oldMode = audio.mode; runCatching { audio.mode = AudioManager.MODE_IN_COMMUNICATION } }
     }
 
     private fun unrouteEarbuds() {
-        scoReceiver?.let { runCatching { ctx.unregisterReceiver(it) } }
-        scoReceiver = null
         if (!earbuds) return
         earbuds = false
         val vr = vrDevice
@@ -337,5 +319,9 @@ class Ears(private val ctx: Context, private val out: Listener) {
         else @Suppress("DEPRECATION") runCatching { audio.isBluetoothScoOn = false; audio.stopBluetoothSco() }
         oldMode?.let { m -> runCatching { audio.mode = m } }
         oldMode = null
+    }
+
+    private companion object {
+        val GOOGLE = listOf("com.google.android.googlequicksearchbox", "com.google.android.tts")
     }
 }

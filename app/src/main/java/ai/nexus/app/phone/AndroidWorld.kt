@@ -2,6 +2,7 @@ package ai.nexus.app.phone
 
 import android.Manifest
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -34,7 +35,11 @@ class AndroidWorld(private val ctx: Context) : World {
     override fun contacts(): List<ContactInfo> = contactCache ?: synchronized(this) { contactCache ?: loadContacts().also { contactCache = it } }
     override fun version(): Long = ver.get()
 
-    fun invalidateApps() { appCache = null; defaults.clear(); ver.incrementAndGet() }
+    /** The screen each app starts with, so opening one asks Android nothing first. */
+    private val launchers = ConcurrentHashMap<String, ComponentName>()
+    fun launcher(pkg: String): ComponentName? = launchers[pkg]
+
+    fun invalidateApps() { launchers.clear(); appCache = null; defaults.clear(); ver.incrementAndGet() }
     fun invalidateContacts() { contactCache = null; ver.incrementAndGet() }
 
     /** Re-reads apps when one is installed or removed, and contacts when they change. */
@@ -68,6 +73,7 @@ class AndroidWorld(private val ctx: Context) : World {
         val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         @Suppress("DEPRECATION")
         val list = if (Build.VERSION.SDK_INT >= 33) pm.queryIntentActivities(i, PackageManager.ResolveInfoFlags.of(0)) else pm.queryIntentActivities(i, 0)
+        list.forEach { r -> r.activityInfo?.let { a -> launchers.putIfAbsent(a.packageName, ComponentName(a.packageName, a.name)) } }
         list.mapNotNull { r ->
             val pkg = r.activityInfo?.packageName ?: return@mapNotNull null
             val label = runCatching { r.loadLabel(pm).toString() }.getOrNull()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null

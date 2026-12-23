@@ -33,8 +33,10 @@ class Live(
     private val mind: Mind,
     private val meaning: Meaning,
     private val scene: Scene,
-    /** Silence that ends listening; a message goes out no earlier than this. */
-    private val pauseMs: Long = 3000,
+    /** Silence that ends listening; a message goes out no earlier than this. Longer than anyone waits while a key is held. */
+    var pauseMs: Long = 3000,
+    /** The number of the first step, so steps of two sentences never share one. */
+    firstId: Int = 1,
 ) {
     /** A step that ran (or is being prepared): which words of the transcript it is, and whether more words could belong to it. */
     private class Did(val id: Int, var command: Command, var at: Set<Int>, var words: List<String>, var open: Boolean) {
@@ -50,7 +52,9 @@ class Live(
     private val did = ArrayList<Did>()
     /** The step being prepared: its order number, the words it covers, and what was last asked for. */
     private var draft: Did? = null
-    private var nextId = 1
+    /** The number the next step will get. */
+    var nextId = firstId
+        private set
 
     /** Since when the voice has been silent, when the phone reports loudness. */
     private var quietSince: Long? = null
@@ -62,10 +66,15 @@ class Live(
     /** When listening is over: nobody has spoken for the chosen pause. Null while nothing was said yet. */
     val endAt: Long? get() = if (words.isEmpty()) null else changedAt + pauseMs
 
+    /** When the last new word was heard. */
+    val heardAt: Long? get() = if (words.isEmpty()) null else changedAt
+
     val transcript: String get() = reading?.text ?: ""
     /** Nothing said is left undone. */
     val settled: Boolean get() = steps.indices.all { i -> steps[i].command.act == Act.NOTHING || match(i) != null }
     val ran: Int get() = did.size
+    /** The sentence hangs in the air: "… and", "… then". */
+    val hanging: Boolean get() = words.lastOrNull() in links
 
     /** A new transcript (everything said so far). [pausedMs]: silence already behind it, when the recogniser says a sentence ended. */
     fun heard(text: String, now: Long, pausedMs: Long = 0): List<Order> {
@@ -115,6 +124,20 @@ class Live(
         })
     }
 
+    /**
+     * The recogniser's guesses at the whole transcript, most likely first. Another one is taken when the first has a name
+     * nobody here has ("call Preeya") and the other asks for the same thing with one that exists. What was said from
+     * [from] on may still be swapped; not once something of it has run.
+     */
+    fun best(guesses: List<String>, from: Int): String {
+        val top = guesses.first()
+        if (guesses.size == 1 || view().any { it.ran && it.end > from }) return top
+        fun read(t: String) = meaning.steps(mind.read(t), scene)
+        val a = read(top)
+        if (a.all { it.exact }) return top
+        return guesses.drop(1).take(4).firstOrNull { g -> read(g).let { b -> b.all { it.exact } && b.map { it.part.intent } == a.map { it.part.intent } } } ?: top
+    }
+
     /** Time has passed and nothing new was heard. */
     fun tick(now: Long): List<Order> = advance(now)
 
@@ -129,6 +152,14 @@ class Live(
     fun finish(now: Long, text: String? = null): List<Order> {
         ended = true
         return if (text != null) heard(text, now) else advance(now)
+    }
+
+    /** Everything is called off: what was being prepared is taken back. */
+    fun callOff(): List<Order> {
+        ended = true
+        val d = draft ?: return emptyList()
+        draft = null
+        return listOf(Order.Drop(d.id))
     }
 
     /** The transcript cut into steps, for the card. */
@@ -163,8 +194,12 @@ class Live(
             val d = match(i)
             if (d != null) { redo(d, i, s, now)?.let { out += it }; continue }
             if (s.command.act == Act.NOTHING) continue
-            // "… no, cancel": whatever was still waiting is forgotten.
-            if (i < callOff || takenBack(r, i)) { remember(newId(s, out), i, s); continue }
+            // "… no, cancel": whatever was still waiting is forgotten, and what it had written disappears.
+            if (i < callOff || takenBack(r, i)) {
+                draft?.let { out += Order.Drop(it.id); draft = null }
+                remember(nextId++, i, s)
+                continue
+            }
             if (sameAgain(r, i, s)) { did += did.last().let { Did(it.id, it.command, range(s).toHashSet(), range(s).map { k -> words[k] }, open = false) }; continue }
             val at = readyAt(i, s)
             if (now < at) {

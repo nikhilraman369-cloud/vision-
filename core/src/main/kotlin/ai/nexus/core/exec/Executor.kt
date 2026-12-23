@@ -18,7 +18,6 @@ data class Outcome(
     val detail: String? = null,
     /** An answer to read (time, maths, battery…), so the card stays up a little longer. */
     val answer: Boolean = false,
-    val openGuide: Boolean = false,
     val undo: (() -> Outcome)? = null,
 ) {
     companion object {
@@ -61,6 +60,10 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
     /** The app in front when the owner started talking: "close this", "back to where I was". */
     internal var startApp: String? = null
 
+    /** Where to go once a step that took over the screen is done: the app the owner was in, or had asked for, before it. */
+    private var backTo: String? = null
+    private val left = HashSet<Int>()
+
     /** What "show numbers" put on screen, so "tap 5" hits the same thing the user saw. */
     internal var numbered: List<UiNode> = emptyList()
 
@@ -87,6 +90,15 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
         phone.landed(false)
         phone.returning = false
         startApp = phone.foreground()
+        backTo = startApp
+        left.clear()
+    }
+
+    /** Remembers what is in front before step [id] changes it. */
+    private fun leaving(id: Int) {
+        if (!left.add(id) || phone.returning) return
+        val c = phone.coming
+        backTo = if (c != null) c.pkg ?: return else phone.foreground() ?: return
     }
 
     /**
@@ -96,6 +108,7 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
     fun draft(id: Int, cmd: Command) {
         if (lost || phone.locked()) return
         step = id
+        leaving(id)
         runCatching {
             when (cmd.act) {
                 Act.TYPE -> cmd.text("text")?.takeIf { it.isNotBlank() }?.let { write(it) }
@@ -119,6 +132,7 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
     /** Does one step. The same [id] again is a corrected version of a step that already ran. */
     fun run(id: Int, cmd: Command): Outcome {
         step = id
+        leaving(id)
         if (lost && cmd.act in onTheSpot) return Outcome.fail("Skipped", "The step before it didn't work.")
         val out = try {
             if (lost && cmd.act == Act.SEARCH && !cmd.has("app")) google(cmd.text("query") ?: "") else execute(cmd)
@@ -130,13 +144,25 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
         return out
     }
 
+    /**
+     * This step does its work on another app's screen and then puts the owner back: there is nothing to see, so the
+     * phone may do it out of sight.
+     */
+    fun unseen(cmd: Command): Boolean = settings.returnAfterSend && when (cmd.act) {
+        Act.MESSAGE, Act.REPLY_TO, Act.REPLY -> !cmd.text("text").isNullOrBlank()
+        Act.PLAY -> !cmd.text("song").isNullOrBlank() && !playsOnYoutube(cmd)
+        Act.SEND_PHOTO, Act.SEND_LOCATION, Act.RESUME, Act.TOGGLE, Act.CONNECT_BT, Act.CONNECT_WIFI, Act.EVENT, Act.NOTE,
+        Act.ALARM, Act.TIMER, Act.DISMISS_ALARM, Act.CANCEL_TIMER, Act.SNOOZE, Act.CLEAR_NOTIFICATIONS -> true
+        else -> false
+    }
+
     /** Nothing is waiting: finish what was put off, and go back to where the owner was if a step took over the screen. */
     fun idle() {
         idling = true
         try { while (later.isNotEmpty() && !waiting()) runCatching { later.removeFirst()() } } finally { idling = false }
         if (!phone.returning || waiting()) return
         phone.returning = false
-        val start = startApp ?: return
+        val start = backTo ?: return
         if (start == Intents.JARVIS || start == phone.foreground()) return
         if (phone.isLauncher(start)) phone.global(Global.HOME) else phone.openApp(start)
     }
@@ -303,7 +329,7 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
 
         // Jarvis itself
         Act.CANCEL -> Outcome.done("Cancelled")
-        Act.HELP -> Outcome(true, "Here's what you can say", openGuide = true)
+        Act.HELP -> Outcome.answer("Say it your way", "“Open Claude, type how to make cake, send it, then play Kesariya.” Jarvis starts while you're still talking.")
         Act.AGAIN -> again()
         Act.UNDO -> undo()
         Act.REFUSE -> Outcome.fail("Money stays with you", "Jarvis never touches payments, banking, passwords or OTPs.")
@@ -395,8 +421,11 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
 
     internal fun screen(): ScreenSnapshot? = phone.screen()
 
-    internal fun confirm(title: String, detail: String?): Boolean =
-        settings.confirmSeconds <= 0 || phone.confirm(title, detail, settings.confirmSeconds)
+    /** Shows what is about to happen with a way out. [atLeast] seconds for what can't be undone, whatever the setting. */
+    internal fun confirm(title: String, detail: String?, atLeast: Int = 0): Boolean {
+        val seconds = maxOf(settings.confirmSeconds, atLeast)
+        return seconds <= 0 || phone.confirm(title, detail, seconds)
+    }
 
     internal fun press(s: ScreenSnapshot, n: UiNode): Boolean {
         val t = Find.target(s, n)

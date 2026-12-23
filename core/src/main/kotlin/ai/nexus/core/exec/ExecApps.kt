@@ -121,7 +121,7 @@ internal fun Executor.powerMenu(power: String?): Outcome {
     if (power == null) return Outcome.done("Power menu")
     val labels = if (power == "restart") listOf("Restart", "Reboot", "Restart phone", "Restart device") else listOf("Power off", "Shut down", "Switch off", "Turn off", "Power Off")
     val what = if (power == "restart") "Restarting" else "Switching off"
-    if (!confirm("$what your phone", null)) { phone.global(Global.BACK); return Outcome.done("Cancelled") }
+    if (!confirm("$what your phone", null, atLeast = 4)) { phone.global(Global.BACK); return Outcome.done("Cancelled") }
     if (!pressLabel(labels, 2500)) return Outcome.done("Power menu", "Tap ${labels[0]}.")
     // Some phones ask again ("Tap again to restart").
     still(900, quiet = 250)
@@ -142,6 +142,6 @@ internal fun Executor.uninstall(cmd: Command): Outcome {
     val exact = (directory.findApp(v.words)?.second ?: 0.0) >= 0.99
     if (!phone.start(Intents.uninstall(pkg))) return started(Intents.appDetails(pkg), "App info: $name", "Tap Uninstall.")
     if (!exact) return Outcome.done("Confirm to uninstall $name")
-    if (!confirm("Uninstalling $name", null)) { phone.global(Global.BACK); return Outcome.done("Cancelled") }
+    if (!confirm("Uninstalling $name", null, atLeast = 4)) { phone.global(Global.BACK); return Outcome.done("Cancelled") }
     return if (pressLabel(listOf("OK", "Uninstall", "Yes", "Delete"), 4000)) Outcome.done("Uninstalled $name") else Outcome.done("Confirm to uninstall $name")
 }

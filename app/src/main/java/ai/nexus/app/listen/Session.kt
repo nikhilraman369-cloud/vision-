@@ -9,35 +9,53 @@ import android.content.pm.PackageManager
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.os.PowerManager
+import android.os.Process
+import android.os.SystemClock
+import android.util.Log
 import ai.nexus.app.HistoryItem
 import ai.nexus.app.JarvisApp
+import ai.nexus.app.service.JarvisAccessibility
 import ai.nexus.app.ui.MainActivity
 import ai.nexus.core.command.Act
 import ai.nexus.core.command.Cat
 import ai.nexus.core.command.Command
 import ai.nexus.core.command.Describe
-import ai.nexus.core.command.Plan
 import ai.nexus.core.exec.Outcome
-import ai.nexus.core.exec.Report
-import ai.nexus.core.exec.Step
+import ai.nexus.core.exec.Runner
+import ai.nexus.core.mind.Choice
+import ai.nexus.core.mind.Live
+import ai.nexus.core.mind.Loudness
+import ai.nexus.core.mind.Order
+import ai.nexus.core.mind.Scene
+import ai.nexus.core.mind.Speech
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-/** Where a command came from. */
-enum class Source { BUBBLE, KEYS, POCKET, HEADSET, ASSIST, TILE, SHORTCUT, NOTIFICATION, APP }
+/** The ways to talk to Jarvis: the bubble, the power button, the volume key, the earbuds, and Jarvis's own screen. */
+enum class Source { TAP, POWER, VOLUME, HEADSET, APP }
 
 enum class Stage { IDLE, LISTENING, WORKING, CONFIRM, CHOOSE, RESULT }
+
+/** How far a step is. OFF: you took it back. */
+enum class Progress { HEARD, READY, RUNNING, DONE, FAILED, OFF }
+
+/** One step of what you said: its place in the words, what it does and how far it is. */
+data class StepView(val start: Int, val end: Int, val title: String, val cat: Cat, val progress: Progress, val note: String? = null)
 
 /** Everything the bubble, the card and the app show. */
 data class SessionState(
     val stage: Stage = Stage.IDLE,
-    /** Listening: the words so far. Afterwards: what was heard. */
+    /** The microphone is open. Steps may already be running, or a question may be showing. */
+    val listening: Boolean = false,
+    /** A key is held down: letting go ends listening. */
+    val held: Boolean = false,
     val heard: String = "",
-    /** Working: what Jarvis is doing. Confirm / choose: the question. Result: what happened. */
+    val steps: List<StepView> = emptyList(),
+    /** Confirm and choose: the question. Result: what happened. */
     val title: String = "",
     val detail: String? = null,
     val ok: Boolean = true,
@@ -46,43 +64,30 @@ data class SessionState(
     val countdown: Int = 0,
     val countdownTotal: Int = 0,
     val canUndo: Boolean = false,
+    /** The result is something to read. */
     val answer: Boolean = false,
     /** Listening through the earbuds' microphone. */
     val earbuds: Boolean = false,
-    /** Pocket or earbuds: the command ends when you pause. */
-    val handsFree: Boolean = false,
-    /** Listening and working: what Jarvis will do, read live from your words ("Message Priya · “on my way”"). */
-    val preview: String? = null,
-    /** The group of what's being done, for its icon. */
-    val cat: Cat? = null,
-    /** Result: natural next steps, as phrases Jarvis understands (tap to run). */
-    val followUps: List<String> = emptyList(),
-    /** Working behind the still picture of your screen. */
-    val background: Boolean = false,
 )
 
 /**
- * One tap starts listening, the next tap stops and runs what you said. While it runs, a tap cancels.
- * Results are shown on the card and felt as vibrations; Jarvis never speaks.
+ * From your voice to the phone moving. The recogniser's words go straight to the language model on a thread of their own,
+ * and every step it is sure of starts at once on another, while you keep talking. Listening ends by itself when you pause,
+ * when you let go of the key, or with a second tap.
  */
-class Session(private val app: JarvisApp) : Ears.Listener {
+class Session(private val app: JarvisApp) : Ears.Listener, Runner.Out {
     private val main = Handler(Looper.getMainLooper())
-    private val exec = Executors.newSingleThreadExecutor { r -> Thread(r, "jarvis-run").apply { priority = Thread.MAX_PRIORITY - 1 } }
+    /** Everything about what was said, and what became of it, happens on this thread. */
+    private val mind = Handler(HandlerThread("jarvis-mind", Process.THREAD_PRIORITY_DISPLAY).apply { start() }.looper)
     private val ears by lazy { Ears(app, this) }
+    private val runner: Runner get() = app.runner
+    private val overlay get() = JarvisAccessibility.instance?.overlay
 
     @Volatile var state = SessionState(); private set
     private val watchers = CopyOnWriteArrayList<(SessionState) -> Unit>()
     private val levelWatchers = CopyOnWriteArrayList<(Float) -> Unit>()
 
-    @Volatile private var cancelFlag = false
-    @Volatile var source = Source.BUBBLE; private set
-    private var hide: Runnable? = null
-
-    private var confirmLatch: CountDownLatch? = null
-    @Volatile private var confirmYes = true
-    private var ticker: Runnable? = null
-    private var chooseLatch: CountDownLatch? = null
-    @Volatile private var chosen: Int? = null
+    @Volatile var source = Source.TAP; private set
 
     /** The app screen, when it is in front, steps aside for commands that work on another app's screen. */
     @Volatile var stepAside: (() -> Unit)? = null
@@ -90,8 +95,6 @@ class Session(private val app: JarvisApp) : Ears.Listener {
     /** Jarvis's own screen is in front and shows everything itself, so the floating card keeps out of its way. */
     @Volatile var screenInFront = false
         set(v) { if (field != v) { field = v; main.post { watchers.forEach { it(state) } } } }
-
-    // ---------------------------------------------------------------- watching
 
     fun observe(w: (SessionState) -> Unit): () -> Unit {
         watchers += w
@@ -101,299 +104,562 @@ class Session(private val app: JarvisApp) : Ears.Listener {
 
     fun observeLevel(w: (Float) -> Unit): () -> Unit { levelWatchers += w; return { levelWatchers -= w } }
 
-    private fun set(s: SessionState) {
-        state = s
-        if (Looper.myLooper() == Looper.getMainLooper()) watchers.forEach { it(s) } else main.post { if (state === s) watchers.forEach { it(s) } }
-    }
+    // ================================================================ the three ways in (main thread)
 
-    private fun update(f: (SessionState) -> SessionState) = set(f(state))
+    /** The microphone is open. */
+    private var open = false
+    private val loud = Loudness()
+    @Volatile private var quietSince: Long? = null
+    @Volatile private var speaking = false
+    @Volatile private var words = ""
+    @Volatile private var wordsAt = 0L
+    private val wake by lazy { app.sys<PowerManager>().newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jarvis:talk").apply { setReferenceCounted(false) } }
 
-    // ---------------------------------------------------------------- taps
-
-    /** The one button: start, stop-and-run, or cancel, depending on what is going on. Main thread. */
+    /** The one button. While Jarvis listens it means "that's all"; while it asks something, "no"; otherwise, listen. */
     fun toggle(src: Source) {
-        when (state.stage) {
-            Stage.IDLE, Stage.RESULT -> listen(src)
-            Stage.LISTENING -> ears.stop()
-            Stage.WORKING -> cancel()
-            Stage.CONFIRM -> answerConfirm(false)
-            Stage.CHOOSE -> answerChoice(null)
+        when {
+            state.stage == Stage.CONFIRM -> answerConfirm(false)
+            state.stage == Stage.CHOOSE -> answerChoice(null)
+            open -> thatsAll()
+            else -> listen(src)
         }
     }
 
-    fun listen(src: Source) {
+    /** A key went down and stays down: listen until [release]. */
+    fun press(src: Source) = listen(src, held = true)
+
+    /** The key was let go: whatever was said is all there is. */
+    fun release() = thatsAll()
+
+    fun listen(src: Source, held: Boolean = false) {
         if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            result(Outcome.fail("Jarvis needs the microphone", "Open Jarvis and allow it once."), "")
+            mind.post { show(Outcome.fail("Jarvis needs the microphone", "Open Jarvis and allow it once."), "") }
             runCatching { app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(MainActivity.EXTRA_SETUP, true)) }
             return
         }
-        hide?.let { main.removeCallbacks(it) }
-        cancelFlag = false
-        source = src
-        val buds = useEarbuds(src)
-        val handsFree = src == Source.POCKET || src == Source.HEADSET
-        set(SessionState(Stage.LISTENING, earbuds = buds, handsFree = handsFree))
-        app.haptics.listen()
-        ears.start(buds, app.prefs.language, biasCache, app.prefs.silenceStop, handsFree, headsetVr = src == Source.HEADSET && buds)
-        refreshBias()
-    }
-
-    /** ListenActivity is in front now, so the microphone is allowed: try again from there. */
-    fun resumeFromForeground() {
-        if (state.stage == Stage.LISTENING) ears.retryInForeground()
-    }
-
-    fun cancel() {
-        cancelFlag = true
-        when (state.stage) {
-            Stage.LISTENING -> { ears.cancel(); set(SessionState()) }
-            Stage.CONFIRM -> answerConfirm(false)
-            Stage.CHOOSE -> answerChoice(null)
-            Stage.WORKING -> update { it.copy(title = "Stopping…") }
-            Stage.RESULT -> dismiss()
-            Stage.IDLE -> {}
-        }
-    }
-
-    fun dismiss() {
-        if (state.stage != Stage.RESULT) return
-        hide?.let { main.removeCallbacks(it) }
-        set(SessionState())
-    }
-
-    fun undo() = runText("undo", Source.BUBBLE)
-
-    /** A typed command, or a tapped example. */
-    fun runText(text: String, src: Source = Source.APP) {
-        if (state.stage == Stage.WORKING || state.stage == Stage.CONFIRM || state.stage == Stage.CHOOSE) return
-        if (state.stage == Stage.LISTENING) ears.cancel()
-        hide?.let { main.removeCallbacks(it) }
-        source = src
-        run(listOf(text))
-    }
-
-    // ---------------------------------------------------------------- what the ears hear
-
-    override fun onPartial(text: String) {
-        if (state.stage != Stage.LISTENING) return
-        update { it.copy(heard = text) }
-        previewText = text
-        main.removeCallbacks(previewJob)
-        main.postDelayed(previewJob, 80)
-    }
-
-    /** Reads your words as you speak, so the card can show what Jarvis is about to do before you finish. */
-    @Volatile private var previewText = ""
-    private val previewJob = Runnable {
-        val t = previewText
-        if (t.isBlank() || state.stage != Stage.LISTENING) return@Runnable
-        exec.execute {
-            val plan = runCatching { app.brain.understand(t) }.getOrNull() ?: return@execute
-            val line = runCatching { Describe.plan(plan) }.getOrNull()
-            val cat = runCatching { Describe.cat(plan) }.getOrNull()
-            main.post { if (state.stage == Stage.LISTENING && previewText == t) update { it.copy(preview = line, cat = cat ?: it.cat) } }
-        }
-    }
-
-    override fun onLevel(level: Float) { levelWatchers.forEach { it(level) } }
-
-    override fun onHeard(alternatives: List<String>) {
-        if (state.stage != Stage.LISTENING) return
-        val alts = alternatives.map { it.trim() }.filter { it.isNotEmpty() }
-        if (alts.isEmpty()) {
-            ears.release()
-            result(Outcome.fail("Didn't catch that", "Tap, speak, then tap again."), "")
+        if (open && !askingAloud) {
+            if (held) mind.post { current?.let { it.held = true; it.live.pauseMs = HELD; publish(); schedule() } }
             return
         }
-        run(alts)
+        askingAloud = false
+        source = src
+        val buds = useEarbuds(src)
+        openEars(buds, src)
+        app.haptics.listen()
+        if (app.prefs.background && !screenInFront) overlay?.readyCover()
+        val at = SystemClock.uptimeMillis()
+        mind.post { start(src, held, buds, at) }
+        refreshNames()
     }
+
+    private fun openEars(buds: Boolean, src: Source) {
+        open = true
+        loud.reset(); quietSince = null; speaking = false; words = ""
+        runCatching { wake.acquire(120_000) }
+        ears.start(buds, app.prefs.language, names, headsetVr = src == Source.HEADSET && buds)
+    }
+
+    private fun closeEars(keepQuiet: Boolean = false) {
+        open = false
+        askingAloud = false
+        ears.close(keepQuiet)
+        levelWatchers.forEach { it(0f) }
+    }
+
+    /** The second tap, or the key let go: no more words are coming. */
+    private fun thatsAll() { mind.post {
+        val t = current ?: return@post
+        if (t.closing != 0L) return@post
+        val now = SystemClock.uptimeMillis()
+        // The key was only tapped: go on listening like after a tap on the bubble.
+        if (t.held && t.live.heardAt == null) { t.held = false; t.live.pauseMs = t.pause; t.began = now; publish(); schedule(); return@post }
+        val silent = quietSince?.let { now - it } ?: 0
+        if (silent >= 400 || t.live.heardAt.let { it != null && now - it >= 900 }) { over(t); return@post }
+        // The last word may still be on its way.
+        t.closing = now + LAST_WORDS
+        main.post { ears.stop() }
+        schedule()
+    } }
+
+    /** ListenActivity is in front now, so the microphone is allowed: try again from there. */
+    fun resumeFromForeground() { if (open) ears.retryInForeground() }
+
+    /** Connects to the recogniser before it is needed. */
+    fun warm() { main.post { if (!open) ears.warm() } }
+
+    /** A touch anywhere but on Jarvis. When all you asked for has started, it means you're done talking. */
+    fun touchedElsewhere() { mind.post {
+        val t = current ?: return@post
+        if (!t.held && ask == null && t.live.ran > 0 && t.live.settled) over(t)
+    } }
+
+    /** Stop everything: the microphone, what is running and what is waiting. */
+    fun cancel() { mind.post { callOff(); publish() } }
+
+    fun dismiss() { mind.post { result = null; publish() } }
+
+    fun undo() = runText("undo", source)
+
+    /** A typed command. */
+    fun runText(text: String, src: Source = Source.APP) {
+        if (text.isBlank()) return
+        source = src
+        words = text; wordsAt = SystemClock.uptimeMillis()
+        if (app.prefs.background && !screenInFront) overlay?.readyCover()
+        mind.post {
+            current?.let { over(it) }
+            val t = talk(src, false, false, SystemClock.uptimeMillis()) ?: return@post
+            follow(t, t.live.finish(SystemClock.uptimeMillis(), text))
+            over(t)
+        }
+    }
+
+    // ================================================================ what the ears hear (main thread)
+
+    private val hear = Runnable { heard(words, 0) }
+
+    override fun onText(text: String) {
+        words = text; wordsAt = SystemClock.uptimeMillis()
+        mind.removeCallbacks(hear)
+        mind.post(hear)
+    }
+
+    override fun onSentence(n: Int, before: String, guesses: List<String>) {
+        val all = guesses.map { if (before.isEmpty()) it else "$before $it" }
+        words = all.first(); wordsAt = SystemClock.uptimeMillis()
+        mind.removeCallbacks(hear)
+        mind.post {
+            val t = current
+            val best = if (t == null || ask != null || t.skipped.isNotEmpty()) all.first() else runCatching { t.live.best(all, before.length) }.getOrDefault(all.first())
+            val i = all.indexOf(best)
+            if (i > 0) main.post { ears.correct(n, guesses[i]) }
+            heard(best, SENTENCE_GAP)
+        }
+    }
+
+    override fun onLevel(db: Float) {
+        val now = SystemClock.uptimeMillis()
+        loud.level(db, now)
+        speaking = loud.speaking
+        val q = loud.quietSince
+        if (q != quietSince) {
+            quietSince = q
+            mind.post { current?.let { t -> follow(t, t.live.voice(q, now)); schedule() } }
+        }
+        val v = ((db + 2f) / 12f).coerceIn(0f, 1f)
+        levelWatchers.forEach { it(v) }
+    }
+
+    override fun onEnd() { mind.post { current?.let { over(it) } } }
 
     override fun onNeedForeground() {
         runCatching {
             app.startActivity(Intent(app, ListenActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION).putExtra(ListenActivity.EXTRA_RESUME, true))
-        }.onFailure { onFailed("Microphone is busy", "Open Jarvis once, then try again.") }
+        }.onFailure { onFailed("The microphone is busy", "Open Jarvis once, then try again.") }
     }
 
-    override fun onFailed(text: String, detail: String?) {
-        if (state.stage != Stage.LISTENING) return
-        ears.release()
-        result(Outcome.fail(text, detail), state.heard)
-    }
+    override fun onFailed(text: String, detail: String?) { mind.post {
+        val t = current
+        if (t == null) { main.post { closeEars() }; return@post }
+        // What was heard before it broke still counts.
+        if (t.live.heardAt != null) { over(t); return@post }
+        callOff()
+        show(Outcome.fail(text, detail), "")
+    } }
 
-    // ---------------------------------------------------------------- doing it
+    // ================================================================ from words to steps (mind thread)
 
-    private fun run(alternatives: List<String>) {
-        cancelFlag = false
-        main.removeCallbacks(previewJob)
-        set(SessionState(Stage.WORKING, heard = alternatives.first(), title = state.preview ?: "On it…", cat = state.cat))
-        app.haptics.heard()
-        exec.execute {
-            val plan = runCatching { pick(alternatives) }.getOrElse { Plan(alternatives.first(), emptyList()) }
-            val line = runCatching { Describe.plan(plan) }.getOrNull()
-            val cat = runCatching { Describe.cat(plan) }.getOrNull()
-            update { it.copy(heard = plan.heard, title = line ?: "On it…", cat = cat, preview = line) }
-            // Music keeps its pause until the new song starts; everything else gets the music back right away.
-            if (plan.commands.none { it.act.cat == Cat.MEDIA }) main.post { ears.release() }
-            ListenActivity.close()
-            if (source == Source.APP && plan.commands.any { needsOtherScreen(it) }) {
-                stepAside?.let { main.post(it); sleep(450) }
-            }
-            // Work that happens in another app (a WhatsApp message, a song, a Quick Settings switch) runs behind a
-            // still picture of your screen, and you're put back where you were.
-            val a11y = ai.nexus.app.service.JarvisAccessibility.instance
-            val start = runCatching { app.phone.foreground() }.getOrNull()
-            // Never over the lock screen or a dark screen: Android's own unlock prompt must stay visible.
-            val awake = runCatching { app.sys<PowerManager>().isInteractive && !app.sys<KeyguardManager>().isKeyguardLocked }.getOrDefault(false)
-            val covered = app.prefs.background && awake && a11y != null && plan.commands.isNotEmpty() && plan.commands.all { it.act in behindCover } &&
-                start != null && start != app.packageName && runCatching { sleep(140); a11y.overlay.coverScreen() }.getOrDefault(false)
-            if (covered) update { it.copy(background = true) }
-            val report = try { app.executor.run(plan) } catch (e: Throwable) {
-                Report(plan.heard, listOf(Step(Command(Act.ANYTHING, heard = plan.heard), Outcome.fail("Something went wrong", e.message?.take(140)))))
-            } finally {
-                if (covered) runCatching {
-                    // Make sure the app you were in is the one under the picture before it lifts.
-                    if (start != null && app.phone.foreground() != start) {
-                        if (app.phone.isLauncher(start)) app.phone.global(ai.nexus.core.exec.Global.HOME) else app.phone.openApp(start)
-                        sleep(450)
-                    } else sleep(200)
-                    a11y!!.overlay.uncoverScreen()
-                }
-            }
-            main.post { ears.release() }
-            finish(report)
+    /** What became of one step. */
+    private class Note(var progress: Progress = Progress.HEARD, var outcome: Outcome? = null, var doing: String? = null, var orderedAt: Long = 0)
+
+    /** One time you talk to Jarvis, from the tap to the pause. */
+    private class Talk(val live: Live, var began: Long, val pause: Long, var held: Boolean, val earbuds: Boolean) {
+        val first = live.nextId
+        val notes = HashMap<Int, Note>()
+        /** No more words are coming; the last ones are awaited until this time. */
+        var closing = 0L
+        /** Listening ends at `second` instead of after the whole pause, unless more is said than was heard at `first`. */
+        var sooner: Pair<Long?, Long>? = null
+        /** Something is playing now, so listening must not go on for long: a song's words are not yours. */
+        var sound = false
+        /** Words (by number, end exclusive) that answered a question and are no command. */
+        val skipped = ArrayList<IntRange>()
+
+        fun has(id: Int) = id >= first && id < live.nextId
+
+        fun spoken(text: String): String {
+            if (skipped.isEmpty()) return text
+            return Speech.words(text).filterIndexed { i, _ -> skipped.none { i in it } }.joinToString(" ") { text.substring(it.start, it.end) }
         }
     }
 
-    /** Commands that do their work in another app and need nothing from your eyes: done behind the cover. */
-    private val behindCover = setOf(
-        Act.MESSAGE, Act.SEND_PHOTO, Act.SEND_LOCATION, Act.REPLY_TO, Act.REPLY,
-        Act.PLAY, Act.RESUME, Act.PAUSE, Act.NEXT_TRACK, Act.PREV_TRACK, Act.SHUFFLE, Act.REPEAT, Act.VOLUME, Act.MUTE, Act.UNMUTE,
-        Act.TOGGLE, Act.RINGER, Act.BRIGHTNESS, Act.SCREEN_TIMEOUT, Act.CONNECT_BT, Act.CONNECT_WIFI, Act.ROTATE,
-        Act.ALARM, Act.TIMER, Act.DISMISS_ALARM, Act.CANCEL_TIMER, Act.SNOOZE, Act.REMINDER, Act.EVENT, Act.NOTE,
-        Act.CLEAR_NOTIFICATIONS, Act.CLOSE_APP, Act.CLOSE_ALL,
-    )
+    private var current: Talk? = null
+    /** Talks that are over but whose steps aren't all done, oldest first. */
+    private val waiting = ArrayDeque<Talk>()
+    private var ids = 1
 
-    /** Of what the recogniser thinks you might have said, the first that is a real command. */
-    private fun pick(alts: List<String>): Plan {
-        val plans = alts.distinct().take(5).map { app.brain.understand(it) }
-        return plans.firstOrNull { p -> p.commands.isNotEmpty() && p.commands.none { it.fallback } } ?: plans.first()
+    /** Gets everything ready for a new talk. Null when the language model can't run. */
+    private fun talk(src: Source, held: Boolean, buds: Boolean, at: Long): Talk? {
+        mind.removeCallbacks(hide)
+        result = null
+        if (runner.free) moved = false
+        runner.begin()
+        set(SessionState(Stage.LISTENING, listening = open, held = held, earbuds = buds))
+        val m = app.understanding.mind()
+        if (m == null) {
+            main.post { closeEars() }
+            show(Outcome.fail("The language model can't start", app.understanding.problem ?: "Restart the phone and try again."), "")
+            return null
+        }
+        val front = app.phone.foreground()?.let { f -> app.world.apps().firstOrNull { it.pkg == f } }
+        val pause = app.prefs.pauseSeconds * 1000L
+        val live = Live(m, app.understanding.meaning, Scene(front), if (held) HELD else pause, ids)
+        return Talk(live, at, pause, held, buds).also { current = it }
     }
 
-    private fun needsOtherScreen(c: Command): Boolean = c.act.cat == Cat.SCREEN || c.act in setOf(
-        Act.CLOSE_CURRENT, Act.BACK, Act.SCREENSHOT, Act.APP_INFO, Act.NEXT_ITEM, Act.PREV_ITEM, Act.ANYTHING,
-    )
-
-    private fun finish(r: Report) {
-        val last = r.last ?: Outcome.fail("Nothing to do")
-        val ok = r.ok
-        // Several steps: say what each did.
-        val text = if (r.steps.size > 1 && ok) r.steps.joinToString(" · ") { it.outcome.text } else last.text
-        val canUndo = ok && r.steps.any { it.outcome.undo != null }
-        val next = if (!ok) emptyList() else runCatching { r.steps.lastOrNull()?.command?.let { Describe.followUps(it) } }.getOrNull().orEmpty().take(2)
-        result(Outcome(ok, text, last.detail, last.answer), r.heard, canUndo, next)
-        app.prefs.addHistory(HistoryItem(r.heard, ok, text, last.detail, System.currentTimeMillis()))
+    private fun start(src: Source, held: Boolean, buds: Boolean, at: Long) {
+        current?.let { over(it) }
+        talk(src, held, buds, at) ?: return
+        schedule()
+        app.understanding.warm()
     }
 
-    private fun result(o: Outcome, heard: String, canUndo: Boolean = false, followUps: List<String> = emptyList()) {
-        set(SessionState(Stage.RESULT, heard = heard, title = o.text, detail = o.detail, ok = o.ok, canUndo = canUndo, answer = o.answer,
-            cat = state.cat, followUps = followUps))
+    private fun heard(text: String, pausedMs: Long) {
+        val q = ask
+        if (q is Choosing && answers(q, text)) return
+        val t = current ?: return
+        follow(t, t.live.heard(t.spoken(text), SystemClock.uptimeMillis(), pausedMs))
+        publish()
+        schedule()
+    }
+
+    /** Hands the orders to the phone before anything else happens. */
+    private fun follow(t: Talk, orders: List<Order>) {
+        if (orders.isEmpty()) return
+        val stop = orders.indexOfLast { it is Order.Run && it.command.act == Act.CANCEL }
+        if (stop >= 0) stopRunning(t)
+        runner.take(if (stop < 0) orders else orders.filterIndexed { i, o -> i > stop || o is Order.Drop })
+        val now = SystemClock.uptimeMillis()
+        for (o in orders) when (o) {
+            is Order.Run -> {
+                val n = t.notes.getOrPut(o.id) { Note() }
+                n.orderedAt = now
+                n.outcome = null
+                if (o.command.act == Act.CANCEL) n.progress = Progress.DONE
+                Log.i(TIMING, "${o.command.act} ordered ${now - wordsAt} ms after its last word was heard")
+                endSooner(t, o.command, now)
+            }
+            is Order.Draft -> t.notes.getOrPut(o.id) { Note() }
+            is Order.Drop -> t.notes.remove(o.id)
+        }
+        publish()
+    }
+
+    /**
+     * Once a call is ringing the microphone belongs to the call, and once a song plays its words must not be taken for
+     * yours: listening ends early unless you go on talking.
+     */
+    private fun endSooner(t: Talk, c: Command, now: Long) {
+        val soon = when (c.act) {
+            in handsOver -> 0L
+            in plays -> { t.sound = true; 700L }
+            Act.CANCEL -> 900L
+            else -> return
+        }
+        t.sooner = t.live.heardAt to now + if (t.live.hanging) 2500L else soon
+    }
+
+    // ---------------------------------------------------------------- time
+
+    private fun endOf(t: Talk): Long {
+        if (t.closing != 0L) return t.closing
+        val heard = t.live.heardAt
+        t.sooner?.let { (at, end) -> if (at == heard) return end }
+        (ask as? Choosing)?.let { return maxOf(it.at + CHOICE_WAIT, (heard ?: 0) + t.pause) }
+        if (t.held) return Long.MAX_VALUE
+        if (heard == null) return t.began + NOTHING_SAID
+        return heard + if (t.sound && t.live.settled) minOf(t.pause, 1500L) else t.pause
+    }
+
+    private fun schedule() {
+        mind.removeCallbacks(tick)
+        val t = current ?: return
+        val at = minOf(t.live.wakeAt ?: Long.MAX_VALUE, endOf(t))
+        if (at < Long.MAX_VALUE) mind.postAtTime(tick, at)
+    }
+
+    private val tick: Runnable = Runnable { onTick() }
+
+    private fun onTick() {
+        val t = current ?: return
+        val now = SystemClock.uptimeMillis()
+        val end = endOf(t)
+        if (now < end) { follow(t, t.live.tick(now)); schedule(); return }
+        // The voice is still going though no new word came: wait for it, but not forever.
+        if (t.closing == 0L && speaking && now < end + 1500) { mind.postDelayed(tick, 100); return }
+        over(t)
+    }
+
+    /** Listening is over. What is left to do runs now. */
+    private fun over(t: Talk) {
+        follow(t, t.live.finish(SystemClock.uptimeMillis()))
+        val busy = !runner.free
+        runner.end()
+        current = null
+        ids = t.live.nextId
+        mind.removeCallbacks(tick)
+        waiting.addLast(t)
+        main.post { if (open) closeEars(keepQuiet = t.sound) }
+        if (t.live.heardAt != null && busy) app.haptics.heard()
+        if (t.live.heardAt != null) publish()
+    }
+
+    // ================================================================ the steps report back (runner's thread)
+
+    /** The step that is running does its work out of sight (see [leaving]). */
+    @Volatile private var unseen = false
+    /** A step you can see has already left the screen you started on. */
+    @Volatile private var moved = false
+
+    override fun preparing(id: Int, command: Command) {
+        makeRoom(command)
+        mind.post { mark(id) { if (it.progress == Progress.HEARD) it.progress = Progress.READY } }
+    }
+
+    override fun started(id: Int, command: Command) {
+        makeRoom(command)
+        if (!unseen) overlay?.uncover()
+        val now = SystemClock.uptimeMillis()
+        mind.post { mark(id) {
+            Log.i(TIMING, "${command.act} started ${now - it.orderedAt} ms after it was ordered")
+            it.progress = Progress.RUNNING
+        } }
+    }
+
+    override fun finished(id: Int, command: Command, outcome: Outcome) {
+        mind.post {
+            mark(id) { it.progress = if (outcome.ok) Progress.DONE else Progress.FAILED; it.outcome = outcome; it.doing = null }
+            if (outcome.ok && current != null) app.haptics.tick()
+        }
+    }
+
+    override fun rested() { unseen = false; overlay?.uncover() }
+
+    override fun done() { mind.post { waiting.removeFirstOrNull()?.let { ended(it) } } }
+
+    private fun mark(id: Int, f: (Note) -> Unit) {
+        val t = current?.takeIf { it.has(id) } ?: waiting.firstOrNull { it.has(id) } ?: return
+        f(t.notes.getOrPut(id) { Note() })
+        publish()
+    }
+
+    /** Jarvis's own screens get out of the way of a step that needs what is under them. */
+    private fun makeRoom(c: Command) {
+        unseen = app.prefs.background && app.executor.unseen(c)
+        val under = c.act.cat == Cat.SCREEN || c.act in needsScreenUnder
+        ListenActivity.leave(wait = under)
+        if (!under || !screenInFront) return
+        val aside = stepAside ?: return
+        main.post(aside)
+        val end = SystemClock.uptimeMillis() + 600
+        while (app.phone.foreground() == app.packageName && SystemClock.uptimeMillis() < end) app.phone.awaitChange(50)
+    }
+
+    /** The phone is about to show something else (called right before it does). */
+    fun leaving() {
+        if (unseen && !moved) { overlay?.cover(); return }
+        moved = true
+        overlay?.uncover()
+    }
+
+    // ================================================================ how it went (mind thread)
+
+    private class Result(val outcome: Outcome, val heard: String, val steps: List<StepView>)
+    private var result: Result? = null
+    private val hide = Runnable { result = null; publish() }
+
+    private fun ended(t: Talk) {
+        main.post { ears.quietOver(); if (!open) runCatching { wake.release() } }
+        if (current == null && waiting.isEmpty()) overlay?.forgetPicture()
+        val heard = t.live.transcript
+        if (heard.isBlank()) { publish(); return }
+        val steps = steps(t)
+        val inView = t.live.view().mapNotNull { it.id }.distinct().mapNotNull { t.notes[it]?.outcome }
+        val all = inView.ifEmpty { t.notes.toSortedMap().values.mapNotNull { it.outcome } }
+        val bad = all.firstOrNull { !it.ok }
+        val o = when {
+            all.isEmpty() -> if (steps.isEmpty()) Outcome.fail("I didn't get that", "Say it another way.") else Outcome.done("Cancelled")
+            bad != null -> bad
+            all.size == 1 -> all[0]
+            else -> Outcome(true, all.map { it.text }.filter { it.isNotBlank() }.distinct().joinToString(" · "), all.lastOrNull { it.answer }?.detail, answer = all.any { it.answer }, undo = all.lastOrNull { it.undo != null }?.undo)
+        }
+        app.prefs.addHistory(HistoryItem(heard, o.ok, o.text, o.detail, System.currentTimeMillis()))
+        // Already listening again: don't talk over it, but let a failure be felt.
+        if (current != null) { if (!o.ok) app.haptics.fail(); return }
+        show(o, heard, steps)
+    }
+
+    /** Something went wrong after the step was done (any thread). */
+    fun tell(text: String, detail: String?) { mind.post { if (current == null) show(Outcome.fail(text, detail), "") else app.haptics.fail() } }
+
+    private fun show(o: Outcome, heard: String, steps: List<StepView> = emptyList()) {
+        result = Result(o, heard, steps)
+        publish()
         if (o.ok) app.haptics.success() else app.haptics.fail()
         val ms = when {
-            o.answer -> 7000L
-            !o.ok -> 6000L
-            canUndo || followUps.isNotEmpty() -> 4800L
-            else -> 2600L
-        } + (o.detail?.length ?: 0) * 25L
-        val h = Runnable { if (state.stage == Stage.RESULT) set(SessionState()) }
-        hide = h
-        main.postDelayed(h, ms)
+            o.answer -> 5500L + (o.text.length + (o.detail?.length ?: 0)) * 25L
+            !o.ok -> 4500L + (o.detail?.length ?: 0) * 25L
+            o.undo != null -> 3200L
+            else -> 1100L
+        }
+        mind.removeCallbacks(hide)
+        mind.postDelayed(hide, ms)
     }
 
-    // ---------------------------------------------------------------- the executor asks (worker thread)
-
-    /** A step of the work ("Opening WhatsApp…"): under the plan's line when there is one, else as the title. */
-    fun progress(text: String) {
-        if (state.stage == Stage.WORKING && !cancelFlag) update { if (it.preview != null) it.copy(detail = text) else it.copy(title = text) }
+    private fun steps(t: Talk): List<StepView> = t.live.view().map { m ->
+        val n = m.id?.let { t.notes[it] }
+        val o = n?.outcome
+        StepView(m.start, m.end, Describe.line(m.command), m.command.act.cat,
+            n?.progress ?: if (m.ran) Progress.OFF else Progress.HEARD,
+            when { o == null -> n?.doing; !o.ok -> o.text; o.answer -> listOfNotNull(o.text, o.detail).joinToString("\n"); else -> null })
     }
 
+    private fun publish() {
+        val t = current ?: waiting.lastOrNull()
+        val q = ask
+        val r = result
+        set(when {
+            t != null || q != null -> SessionState(
+                stage = when (q) { is Confirming -> Stage.CONFIRM; is Choosing -> Stage.CHOOSE; null -> if (current != null) Stage.LISTENING else Stage.WORKING },
+                listening = current != null || q is Choosing && askingAloud,
+                held = current?.held == true,
+                heard = t?.live?.transcript.orEmpty(),
+                steps = t?.let { steps(it) }.orEmpty(),
+                title = q?.title.orEmpty(), detail = q?.detail,
+                options = (q as? Choosing)?.options.orEmpty(),
+                countdown = (q as? Confirming)?.left ?: 0, countdownTotal = (q as? Confirming)?.total ?: 0,
+                earbuds = t?.earbuds == true,
+            )
+            r != null -> SessionState(Stage.RESULT, heard = r.heard, steps = r.steps, title = r.outcome.text, detail = r.outcome.detail,
+                ok = r.outcome.ok, canUndo = r.outcome.ok && r.outcome.undo != null, answer = r.outcome.answer)
+            else -> SessionState()
+        })
+    }
+
+    private fun set(s: SessionState) {
+        if (s == state) return
+        state = s
+        main.post { if (state === s) watchers.forEach { it(s) } }
+    }
+
+    // ---------------------------------------------------------------- calling things off (mind thread)
+
+    /** What was asked before is off; [t] goes on listening. */
+    private fun stopRunning(t: Talk) {
+        runner.cancel()
+        ask?.let { refuse(it) }
+        waiting.clear()
+        t.notes.values.forEach { if (it.progress == Progress.HEARD || it.progress == Progress.READY || it.progress == Progress.RUNNING) it.progress = Progress.OFF }
+    }
+
+    private fun callOff() {
+        val t = current
+        runner.cancel()
+        t?.live?.callOff()?.let { runner.take(it) }
+        ask?.let { refuse(it) }
+        t?.let { ids = it.live.nextId }
+        current = null
+        waiting.clear()
+        result = null
+        mind.removeCallbacks(tick)
+        overlay?.uncover()
+        overlay?.forgetPicture()
+        main.post { if (open) closeEars(); runCatching { wake.release() } }
+    }
+
+    // ================================================================ questions
+
+    private sealed class Ask(val title: String, val detail: String?) { val latch = CountDownLatch(1) }
+    private class Confirming(title: String, detail: String?, val total: Int) : Ask(title, detail) { var left = total; @Volatile var yes = true }
+    private class Choosing(title: String, val options: List<String>) : Ask(title, null) { var at = 0L; var from = 0; @Volatile var chosen: Int? = null }
+
+    private var ask: Ask? = null
+    /** The microphone was opened just to hear which one you mean. */
+    @Volatile private var askingAloud = false
+
+    private fun settle(q: Ask) {
+        if (ask !== q) return
+        ask = null
+        q.latch.countDown()
+        if (q is Choosing) main.post { if (askingAloud) closeEars() }
+        publish(); schedule()
+    }
+
+    private fun refuse(q: Ask) { if (q is Confirming) q.yes = false; settle(q) }
+
+    /** What a step is doing right now, when it takes a moment (runner's thread). */
+    fun progress(text: String) { mind.post {
+        val t = current ?: waiting.firstOrNull() ?: return@post
+        t.notes.values.firstOrNull { it.progress == Progress.RUNNING }?.let { it.doing = text; publish() }
+    } }
+
+    /** Shows what is about to happen; goes ahead by itself after [seconds] unless you stop it (runner's thread). */
     fun confirm(title: String, detail: String?, seconds: Int): Boolean {
-        if (seconds <= 0 || cancelFlag) return !cancelFlag
-        val latch = CountDownLatch(1)
-        confirmLatch = latch
-        confirmYes = true
-        main.post {
-            set(state.copy(stage = Stage.CONFIRM, title = title, detail = detail, countdown = seconds, countdownTotal = seconds, options = emptyList()))
-            app.haptics.tick()
-            val t = object : Runnable {
-                override fun run() {
-                    if (state.stage != Stage.CONFIRM) return
-                    val left = state.countdown - 1
-                    if (left <= 0) { answerConfirm(true); return }
-                    update { it.copy(countdown = left) }
-                    main.postDelayed(this, 1000)
-                }
-            }
-            ticker = t
-            main.postDelayed(t, 1000)
+        if (runner.cancelled) return false
+        if (seconds <= 0) return true
+        val q = Confirming(title, detail, seconds)
+        mind.post { ask = q; publish(); app.haptics.tick(); mind.removeCallbacks(countdown); mind.postDelayed(countdown, 1000) }
+        if (!q.latch.await(seconds + 5L, TimeUnit.SECONDS)) mind.post { settle(q) }
+        return q.yes && !runner.cancelled
+    }
+
+    private val countdown: Runnable = object : Runnable {
+        override fun run() {
+            val q = ask as? Confirming ?: return
+            if (--q.left <= 0) settle(q) else { publish(); mind.postDelayed(this, 1000) }
         }
-        latch.await(seconds + 60L, TimeUnit.SECONDS)
-        if (state.stage == Stage.CONFIRM) answerConfirm(false)
-        return confirmYes && !cancelFlag
     }
 
-    /** "Send now" (true) or Cancel (false). */
-    fun answerConfirm(yes: Boolean) {
-        val latch = confirmLatch ?: return
-        ticker?.let { main.removeCallbacks(it) }
-        confirmYes = yes
-        confirmLatch = null
-        set(state.copy(stage = Stage.WORKING, title = if (yes) state.title else "Cancelled", detail = null, countdown = 0))
-        latch.countDown()
-    }
+    /** "Do it now" (true) or "don't" (false). */
+    fun answerConfirm(yes: Boolean) { mind.post { (ask as? Confirming)?.let { it.yes = yes; settle(it) } } }
 
+    /** Asks which one you mean; tap it or say it (runner's thread). */
     fun choose(title: String, options: List<String>): Int? {
-        if (cancelFlag || options.isEmpty()) return null
-        val latch = CountDownLatch(1)
-        chooseLatch = latch
-        chosen = null
-        set(state.copy(stage = Stage.CHOOSE, title = title, detail = null, options = options.take(6)))
-        app.haptics.tick()
-        latch.await(20, TimeUnit.SECONDS)
-        if (state.stage == Stage.CHOOSE) set(state.copy(stage = Stage.WORKING, title = state.preview ?: "On it…", options = emptyList()))
-        chooseLatch = null
-        return chosen
-    }
-
-    fun answerChoice(i: Int?) {
-        val latch = chooseLatch ?: return
-        chosen = i
-        if (i == null) cancelFlag = true
-        set(state.copy(stage = Stage.WORKING, title = if (i == null) "Cancelled" else state.preview ?: "On it…", options = emptyList()))
-        latch.countDown()
-    }
-
-    fun cancelled(): Boolean = cancelFlag
-
-    fun sleep(ms: Long) {
-        var left = ms
-        while (left > 0 && !cancelFlag) {
-            val step = minOf(left, 40L)
-            try { Thread.sleep(step) } catch (_: InterruptedException) { return }
-            left -= step
+        if (runner.cancelled || options.isEmpty()) return null
+        val q = Choosing(title, options.take(6))
+        mind.post {
+            q.at = SystemClock.uptimeMillis()
+            q.from = Speech.words(words).size
+            ask = q
+            publish(); schedule()
+            app.haptics.tick()
+            if (current == null) main.post { if (!open) { askingAloud = true; openEars(useEarbuds(source), source); mind.post { q.from = 0; publish() } } }
         }
+        if (!q.latch.await(20, TimeUnit.SECONDS)) mind.post { settle(q) }
+        return q.chosen
     }
 
-    // ---------------------------------------------------------------- choices about listening
+    fun answerChoice(i: Int?) { mind.post { (ask as? Choosing)?.let { it.chosen = i; settle(it) } } }
 
-    /** Earbuds' microphone when the phone is in your pocket or locked (or always / never, as set). */
+    /** Whether the words since the question say which one. While they don't, they wait: they may be half a name. */
+    private fun answers(q: Choosing, text: String): Boolean {
+        val all = Speech.words(text)
+        if (all.size <= q.from) return current == null
+        val i = Choice.of(text.substring(all[q.from].start), q.options) ?: return true
+        current?.skipped?.add(q.from until all.size)
+        q.chosen = i.takeIf { it != Choice.NONE }
+        settle(q)
+        return true
+    }
+
+    // ================================================================ choices about listening
+
+    /** Earbuds' microphone when the phone is locked, dark or in your pocket (or always / never, as set). */
     private fun useEarbuds(src: Source): Boolean {
         val mode = app.prefs.earbudsMic
         if (mode == "never" || !headsetConnected()) return false
-        if (mode == "always") return true
-        if (src == Source.POCKET || src == Source.HEADSET) return true
-        val pm = app.sys<PowerManager>()
-        val km = app.sys<KeyguardManager>()
-        return !pm.isInteractive || km.isKeyguardLocked
+        if (mode == "always" || src == Source.HEADSET) return true
+        return !app.sys<PowerManager>().isInteractive || app.sys<KeyguardManager>().isKeyguardLocked
     }
 
     private fun headsetConnected(): Boolean = runCatching {
@@ -402,24 +668,41 @@ class Session(private val app: JarvisApp) : Ears.Listener {
         }
     }.getOrDefault(false)
 
-    /** Names the recogniser should expect: your contacts and apps (read off the main thread, kept a minute). */
-    @Volatile private var biasCache: List<String> = emptyList()
-    @Volatile private var biasAt = 0L
+    /** Names the recogniser should expect: your contacts and apps (read off the main thread, kept a few minutes). */
+    @Volatile private var names: List<String> = emptyList()
+    @Volatile private var namesAt = 0L
 
-    fun refreshBias(force: Boolean = false) {
-        val now = android.os.SystemClock.uptimeMillis()
-        if (!force && biasCache.isNotEmpty() && now - biasAt < 60_000) return
-        biasAt = now
-        Thread({ bias().takeIf { it.isNotEmpty() }?.let { biasCache = it } }, "jarvis-bias").start()
+    fun refreshNames(force: Boolean = false) {
+        val now = SystemClock.uptimeMillis()
+        if (!force && names.isNotEmpty() && now - namesAt < 300_000) return
+        namesAt = now
+        Thread({ runCatching {
+            val people = app.world.contacts().sortedByDescending { it.starred }.map { it.name }.take(80)
+            val apps = app.world.apps().map { it.label }.take(80)
+            (people + apps).filter { it.length in 2..40 }.distinct().take(150)
+        }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { names = it } }, "jarvis-names").start()
     }
 
-    private fun bias(): List<String> = runCatching {
-        val contacts = app.world.contacts().sortedByDescending { it.starred }.map { it.name }.take(80)
-        val apps = app.world.apps().map { it.label }.take(80)
-        (contacts + apps).filter { it.length in 2..40 }.distinct().take(150)
-    }.getOrDefault(emptyList())
-
     companion object {
+        /** Tag for how long Jarvis itself takes: act names and milliseconds, never your words. */
+        const val TIMING = "JarvisTiming"
+
+        /** While a key is held no pause ends listening. */
+        private const val HELD = 600_000L
+        private const val NOTHING_SAID = 7_000L
+        /** How long the last word may take to arrive after you stop. */
+        private const val LAST_WORDS = 800L
+        /** The silence behind a sentence the recogniser calls finished. */
+        private const val SENTENCE_GAP = 600L
+        private const val CHOICE_WAIT = 9_000L
+
+        /** The microphone or the whole phone is somebody else's after these. */
+        private val handsOver = setOf(Act.CALL, Act.CALL_SPEAKER, Act.VIDEO_CALL, Act.WA_CALL, Act.REDIAL, Act.CALL_BACK, Act.ANSWER, Act.VIDEO, Act.LOCK, Act.POWER_MENU)
+        private val plays = setOf(Act.PLAY, Act.RESUME, Act.NEXT_TRACK, Act.PREV_TRACK, Act.RESTART_TRACK)
+
+        /** Steps that work on whatever is under Jarvis's own screen (besides every tap, scroll and typed word). */
+        private val needsScreenUnder = setOf(Act.CLOSE_CURRENT, Act.BACK, Act.SCREENSHOT, Act.APP_INFO, Act.NEXT_ITEM, Act.PREV_ITEM, Act.ANYTHING, Act.LAST_APP, Act.SHARE, Act.BUTTON, Act.COMMENT)
+
         fun of(c: Context) = JarvisApp.get(c).session
     }
 }

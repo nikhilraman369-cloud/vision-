@@ -11,9 +11,14 @@ android {
         applicationId = "ai.nexus.app"
         minSdk = 28
         targetSdk = 35
-        versionCode = 62
-        versionName = "6.2.0"
+        versionCode = 70
+        versionName = "7.0.0"
+        // The language model's engine is native code: one kind of processor keeps the app small. CI's emulator asks for its own.
+        ndk { abiFilters += (findProperty("abi") as String? ?: "arm64-v8a") }
     }
+
+    // The model is mapped straight from the installed app, so it has to lie there uncompressed.
+    androidResources { noCompress += "onnx" }
 
     // Permanent signing key (from the NEXUS_SIGNING_KEY secret in CI), so each update installs over the last one.
     val nexusKey = System.getenv("NEXUS_KEYSTORE")?.let { file(it) }?.takeIf { it.exists() }
@@ -46,6 +51,8 @@ android {
     }
 
     packaging {
+        // Compressed inside the APK (a smaller download), unpacked when installed.
+        jniLibs { useLegacyPackaging = true }
         resources {
             excludes += setOf(
                 "META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/*.kotlin_module",
@@ -64,4 +71,6 @@ kotlin {
 dependencies {
     // Everything Jarvis understands and does lives in :core; the app is Android glue and the interface.
     implementation(project(":core"))
+    // Runs the language model on the phone.
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
 }

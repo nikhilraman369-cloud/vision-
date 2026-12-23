@@ -14,21 +14,22 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioManager
+import android.media.VolumeProvider
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
-import android.os.SystemClock
 import ai.nexus.app.JarvisApp
 import ai.nexus.app.R
-import ai.nexus.app.listen.ListenActivity
 import ai.nexus.app.listen.Source
 import ai.nexus.app.ui.MainActivity
 
 /**
- * Keeps Jarvis ready: a quiet notification with a Talk button, the microphone allowed even when you're in another
- * app, and the pocket shortcut (volume up, down, up with the screen off while music plays).
+ * Keeps Jarvis awake in the background, so listening starts at once, and makes holding Volume Up work with the screen off
+ * (phone in the pocket).
  */
 class JarvisService : Service() {
     private val main = Handler(Looper.getMainLooper())
@@ -39,8 +40,8 @@ class JarvisService : Service() {
         super.onCreate()
         running = true
         goForeground()
-        val f = IntentFilter(VOLUME_CHANGED)
-        runCatching { if (Build.VERSION.SDK_INT >= 33) registerReceiver(volume, f, Context.RECEIVER_EXPORTED) else registerReceiver(volume, f) }
+        runCatching { registerReceiver(screen, IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON) }) }
+        if (!sys<PowerManager>().isInteractive) watchKeys(true)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -50,25 +51,22 @@ class JarvisService : Service() {
 
     override fun onDestroy() {
         running = false
-        runCatching { unregisterReceiver(volume) }
+        runCatching { unregisterReceiver(screen) }
+        keys?.release(); keys = null
         super.onDestroy()
     }
 
     private fun goForeground() {
         val nm = sys<NotificationManager>()
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Jarvis ready", NotificationManager.IMPORTANCE_MIN).apply {
-            description = "Keeps the bubble and shortcuts working"; setShowBadge(false)
+            description = "Keeps the bubble and the buttons working"; setShowBadge(false)
         })
-        val talk = PendingIntent.getActivity(this, 1,
-            Intent(this, ListenActivity::class.java).setAction("ai.nexus.app.TALK").putExtra(ListenActivity.EXTRA_FROM, "notification").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val open = PendingIntent.getActivity(this, 2, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_jarvis)
             .setContentTitle("Jarvis is ready")
-            .setContentText("Tap the bubble, or press volume up + down together")
+            .setContentText("Tap the bubble, hold power, or hold Volume Up")
             .setContentIntent(open)
-            .addAction(Notification.Action.Builder(null, "Talk", talk).build())
             .setOngoing(true)
             .setShowWhen(false)
             .setCategory(Notification.CATEGORY_SERVICE)
@@ -86,47 +84,65 @@ class JarvisService : Service() {
         }
     }
 
-    // ---------------------------------------------------------------- pocket shortcut
+    // ---------------------------------------------------------------- Volume Up with the screen off
 
-    private val presses = ArrayDeque<Pair<Long, Int>>()
-    private var volumeBefore = -1
-    private var ignoreUntil = 0L
+    private val screen = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) = watchKeys(i.action == Intent.ACTION_SCREEN_OFF)
+    }
 
-    private val volume = object : BroadcastReceiver() {
-        override fun onReceive(c: Context, i: Intent) {
-            val app = JarvisApp.get(c)
-            if (!app.prefs.pocketCombo) return
-            if (i.getIntExtra(EXTRA_STREAM, -1) != AudioManager.STREAM_MUSIC) return
-            val now = SystemClock.uptimeMillis()
-            if (now < ignoreUntil) return
-            // Only with the screen off (phone in a pocket); with the screen on the volume-keys combo is used.
-            if (sys<PowerManager>().isInteractive) { presses.clear(); return }
-            val new = i.getIntExtra(EXTRA_VALUE, -1)
-            val old = i.getIntExtra(EXTRA_PREV, -1)
-            if (new < 0 || old < 0 || new == old) return
-            val dir = if (new > old) 1 else -1
-            while (presses.isNotEmpty() && now - presses.first().first > 1600) presses.removeFirst()
-            if (presses.isEmpty()) volumeBefore = old
-            presses.addLast(now to dir)
-            val dirs = presses.map { it.second }
-            if (dirs.size >= 3 && dirs.takeLast(3).let { it[0] != it[1] && it[1] != it[2] }) {
-                presses.clear()
-                ignoreUntil = now + 1200
-                val audio = sys<AudioManager>()
-                if (volumeBefore >= 0) runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, volumeBefore, 0) }
-                main.post { app.session.toggle(Source.POCKET) }
-            }
+    private var keys: MediaSession? = null
+    private var pressed = 0
+    private var talking = false
+    private val startTalking = Runnable { talking = true; JarvisApp.get(this).session.press(Source.VOLUME) }
+
+    /**
+     * With the screen off Android gives the volume keys only to a player that sounds somewhere else (a cast, say). So
+     * while the screen is off Jarvis stands in as one, hears every press and release, and turns your music up and down
+     * itself when the press is short.
+     */
+    private fun watchKeys(on: Boolean) {
+        val app = JarvisApp.get(this)
+        if (!on || !app.prefs.holdVolume) {
+            keys?.isActive = false
+            if (!talking) { main.removeCallbacks(startTalking); pressed = 0 }
+            return
         }
+        val s = keys ?: runCatching {
+            MediaSession(this, "jarvis-keys").apply {
+                setCallback(object : MediaSession.Callback() {}, main)
+                setPlaybackToRemote(object : VolumeProvider(VOLUME_CONTROL_RELATIVE, 2, 1) {
+                    override fun onAdjustVolume(direction: Int) = key(direction)
+                })
+            }
+        }.getOrNull() ?: return
+        keys = s
+        s.setPlaybackState(PlaybackState.Builder().setState(PlaybackState.STATE_PLAYING, 0, 1f).build())
+        s.isActive = true
+    }
+
+    /** +1 or -1 while a key goes down (again and again while it is held), 0 when it comes up. */
+    private fun key(direction: Int) {
+        val audio = sys<AudioManager>()
+        if (direction == 0) {
+            main.removeCallbacks(startTalking)
+            if (talking) { talking = false; JarvisApp.get(this).session.release() }
+            else if (pressed > 0) runCatching { audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, 0) }
+            pressed = 0
+            return
+        }
+        if (direction < 0) { pressed = -1; runCatching { audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, 0) }; return }
+        if (pressed > 0) return
+        pressed = 1
+        if (audio.mode != AudioManager.MODE_NORMAL) return
+        // The phone may be about to fall asleep again.
+        runCatching { sys<PowerManager>().newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jarvis:key").acquire(3_000) }
+        main.postDelayed(startTalking, JarvisAccessibility.HOLD_MS)
     }
 
     companion object {
         private const val CHANNEL = "ready"
         private const val ID = 7
         private const val STOP = "ai.nexus.app.STOP_READY"
-        private const val VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
-        private const val EXTRA_STREAM = "android.media.EXTRA_VOLUME_STREAM_TYPE"
-        private const val EXTRA_VALUE = "android.media.EXTRA_VOLUME_STREAM_VALUE"
-        private const val EXTRA_PREV = "android.media.EXTRA_PREV_VOLUME_STREAM_VALUE"
         @Volatile var running = false; private set
 
         /** Starts (or stops) the ready service to match the setting. Quietly does nothing when Android refuses. */

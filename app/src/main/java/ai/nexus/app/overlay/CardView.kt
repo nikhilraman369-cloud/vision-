@@ -20,56 +20,47 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.animation.DecelerateInterpolator
-import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import ai.nexus.app.listen.Session
 import ai.nexus.app.listen.SessionState
-import ai.nexus.app.listen.Source
 import ai.nexus.app.listen.Stage
 import ai.nexus.app.ui.AuroraPalette
 import ai.nexus.app.ui.Glyph
+import ai.nexus.app.ui.StepsView
 import ai.nexus.app.ui.Theme
 import ai.nexus.app.ui.Theme.chip
 import ai.nexus.app.ui.Theme.dp
 import ai.nexus.app.ui.Theme.gone
-import ai.nexus.app.ui.Theme.label
 import ai.nexus.app.ui.Theme.text
-import ai.nexus.core.command.Cat
+import ai.nexus.app.ui.litWords
 import kotlin.math.PI
 import kotlin.math.sin
 
 /**
- * The island under the status bar: black glass with a rim of moving aurora light. While you speak it shows your words,
- * a voice ribbon, and what Jarvis is about to do; while it works, the plan and each step; then the result, with Undo and
- * a couple of natural next steps.
+ * The island under the status bar: black glass with a rim of moving aurora light. It shows your words as you say them,
+ * each step lighting up as it runs, and what came of it. Tap it when you're done talking; the cross stops everything.
  */
 class CardView(ctx: Context, private val session: Session) : FrameLayout(ctx) {
     private val palette = AuroraPalette()
     private val dot = StatusDot(ctx, palette)
-    private val label = ctx.label()
-    private val tag = ctx.text(11f, Theme.TEXT_FAINT, Theme.bold).apply { letterSpacing = 0.06f }
-    private val title = ctx.text(17.5f, Theme.TEXT, Theme.bold).apply { maxLines = 4; ellipsize = TextUtils.TruncateAt.END }
-    private val ribbon = Ribbon(ctx, palette)
-    private val previewIcon = Glyph(ctx, "spark", Theme.ACCENT)
-    private val previewText = ctx.text(14f, Theme.ACCENT, Theme.bold).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
-    private val preview = LinearLayout(ctx).apply {
-        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-        background = Theme.rounded(Theme.withAlpha(Theme.ACCENT, 26), ctx.dp(14).toFloat(), ctx.dp(1), Theme.withAlpha(Theme.ACCENT, 60))
-        setPadding(ctx.dp(10), ctx.dp(8), ctx.dp(12), ctx.dp(8))
-        addView(previewIcon, LinearLayout.LayoutParams(ctx.dp(18), ctx.dp(18)).apply { marginEnd = ctx.dp(8) })
-        addView(previewText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+    private val words = ctx.text(17f, Theme.TEXT, Theme.bold)
+    private val stop = Glyph(ctx, "close", Theme.TEXT_DIM).apply {
+        val pad = ctx.dp(8); setPadding(pad, pad, pad, pad)
+        contentDescription = "Stop"
+        setOnClickListener { session.cancel() }
     }
-    private val detail = ctx.text(13.5f, Theme.TEXT_DIM).apply { maxLines = 4; ellipsize = TextUtils.TruncateAt.END }
-    private val heard = ctx.text(13f, Theme.TEXT_FAINT).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
-    private val chips = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END or Gravity.CENTER_VERTICAL }
+    private val steps = StepsView(ctx)
+    private val title = ctx.text(16.5f, Theme.TEXT, Theme.bold).apply { maxLines = 5; ellipsize = TextUtils.TruncateAt.END }
+    private val detail = ctx.text(14f, Theme.TEXT_DIM).apply { maxLines = 8; ellipsize = TextUtils.TruncateAt.END }
     private val options = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+    private val chips = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END or Gravity.CENTER_VERTICAL }
+    private val ribbon = Ribbon(ctx, palette)
     private val timer = Timer(ctx)
-    private val shimmer = Shimmer(ctx, palette)
     private var shown: SessionState? = null
 
-    private val radius = ctx.dp(28).toFloat()
+    private val radius = ctx.dp(26).toFloat()
     private val rimWidth = ctx.dp(1.4f).toFloat()
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = rimWidth }
@@ -80,37 +71,27 @@ class CardView(ctx: Context, private val session: Session) : FrameLayout(ctx) {
 
     init {
         setWillNotDraw(false)
-        val col = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(ctx.dp(18), ctx.dp(14), ctx.dp(18), ctx.dp(15))
-        }
+        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.dp(16), ctx.dp(8), ctx.dp(8), ctx.dp(12)) }
         val top = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        top.addView(dot, LinearLayout.LayoutParams(ctx.dp(18), ctx.dp(18)).apply { marginEnd = ctx.dp(8) })
-        top.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        top.addView(tag)
+        top.addView(dot, LinearLayout.LayoutParams(ctx.dp(18), ctx.dp(18)).apply { marginEnd = ctx.dp(10) })
+        top.addView(words, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { topMargin = ctx.dp(6); bottomMargin = ctx.dp(6) })
+        top.addView(stop, LinearLayout.LayoutParams(ctx.dp(38), ctx.dp(38)))
         col.addView(top)
-        col.addView(title, Theme.lp(t = ctx.dp(9)))
-        col.addView(ribbon, Theme.lp(h = ctx.dp(30), t = ctx.dp(8)))
-        col.addView(preview, Theme.lp(t = ctx.dp(10)))
-        col.addView(detail, Theme.lp(t = ctx.dp(6)))
-        col.addView(heard, Theme.lp(t = ctx.dp(7)))
-        col.addView(options, Theme.lp(t = ctx.dp(10)))
-        col.addView(chips, Theme.lp(t = ctx.dp(12)))
+        fun row(v: View, t: Int) = col.addView(v, Theme.lp(t = ctx.dp(t), r = ctx.dp(8)))
+        row(steps, 2)
+        row(title, 6)
+        row(detail, 5)
+        row(options, 10)
+        row(chips, 10)
+        col.addView(ribbon, Theme.lp(h = ctx.dp(22), t = ctx.dp(4), r = ctx.dp(8)))
         addView(col)
         addView(timer, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(3), Gravity.BOTTOM).apply { setMargins(ctx.dp(22), 0, ctx.dp(22), ctx.dp(2)) })
-        addView(shimmer, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(2), Gravity.BOTTOM).apply { setMargins(ctx.dp(30), 0, ctx.dp(30), ctx.dp(1)) })
         elevation = ctx.dp(16).toFloat()
         outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) = outline.setRoundRect(0, 0, view.width, view.height, radius)
         }
         clipToOutline = true
-        setOnClickListener {
-            when (session.state.stage) {
-                Stage.LISTENING -> session.toggle(Source.BUBBLE)
-                Stage.RESULT -> session.dismiss()
-                else -> {}
-            }
-        }
+        setOnClickListener { if (session.state.stage == Stage.RESULT) session.dismiss() else if (session.state.listening) session.toggle(session.source) }
     }
 
     fun level(v: Float) = ribbon.level(v)
@@ -122,7 +103,7 @@ class CardView(ctx: Context, private val session: Session) : FrameLayout(ctx) {
         animate().cancel()
         pivotX = width / 2f; pivotY = 0f
         alpha = 0f; scaleX = 0.9f; scaleY = 0.9f; translationY = -context.dp(12).toFloat()
-        animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f).setDuration(340).setInterpolator(OvershootInterpolator(1.15f)).start()
+        animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f).setDuration(200).setInterpolator(DecelerateInterpolator()).start()
     }
 
     /** Lifts away; [then] runs once it is gone. */
@@ -138,96 +119,41 @@ class CardView(ctx: Context, private val session: Session) : FrameLayout(ctx) {
     fun render(s: SessionState) {
         val prev = shown
         shown = s
-        val col = when (s.stage) {
-            Stage.RESULT -> if (s.ok) Theme.GOOD else Theme.BAD
-            Stage.CONFIRM, Stage.CHOOSE -> Theme.WARN
-            else -> Theme.ACCENT
-        }
         dot.stage = s.stage; dot.ok = s.ok
-        label.setTextColor(if (s.stage == Stage.RESULT || s.stage == Stage.CONFIRM || s.stage == Stage.CHOOSE) col else Theme.TEXT_DIM)
-        label.text = when (s.stage) {
-            Stage.LISTENING -> if (s.earbuds) "Listening · earbuds" else "Listening"
-            Stage.WORKING -> "Working"
-            Stage.CONFIRM -> "Going ahead in ${s.countdown}"
-            Stage.CHOOSE -> "Which one?"
-            Stage.RESULT -> if (s.ok) (if (s.answer) "Answer" else "Done") else "Couldn't do it"
-            Stage.IDLE -> ""
+        val asking = s.stage == Stage.CONFIRM || s.stage == Stage.CHOOSE
+        if (s.heard.isNotBlank()) { words.text = litWords(s); words.setTextColor(Theme.TEXT) }
+        else { words.text = if (s.stage == Stage.RESULT) s.title else if (s.earbuds) "Listening through your earbuds" else "Listening"; words.setTextColor(if (s.stage == Stage.RESULT) Theme.TEXT else Theme.TEXT_DIM) }
+        steps.show(s.steps)
+        // A question, or a result the steps don't already tell.
+        val told = s.steps.any { it.note != null }
+        title.text = when {
+            asking -> s.title
+            s.stage == Stage.RESULT && s.heard.isNotBlank() && !told && (!s.ok || s.answer || s.steps.isEmpty()) -> s.title
+            else -> null
         }
-        tag.text = if (s.stage == Stage.WORKING && s.background) "IN THE BACKGROUND" else null
-        tag.gone(tag.text.isNullOrBlank())
-        ribbon.gone(s.stage != Stage.LISTENING)
-        shimmer.gone(s.stage != Stage.WORKING)
-
-        when (s.stage) {
-            Stage.LISTENING -> {
-                val words = s.heard.isNotBlank()
-                title.text = if (words) s.heard else "Speak now"
-                title.setTextColor(if (words) Theme.TEXT else Theme.TEXT_DIM)
-                detail.text = if (words) null else if (s.handsFree) "Say it, then pause." else "Tap the bubble again when you're done."
-                heard.text = null
-            }
-            Stage.WORKING -> {
-                title.text = s.title; title.setTextColor(Theme.TEXT)
-                detail.text = s.detail
-                heard.text = if (s.heard.isNotBlank()) "“${s.heard}”" else null
-            }
-            else -> {
-                title.text = s.title; title.setTextColor(Theme.TEXT)
-                detail.text = s.detail
-                heard.text = if (s.heard.isNotBlank() && s.stage == Stage.RESULT) "“${s.heard}”" else null
-            }
-        }
+        title.setTextColor(if (s.stage == Stage.RESULT && !s.ok) Theme.BAD else Theme.TEXT)
+        title.gone(title.text.isNullOrBlank())
+        detail.text = if (asking || s.stage == Stage.RESULT && (!told || !s.answer)) s.detail else null
         detail.gone(detail.text.isNullOrBlank())
-        heard.gone(heard.text.isNullOrBlank())
+        stop.gone(s.stage == Stage.RESULT)
+        ribbon.gone(!s.listening)
 
-        // What Jarvis will do, read live from your words.
-        val line = if (s.stage == Stage.LISTENING) s.preview else null
-        if (line != null) {
-            if (previewText.text?.toString() != line) {
-                previewText.text = line
-                preview.alpha = 0.35f; preview.translationY = context.dp(3).toFloat()
-                preview.animate().alpha(1f).translationY(0f).setDuration(170).start()
-            }
-            previewIcon.kind = glyphFor(s.cat)
-            previewIcon.invalidate()
-        }
-        preview.gone(line == null)
-
-        // A new stage arrives with a soft rise.
-        if (prev != null && prev.stage != s.stage) {
-            title.alpha = 0.3f; title.translationY = context.dp(5).toFloat()
-            title.animate().alpha(1f).translationY(0f).setDuration(200).setInterpolator(DecelerateInterpolator()).start()
-        }
-
-        // Choices.
         if (prev?.options != s.options || prev.stage != s.stage) {
             options.removeAllViews()
             if (s.stage == Stage.CHOOSE) s.options.forEachIndexed { i, o ->
-                options.addView(context.chip(o, color = Theme.TEXT) { session.answerChoice(i) }.apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL },
-                    Theme.lp(b = context.dp(6)))
+                options.addView(context.chip(o, color = Theme.TEXT) { session.answerChoice(i) }.apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }, Theme.lp(b = context.dp(6)))
             }
         }
         options.gone(s.stage != Stage.CHOOSE)
 
-        // Buttons, and after a result a couple of natural next steps.
-        if (prev?.stage != s.stage || prev.canUndo != s.canUndo || prev.followUps != s.followUps) {
+        if (prev?.stage != s.stage || prev.canUndo != s.canUndo) {
             chips.removeAllViews()
             fun add(v: TextView) = chips.addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = context.dp(8) })
             when (s.stage) {
-                Stage.LISTENING -> { add(context.chip("Cancel", color = Theme.TEXT_DIM) { session.cancel() }); add(context.chip("Done", filled = true) { session.toggle(Source.BUBBLE) }) }
-                Stage.WORKING -> add(context.chip("Stop", color = Theme.TEXT_DIM) { session.cancel() })
-                Stage.CONFIRM -> { add(context.chip("Cancel", color = Theme.BAD) { session.answerConfirm(false) }); add(context.chip("Do it now", filled = true, color = Theme.WARN) { session.answerConfirm(true) }) }
-                Stage.CHOOSE -> add(context.chip("Cancel", color = Theme.TEXT_DIM) { session.answerChoice(null) })
-                Stage.RESULT -> {
-                    s.followUps.forEach { f -> add(context.chip(f.replaceFirstChar { it.uppercaseChar() }, color = Theme.TEXT) { session.runText(f, Source.BUBBLE) }) }
-                    if (s.canUndo) add(context.chip("Undo", color = Theme.ACCENT) { session.undo() })
-                }
-                Stage.IDLE -> {}
-            }
-            // Next steps fade in one after another.
-            if (s.stage == Stage.RESULT) for (i in 0 until chips.childCount) chips.getChildAt(i).apply {
-                alpha = 0f; translationY = context.dp(6).toFloat()
-                animate().alpha(1f).translationY(0f).setStartDelay(120L + 70L * i).setDuration(220).start()
+                Stage.CONFIRM -> { add(context.chip("No", color = Theme.BAD) { session.answerConfirm(false) }); add(context.chip("Do it now", filled = true, color = Theme.WARN) { session.answerConfirm(true) }) }
+                Stage.CHOOSE -> add(context.chip("None of these", color = Theme.TEXT_DIM) { session.answerChoice(null) })
+                Stage.RESULT -> if (s.canUndo) add(context.chip("Undo", color = Theme.ACCENT) { session.undo() })
+                else -> {}
             }
         }
         chips.gone(chips.childCount == 0)
@@ -237,12 +163,6 @@ class CardView(ctx: Context, private val session: Session) : FrameLayout(ctx) {
             timer.set((s.countdown - 1f) / s.countdownTotal)
         }
         invalidate()
-    }
-
-    private fun glyphFor(c: Cat?): String = when (c) {
-        Cat.APPS -> "grid"; Cat.SCREEN -> "cursor"; Cat.CALLS -> "phone"; Cat.MESSAGES -> "chat"; Cat.MEDIA -> "music"
-        Cat.CAMERA -> "camera"; Cat.SETTINGS -> "toggle"; Cat.CLOCK -> "alarm"; Cat.MAPS -> "pin"; Cat.WEB -> "search"
-        Cat.TOOLS -> "note"; Cat.INFO -> "info"; Cat.META, null -> "spark"
     }
 
     // ---------------------------------------------------------------- the glass and its rim of light
@@ -345,20 +265,7 @@ class CardView(ctx: Context, private val session: Session) : FrameLayout(ctx) {
         }
     }
 
-    /** A sliver of light sliding along the bottom edge while Jarvis works. */
-    private class Shimmer(ctx: Context, private val palette: AuroraPalette) : View(ctx) {
-        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        override fun onDraw(c: Canvas) {
-            val w = width.toFloat()
-            val t = (SystemClock.uptimeMillis() % 1300) / 1300f
-            val x = -w * 0.4f + w * 1.8f * t
-            p.shader = LinearGradient(x - w * 0.35f, 0f, x + w * 0.35f, 0f, intArrayOf(0, palette.color(1, 230), palette.color(2, 255), palette.color(0, 230), 0), null, Shader.TileMode.CLAMP)
-            c.drawRoundRect(0f, 0f, w, height.toFloat(), height / 2f, height / 2f, p)
-            if (visibility == VISIBLE) postInvalidateOnAnimation()
-        }
-    }
-
-    /** The countdown line before a message or call goes out. */
+    /** The countdown line before something that can't be taken back. */
     private class Timer(ctx: Context) : View(ctx) {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Theme.WARN }
         private var from = 1f

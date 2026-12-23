@@ -50,14 +50,23 @@ object Setup {
         if (Build.VERSION.SDK_INT >= 31) add(Manifest.permission.BLUETOOTH_CONNECT)
     }.toTypedArray()
 
+    /** Holding the power button starts whichever app is the phone's digital assistant. */
+    val power = SetupItem("Power button", "Make Jarvis your digital assistant: Default digital assistant app → Jarvis. " +
+        "If holding power still shows the power menu, set Settings → Shortcuts & accessibility → Power button to the digital assistant.", true,
+        { assistant(it) },
+        { open(it, Intent(Settings.ACTION_VOICE_INPUT_SETTINGS), Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) }, "Set up", glyph = "power")
+
+    fun assistant(c: android.content.Context): Boolean = Build.VERSION.SDK_INT >= 29 && runCatching { c.sys<RoleManager>().isRoleHeld(RoleManager.ROLE_ASSISTANT) }.getOrDefault(false)
+
     val items: List<SetupItem> = buildList {
-        add(SetupItem("Microphone", "So Jarvis can hear you between your two taps. It never listens on its own.", true,
+        add(SetupItem("Microphone", "So Jarvis can hear you after you tap or hold a button. It never listens on its own.", true,
             { granted(it, Manifest.permission.RECORD_AUDIO) },
             { it.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST) }, glyph = "mic"))
         add(SetupItem("Phone control", "Lets Jarvis see the screen and tap, type and swipe for you. Turn on \"Jarvis phone control\". " +
             "If it's greyed out: App info → ⋮ → Allow restricted settings, then try again.", true,
             { JarvisAccessibility.enabled(it) },
             { open(it, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }, "Turn on", glyph = "cursor"))
+        add(power)
         add(SetupItem("Calls, contacts and SMS", "Call and text people by name, answer and end calls.", true,
             { granted(it, *people) },
             { it.requestPermissions(people, REQUEST) }, glyph = "phone"))
@@ -69,10 +78,10 @@ object Setup {
                     Intent("android.settings.NOTIFICATION_LISTENER_DETAIL_SETTINGS").putExtra("android.provider.extra.NOTIFICATION_LISTENER_COMPONENT_NAME", c),
                     Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
             }, "Turn on", glyph = "bell"))
-        if (Build.VERSION.SDK_INT >= 33) add(SetupItem("Notifications", "For reminders you set and the Talk button.", false,
+        if (Build.VERSION.SDK_INT >= 33) add(SetupItem("Notifications", "For the reminders you set.", false,
             { granted(it, Manifest.permission.POST_NOTIFICATIONS) },
             { it.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST) }, glyph = "chat"))
-        add(SetupItem("Stay ready", "Keeps the bubble and shortcuts alive in the background. On vivo/iQOO also allow " +
+        add(SetupItem("Stay ready", "Keeps the bubble and the buttons alive in the background. On vivo/iQOO also allow " +
             "\"High background power consumption\" for Jarvis in Battery settings.", false,
             { it.sys<PowerManager>().isIgnoringBatteryOptimizations(it.packageName) },
             { a -> open(a, Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkgUri(a)), Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }, glyph = "bolt"))
@@ -98,11 +107,10 @@ object Setup {
 
     private fun fixEarbuds(a: Activity) {
         val handler = earbudsHandler(a)
-        val assistant = Build.VERSION.SDK_INT >= 29 && runCatching { a.sys<RoleManager>().isRoleHeld(RoleManager.ROLE_ASSISTANT) }.getOrDefault(false)
         when {
             handler == a.packageName -> {}
             // First make Jarvis the digital assistant (the power-button / gesture assistant too).
-            Build.VERSION.SDK_INT >= 29 && !assistant -> open(a, Intent(Settings.ACTION_VOICE_INPUT_SETTINGS), Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+            Build.VERSION.SDK_INT >= 29 && !assistant(a) -> open(a, Intent(Settings.ACTION_VOICE_INPUT_SETTINGS), Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
             // Android will ask which app: ask now, so "Jarvis → Always" can be picked once.
             handler == null || handler == "android" -> open(a, Intent(Intent.ACTION_VOICE_COMMAND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             // Another app has it: its "Open by default" page has Clear defaults.

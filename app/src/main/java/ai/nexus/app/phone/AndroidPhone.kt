@@ -38,6 +38,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.CalendarContract
 import android.provider.CallLog
 import android.provider.ContactsContract
@@ -100,6 +101,8 @@ class AndroidPhone(private val app: JarvisApp) : Phone {
     // ================================================================ what is going on
 
     override fun now(): LocalDateTime = LocalDateTime.now()
+    override fun clock(): Long = SystemClock.uptimeMillis()
+    override fun awaitChange(ms: Long): Boolean = a11y?.awaitChange(ms) ?: run { if (ms > 0) sleep(ms); false }
     override fun screen(): ScreenSnapshot? = a11y?.snapshot()
     override fun foreground(): String? = a11y?.foreground()
     override fun previousApp(): String? = a11y?.previousApp()
@@ -195,14 +198,19 @@ class AndroidPhone(private val app: JarvisApp) : Phone {
 
     override fun start(spec: IntentSpec): Boolean {
         val i = intent(spec) ?: return false
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        if (!spec.unseen) app.session.leaving()
         return try { ctx.startActivity(i); true } catch (e: Exception) { false }
     }
 
+    /** Straight to the app's first screen, like tapping its icon, without the opening animation. */
     override fun openApp(pkg: String): Boolean {
-        val i = pm.getLaunchIntentForPackage(pkg) ?: pm.getLeanbackLaunchIntentForPackage(pkg) ?: return false
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-        return try { ctx.startActivity(i); true } catch (e: Exception) { false }
+        val known = app.world.launcher(pkg)
+        val i = if (known != null) Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(known)
+            else pm.getLaunchIntentForPackage(pkg) ?: pm.getLeanbackLaunchIntentForPackage(pkg) ?: return false
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        app.session.leaving()
+        return try { ctx.startActivity(i); true } catch (e: Exception) { if (known != null) app.world.invalidateApps(); false }
     }
 
     /** IntentSpec → Intent. */
@@ -315,11 +323,12 @@ class AndroidPhone(private val app: JarvisApp) : Phone {
 
     override fun micMute(mute: Boolean): Boolean = runCatching { audio.isMicrophoneMute = mute; audio.isMicrophoneMute == mute }.getOrDefault(false)
 
-    override fun lastCallNumber(incoming: Boolean): String? {
+    override fun lastCallNumber(incoming: Boolean, within: Long): String? {
         if (!granted(Manifest.permission.READ_CALL_LOG)) return null
         val types = if (incoming) "${CallLog.Calls.INCOMING_TYPE},${CallLog.Calls.MISSED_TYPE},${CallLog.Calls.REJECTED_TYPE}" else "${CallLog.Calls.OUTGOING_TYPE}"
         return runCatching {
-            ctx.contentResolver.query(CallLog.Calls.CONTENT_URI, arrayOf(CallLog.Calls.NUMBER), "${CallLog.Calls.TYPE} IN ($types)", null, "${CallLog.Calls.DATE} DESC")?.use { c ->
+            ctx.contentResolver.query(CallLog.Calls.CONTENT_URI, arrayOf(CallLog.Calls.NUMBER), 
+                "${CallLog.Calls.TYPE} IN ($types) AND ${CallLog.Calls.DATE} > ?", arrayOf((if (within == Long.MAX_VALUE) 0L else System.currentTimeMillis() - within).toString()), "${CallLog.Calls.DATE} DESC")?.use { c ->
                 if (c.moveToFirst()) c.getString(0)?.takeIf { it.isNotBlank() } else null
             }
         }.getOrNull()
@@ -349,6 +358,7 @@ class AndroidPhone(private val app: JarvisApp) : Phone {
         val pkg = if (installed(Intents.WHATSAPP)) Intents.WHATSAPP else Intents.WHATSAPP_BUSINESS
         val i = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.withAppendedPath(ContactsContract.Data.CONTENT_URI, id.toString()), mime).setPackage(pkg)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        app.session.leaving()
         return try { ctx.startActivity(i); true } catch (e: Exception) {
             try { ctx.startActivity(i.setPackage(null)); true } catch (e2: Exception) { false }
         }
@@ -371,28 +381,28 @@ class AndroidPhone(private val app: JarvisApp) : Phone {
 
     // ================================================================ messages
 
+    /** Hands the text to the network and moves on; if the network refuses it later, you hear about it then. */
     override fun sendSms(number: String, text: String): Boolean {
         if (!granted(Manifest.permission.SEND_SMS)) return false
         return runCatching {
             val sms: SmsManager = smsManager()
             val parts = sms.divideMessage(text)
             val action = "ai.nexus.app.SMS_SENT.${System.nanoTime()}"
-            val latch = CountDownLatch(parts.size)
-            var failed = false
+            var left = parts.size
+            var told = false
             val r = object : BroadcastReceiver() {
-                override fun onReceive(c: Context, i: Intent) { if (resultCode != android.app.Activity.RESULT_OK) failed = true; latch.countDown() }
+                override fun onReceive(c: Context, i: Intent) {
+                    if (resultCode != android.app.Activity.RESULT_OK && !told) { told = true; app.session.tell("The text to $number wasn't sent", "Check your signal or balance.") }
+                    if (--left == 0) runCatching { ctx.unregisterReceiver(this) }
+                }
             }
             val filter = IntentFilter(action)
             if (Build.VERSION.SDK_INT >= 33) ctx.registerReceiver(r, filter, Context.RECEIVER_NOT_EXPORTED) else ctx.registerReceiver(r, filter)
-            try {
-                val sent = ArrayList(parts.indices.map { k ->
-                    PendingIntent.getBroadcast(ctx, k, Intent(action).setPackage(ctx.packageName), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_ONE_SHOT)
-                })
-                sms.sendMultipartTextMessage(number, null, parts, sent, null)
-                // Wait for the network's answer; no answer in time still counts as sent (it is queued).
-                latch.await(8, TimeUnit.SECONDS)
-                !failed
-            } finally { runCatching { ctx.unregisterReceiver(r) } }
+            val sent = ArrayList(parts.indices.map { k ->
+                PendingIntent.getBroadcast(ctx, k, Intent(action).setPackage(ctx.packageName), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_ONE_SHOT)
+            })
+            sms.sendMultipartTextMessage(number, null, parts, sent, null)
+            true
         }.getOrDefault(false)
     }
 
@@ -411,7 +421,7 @@ class AndroidPhone(private val app: JarvisApp) : Phone {
 
     override fun reply(notice: Notice, text: String): Boolean = Notices.reply(ctx, notice.key, text)
     override fun clearNotifications(): Boolean = Notices.clearAll()
-    override fun openNotice(notice: Notice): Boolean = Notices.open(ctx, notice.key)
+    override fun openNotice(notice: Notice): Boolean { app.session.leaving(); return Notices.open(ctx, notice.key) }
     override fun noticeAction(notice: Notice, labels: List<String>): Boolean = Notices.press(notice.key, labels)
 
     // ================================================================ media and sound
@@ -477,7 +487,7 @@ class AndroidPhone(private val app: JarvisApp) : Phone {
             }.getOrNull()
             if (browser == null) latch.countDown()
         }
-        latch.await(2500, TimeUnit.MILLISECONDS)
+        latch.await(1200, TimeUnit.MILLISECONDS)
         val c = controller
         val ok = c != null && runCatching { c.transportControls.playFromSearch(query, Bundle()); true }.getOrDefault(false)
         main.postDelayed({ runCatching { browser?.disconnect() } }, 4000)
@@ -527,7 +537,19 @@ class AndroidPhone(private val app: JarvisApp) : Phone {
         ringer() == mode
     }.getOrDefault(false)
 
-    override fun youtubeVideoId(query: String): String? = YouTube.videoId(query)
+    private val videos = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.Future<String?>>()
+    private val finder = java.util.concurrent.Executors.newCachedThreadPool { r -> Thread(r, "jarvis-video") }
+
+    /** Looks a video up while its name is still being said, so it is known by the time you've finished. */
+    override fun findVideo(query: String) { lookUp(query) }
+
+    private fun lookUp(query: String): java.util.concurrent.Future<String?> {
+        val key = query.trim().lowercase()
+        if (videos.size > 60) videos.clear()
+        return videos.getOrPut(key) { finder.submit(java.util.concurrent.Callable { YouTube.videoId(key) }) }
+    }
+
+    override fun youtubeVideoId(query: String): String? = runCatching { lookUp(query).get(4, TimeUnit.SECONDS) }.getOrNull().also { if (it == null) videos.remove(query.trim().lowercase()) }
 
     // ================================================================ settings
 
@@ -780,6 +802,17 @@ class AndroidPhone(private val app: JarvisApp) : Phone {
     override fun progress(text: String) = app.session.progress(text)
     override fun confirm(title: String, detail: String?, seconds: Int): Boolean = app.session.confirm(title, detail, seconds)
     override fun choose(title: String, options: List<String>): Int? = app.session.choose(title, options)
-    override fun cancelled(): Boolean = app.session.cancelled()
-    override fun sleep(ms: Long) = app.session.sleep(ms)
+    override fun cancelled(): Boolean = app.runner.cancelled
+
+    override fun sleep(ms: Long) {
+        val end = SystemClock.uptimeMillis() + ms
+        while (!cancelled()) {
+            val left = end - SystemClock.uptimeMillis()
+            if (left <= 0) return
+            try { Thread.sleep(minOf(left, 40L)) } catch (_: InterruptedException) { return }
+        }
+    }
+
+    /** Reads which app opens with which screen, so the first "open …" is as quick as the next. */
+    fun learnApps() { app.world.apps(); runCatching { canStart(Intents.view("https://www.google.com")) } }
 }

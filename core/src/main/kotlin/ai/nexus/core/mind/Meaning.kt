@@ -479,9 +479,14 @@ class Meaning(private val world: World, val directory: Directory) {
         return out
     }
 
-    private fun Ctx.level(act: Act, op: String): Step {
+    private fun Ctx.level(act: Act, said: String): Step {
+        // "Increase the volume to 80" sets it; "… by 20" adds to it.
+        val to = p.slot("NUM")?.let { n -> n.from > p.from && r.words[n.from - 1].w == "to" || r.words[n.from].w == "to" } == true
+        val op = if (to && said in setOf("up", "down")) "set" else said
         set("op", op)
-        val ws = words("NUM")
+        var ws = words("NUM").filter { it != "to" && it != "by" }
+        // "… by 20 | percent": the number belongs to it.
+        p.slot("NUM")?.takeIf { it.from > p.from && ws.isNotEmpty() && percent(ws) == null }?.let { n -> ws = listOf(r.words[n.from - 1].w) + ws }
         val pct = percent(ws)
         if (pct != null) put("pct", Value(Kind.PERCENT, raw("NUM")!!, ws, 1.0, num = pct))
         else if (ws.isNotEmpty()) count("n")
@@ -520,7 +525,7 @@ class Meaning(private val world: World, val directory: Directory) {
 
     private fun Ctx.page(): Step {
         val ws = names(words("OPT")).filter { it !in setOf("settings", "setting", "page", "options", "option", "menu") || it == "options" && low.contains(" developer ") }
-        val key = Vocab.lookup(Kind.PAGE, ws) ?: Vocab.lookup(Kind.PAGE, words("OPT")) ?: Vocab.lookup(Kind.SETTING, ws)?.let { ai.nexus.core.exec.settingPage(it) }
+        val key = (if (said("update", "updates")) "update" else null) ?: Vocab.lookup(Kind.PAGE, ws) ?: Vocab.lookup(Kind.PAGE, words("OPT")) ?: Vocab.lookup(Kind.SETTING, ws)?.let { ai.nexus.core.exec.settingPage(it) }
         if (key != null) { set("page", key); return done(Act.SETTINGS_PAGE, Haste.WORD) }
         if (ws.isEmpty()) { set("page", "system"); return done(Act.SETTINGS_PAGE, Haste.WORD) }
         exact = false

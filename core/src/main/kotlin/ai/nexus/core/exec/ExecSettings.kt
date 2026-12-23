@@ -222,5 +222,6 @@ internal fun Executor.connectWifi(label: String): Outcome {
     val s = waitFor(6000) { sc -> Find.best(sc, label, 0.75) { !it.editable }.also { hit = it } != null } ?: return Outcome.fail("Can't see $label", "Is it in range?")
     press(s, hit!!)
     if (waitFor(800) { after -> after.nodes.any { it.password && it.editable } } != null) return Outcome.done("Enter the password for $label", "Jarvis never types passwords.")
+    backToStart()
     return Outcome.done("Connecting to $label")
 }

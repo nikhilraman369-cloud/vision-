@@ -68,10 +68,9 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
 
-        <!-- Talk to Jarvis from the assistant key, the earbud button, the Quick Settings tile or a shortcut. -->
+        <!-- The earbuds' button, and the power button on the lock screen. -->
         <activity
             android:name=".listen.ListenActivity"
             android:excludeFromRecents="true"
@@ -93,10 +92,6 @@
             <!-- Long-press of a headset button while the phone is locked or the screen is off. -->
             <intent-filter>
                 <action android:name="android.speech.action.VOICE_SEARCH_HANDS_FREE" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="ai.nexus.app.TALK" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
@@ -141,19 +136,28 @@
             android:foregroundServiceType="microphone|specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Keeps the on-screen assistant bubble and its hardware-button shortcut ready." />
+                android:value="Keeps the on-screen assistant bubble and its hardware buttons ready." />
         </service>
 
+        <!-- Jarvis as the phone's digital assistant: hold the power button to talk. -->
         <service
-            android:name=".service.TalkTile"
+            android:name=".service.AssistantService"
             android:exported="true"
-            android:icon="@drawable/ic_stat_jarvis"
-            android:label="@string/tile_label"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
             <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
+                <action android:name="android.service.voice.VoiceInteractionService" />
             </intent-filter>
+            <meta-data
+                android:name="android.voice_interaction"
+                android:resource="@xml/assistant" />
         </service>
+        <service
+            android:name=".service.AssistantSessions"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
+        <service
+            android:name=".service.NoRecognition"
+            android:exported="true" />
 
         <receiver
             android:name=".phone.Reminders"
