@@ -20,6 +20,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioManager
+import android.media.ToneGenerator
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -385,17 +388,27 @@ class DeviceTest : Instrumentation() {
         talk("open chrome", begin = held(2_300))
         endsWithKey("the screen came on")
         check(until(5_000) { front() == "com.android.chrome" }, "Chrome is in front (${front()})")
+        // From here on another app plays music, and Android would give it the volume keys.
+        val music = MediaSession(targetContext, "music").apply { isActive = true }
+        fun plays() { for (s in listOf(PlaybackState.STATE_PAUSED, PlaybackState.STATE_PLAYING)) music.setPlaybackState(PlaybackState.Builder().setState(s, 0, 1f).build()) }
+        plays()
         // The other way round: the screen goes off while the key is held.
         talk("take me home and turn off the screen", begin = held(4_200))
         check(until(4_000) { !power.isInteractive }, "the screen went off")
         until(8_000) { up.get() != 0L }
         check(until(4_000) { !session.state.listening }, "and listening is over")
         Thread.sleep(1_500)
+        // The next song.
+        plays()
+        val tone = ToneGenerator(AudioManager.STREAM_MUSIC, 5)
+        tone.startTone(ToneGenerator.TONE_PROP_BEEP, 300); Thread.sleep(2_500); tone.release()
+        Thread.sleep(1_500)
         val audio = targetContext.sys<AudioManager>()
         val before = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
         talk("set the volume to 80 percent", begin = { Thread { hold(115, 3_000); say("key let go") }.start() })
         say("volume $before to ${audio.getStreamVolume(AudioManager.STREAM_MUSIC)}, screen on: ${power.isInteractive}")
-        check(audio.getStreamVolume(AudioManager.STREAM_MUSIC) >= audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) * 7 / 10, "holding Volume Up works with the screen off")
+        check(audio.getStreamVolume(AudioManager.STREAM_MUSIC) >= audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) * 7 / 10, "holding Volume Up works with the screen off and music playing")
+        music.release()
         // With the screen on the next press comes through accessibility again, which saw the key go down before, but never up.
         sh("input keyevent KEYCODE_WAKEUP"); sh("wm dismiss-keyguard"); Thread.sleep(1_500)
         talk("open settings", begin = held(1_800))

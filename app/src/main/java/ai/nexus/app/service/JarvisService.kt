@@ -14,6 +14,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
 import android.media.VolumeProvider
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
@@ -53,6 +54,7 @@ class JarvisService : Service() {
     override fun onDestroy() {
         running = false
         runCatching { unregisterReceiver(screen) }
+        standDown()
         keys?.release(); keys = null
         super.onDestroy()
     }
@@ -110,7 +112,7 @@ class JarvisService : Service() {
         val app = JarvisApp.get(this)
         if (!on || !app.prefs.holdVolume) {
             // "Open YouTube" turned the screen on, and the key is still held: stay to hear that it is let go.
-            if (!talking) { main.removeCallbacks(startTalking); pressed = 0; keys?.isActive = false }
+            if (!talking) { main.removeCallbacks(startTalking); pressed = 0; standDown() }
             return
         }
         val s = keys ?: runCatching {
@@ -122,9 +124,34 @@ class JarvisService : Service() {
             }
         }.getOrNull() ?: return
         keys = s
-        s.setPlaybackState(PlaybackState.Builder().setState(PlaybackState.STATE_PLAYING, 0, 1f).build())
         s.isActive = true
+        goFirst.run()
+        runCatching { sys<AudioManager>().registerAudioPlaybackCallback(players, main) }
     }
+
+    private fun standDown() {
+        keys?.isActive = false
+        main.removeCallbacks(goFirst)
+        runCatching { sys<AudioManager>().unregisterAudioPlaybackCallback(players) }
+    }
+
+    /**
+     * Android gives the volume keys to the player that began last. So Jarvis begins again whenever another one may have,
+     * or the keys would belong to your music from its first song on.
+     */
+    private val goFirst: Runnable = Runnable {
+        val s = keys?.takeIf { it.isActive } ?: return@Runnable
+        if (pressed > 0 && SystemClock.uptimeMillis() - lastDown < 10_000) { again(); return@Runnable }
+        for (state in intArrayOf(PlaybackState.STATE_PAUSED, PlaybackState.STATE_PLAYING)) {
+            s.setPlaybackState(PlaybackState.Builder().setState(state, 0, 1f).build())
+        }
+    }
+
+    private val players = object : AudioManager.AudioPlaybackCallback() {
+        override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) = again()
+    }
+
+    private fun again() { main.removeCallbacks(goFirst); main.postDelayed(goFirst, 1_000) }
 
     /** +1 or -1 while a key goes down (again and again while it is held), 0 when it comes up. */
     private fun key(direction: Int) {
@@ -137,7 +164,7 @@ class JarvisService : Service() {
             pressed = 0
             // It may have gone down while the screen was still on.
             JarvisAccessibility.instance?.letGo()
-            if (sys<PowerManager>().isInteractive) keys?.isActive = false
+            if (sys<PowerManager>().isInteractive) standDown()
             return
         }
         if (direction < 0) { pressed = -1; runCatching { audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, 0) }; return }
