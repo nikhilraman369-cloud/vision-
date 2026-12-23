@@ -359,7 +359,8 @@ internal fun Executor.reply(raw: String, cmd: Command?): Outcome {
 internal fun Executor.sendPhoto(cmd: Command): Outcome {
     val c = person(cmd, Executor.Need.WHATSAPP) ?: return Outcome.fail("Send it to whom?")
     val kind = cmd.text("media") ?: "photo"
-    val uri = phone.latestMedia(kind) ?: return Outcome.fail("No ${kind}s found", if (!phone.has(Perm.MEDIA_FILES)) "Allow photos for Jarvis in Setup." else null)
+    val uri = newest(kind) ?: return if (!phone.has(Perm.MEDIA_FILES)) Outcome.fail("Can't see your ${kind}s", "Allow photos for Jarvis in Setup.")
+        else if (shot?.kind == kind) Outcome.fail("The new $kind isn't saved yet", "Nothing was sent.") else Outcome.fail("No ${kind}s found")
     if (!confirm("Sending your last $kind to ${c.name}", null)) return Outcome.done("Cancelled")
     needScreen()?.let { return it }
     val wa = installedFirst(listOf(Intents.WHATSAPP, Intents.WHATSAPP_BUSINESS))

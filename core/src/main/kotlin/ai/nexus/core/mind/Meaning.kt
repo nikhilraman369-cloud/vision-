@@ -30,8 +30,17 @@ enum class Haste {
     END,
 }
 
-/** Where a step takes place: the app an earlier step opened, or the one in front. */
-data class Scene(val app: AppInfo?, val opened: Boolean = false)
+/** Where a step takes place: the app an earlier step opened, or the one in front; and what the steps before it were about. */
+data class Scene(
+    val app: AppInfo?,
+    val opened: Boolean = false,
+    /** What was done last: "… and open *it*". */
+    val last: Command? = null,
+    /** Who it was about: "text Mom I'm late and then call *her*". */
+    val who: Value? = null,
+    /** The kind of picture that was just taken: "… and send *it* to Priya" is that one and no other. */
+    val shot: String? = null,
+)
 
 /** One step, ready to run. */
 data class Step(
@@ -150,6 +159,11 @@ class Meaning(private val world: World, val directory: Directory) {
         fun literally(p: Part): Part {
             val from = (p.from until p.to).firstOrNull { r.words[it].w !in Mind.links } ?: return p
             val verb = r.words[from].w
+            // "Call her", and never the last number dialled.
+            val ws = (from until p.to).map { r.words[it].w }
+            if (callThem.matches(ws.joinToString(" "))) return p.copy(
+                intent = if (verb == "video" || verb == "facetime") "video_call" else "call", sure = 0.97f, more = minOf(p.more, 0.2f),
+                slots = p.slots.filter { it.slot == "APP" } + (from + ws.indexOfFirst { it in them }).let { Span("CONTACT", it, it + 1) }, from = from)
             if (p.sure >= 0.9f && (verb !in opens || p.intent == "open")) return p
             if (verb == "play" && from + 1 < p.to && whatever.matches(r.said(from + 1, p.to)))
                 return p.copy(intent = "play", sure = 0.97f, more = minOf(p.more, 0.2f), slots = listOf(Span("QUERY", from + 1, p.to)), from = from)
@@ -161,20 +175,54 @@ class Meaning(private val world: World, val directory: Directory) {
             val conf = directory.findApp(names((from + 1 until to).map { r.words[it].w }))?.second ?: 0.0
             return if (conf < 0.97) p else p.copy(intent = "open", sure = 0.97f, more = minOf(p.more, 0.2f), slots = listOf(Span("APP", from + 1, to)), from = from)
         }
-        val parts = r.parts.map(::literally)
+        // "… and at the end open Maps": a figure of speech, not the end of the page.
+        fun plain(p: Part): Part {
+            if (p.intent !in setOf("scroll_bottom", "scroll_top", "tap_nth")) return p
+            val ws = (p.from until p.to).map { r.words[it].w }.dropWhile { it in Mind.links }.joinToString(" ") + " "
+            return if (turns.any { ws.startsWith("$it ") }) p.copy(intent = "none", sure = 1f, more = 0.97f, slots = emptyList()) else p
+        }
+        val parts = r.parts.map(::plain).map(::literally)
         return if (parts == r.parts) r else Reading(r.text, r.words, parts)
     }
 
     fun steps(r: Reading, scene: Scene): List<Step> {
         var here = scene
-        return r.parts.map { p -> step(r, p, here).also { here = after(here, it.command) } }
+        return r.parts.map { p -> step(r, pointed(r, p, here), here).also { here = after(here, it.command) } }
+    }
+
+    /** "… and open it", "… show it to me", "… tell him I'm outside": what and who the steps before were about. */
+    private fun pointed(r: Reading, p: Part, scene: Scene): Part {
+        val ws = (p.from until p.to).map { r.words[it].w }.dropWhile { it in Mind.links }
+        val telling = ws.size > 2 && ws[0] in tells
+        if (ws.getOrNull(1) in them && p.slot("CONTACT") == null && (p.intent == "message" || p.intent == "reply" || telling && p.sure < 0.9f)) {
+            // In an open chat it goes to whoever is there.
+            if (scene.who == null && p.intent == "reply" && scene.app?.let { keyOf(Kind.MSGAPP, it) } != null) return p
+            val at = p.to - ws.size + 1
+            val text = p.slot("TEXT")?.let { it.copy(from = maxOf(it.from, at + 1)) } ?: Span("TEXT", if (ws.getOrNull(2) == "that") at + 2 else at + 1, p.to)
+            return p.copy(intent = "message", sure = if (telling) maxOf(p.sure, 0.9f) else p.sure, slots = p.slots.filter { it.slot == "APP" } + Span("CONTACT", at, at + 1) + listOf(text).filter { it.from < it.to })
+        }
+        val last = scene.last ?: return p
+        if (!openIt.matches(ws.joinToString(" "))) return p
+        val intent = when (last.act) {
+            Act.SEARCH, Act.GOOGLE, Act.SITE_SEARCH -> "tap_nth"
+            Act.STORE -> if (ws[0] == "play") return p else "open_installed"
+            Act.SCREENSHOT, Act.PHOTO, Act.SELFIE -> "last_photo"
+            Act.NOTE -> "show_notes"
+            else -> return p
+        }
+        return p.copy(intent = intent, sure = 0.97f, more = 0.1f, slots = emptyList())
     }
 
     /** Where the phone is once [c] has run. */
-    fun after(scene: Scene, c: Command): Scene = when (c.act) {
-        Act.OPEN_APP -> Scene(c.value("app")?.app, opened = true)
-        Act.HOME, Act.CLOSE_APP, Act.CLOSE_CURRENT, Act.CLOSE_ALL, Act.LAST_APP -> Scene(null, opened = true)
-        else -> scene
+    fun after(scene: Scene, c: Command): Scene {
+        if (c.act == Act.NOTHING) return scene
+        val here = when (c.act) {
+            Act.OPEN_APP -> scene.copy(app = c.value("app")?.app, opened = true)
+            Act.HOME, Act.CLOSE_APP, Act.CLOSE_CURRENT, Act.CLOSE_ALL, Act.LAST_APP -> scene.copy(app = null, opened = true)
+            else -> scene
+        }
+        val shot = when (c.act) { Act.SCREENSHOT -> "screenshot"; Act.PHOTO, Act.SELFIE -> "photo"; Act.VIDEO -> "video"; else -> scene.shot }
+        return here.copy(last = c, who = c.value("contact") ?: scene.who, shot = shot)
     }
 
     /** [next] carries on the name in [c]: "YouTube" + "Music". */
@@ -237,7 +285,13 @@ class Meaning(private val world: World, val directory: Directory) {
             "split_screen" -> done(Act.SPLIT_SCREEN)
             "app_info" -> { put("app", app()); done(Act.APP_INFO) }
             "uninstall" -> { put("app", app()); done(Act.UNINSTALL, Haste.END) }
-            "install" -> { set("op", "install"); if (!free("query", "APP", Kind.QUERY)) free("query", "QUERY", Kind.QUERY); done(Act.STORE, Haste.PAUSE) }
+            "install" -> {
+                set("op", "install")
+                // "Search for Telegram and install it": without a name it is what was looked for.
+                if (!free("query", "APP", Kind.QUERY) && !free("query", "QUERY", Kind.QUERY)) put("query", sought(scene.last))
+                done(Act.STORE, Haste.PAUSE)
+            }
+            "open_installed" -> { set("op", "open"); put("query", sought(scene.last)); done(Act.STORE, Haste.WORD) }
             "update" -> { set("op", "update"); put("app", app()); done(Act.STORE, Haste.PAUSE) }
 
             // ------------------------------------------------ touch and typing
@@ -301,7 +355,7 @@ class Meaning(private val world: World, val directory: Directory) {
                 free("text", "TEXT", Kind.TEXT)
                 if (p.slot("CONTACT") != null) { person(); set("msgapp", appKey(Kind.MSGAPP)); done(Act.REPLY_TO, Haste.END) } else done(Act.REPLY, Haste.END)
             }
-            "send_photo" -> { person(); set("msgapp", messenger()); set("media", media()); done(Act.SEND_PHOTO, Haste.LONG) }
+            "send_photo" -> sendIt(Haste.LONG)
             "send_location" -> { person(); set("msgapp", messenger()); done(Act.SEND_LOCATION, Haste.LONG) }
             "email" -> {
                 person(); free("text", "TEXT", Kind.TEXT)
@@ -340,7 +394,7 @@ class Meaning(private val world: World, val directory: Directory) {
             "stop_record" -> { set("onoff", "off"); done(if (said("screen")) Act.SCREEN_RECORD else Act.STOP) }
             "scan" -> done(Act.SCAN)
             "photos" -> done(Act.PHOTOS)
-            "last_photo" -> { set("media", media()); done(Act.LAST_PHOTO) }
+            "last_photo" -> { set("media", scene.shot?.takeIf { pictures.none { said(it) } } ?: media()); done(Act.LAST_PHOTO) }
 
             // ------------------------------------------------ settings
             "on", "off", "toggle" -> setting(i)
@@ -419,7 +473,7 @@ class Meaning(private val world: World, val directory: Directory) {
             "list_add" -> { set("list", "1"); free("item", "TEXT", Kind.ITEM); done(Act.NOTE, Haste.LONG) }
             "show_notes" -> done(Act.SHOW_NOTES)
             "downloads" -> done(Act.DOWNLOADS)
-            "share" -> { person(); set("msgapp", appKey(Kind.MSGAPP)); done(Act.SHARE, Haste.PAUSE) }
+            "share" -> if (scene.shot != null && p.slot("CONTACT") != null) sendIt(Haste.LONG) else { person(); set("msgapp", appKey(Kind.MSGAPP)); done(Act.SHARE, Haste.PAUSE) }
             "time" -> done(Act.TIME)
             "date" -> done(Act.DATE)
             "battery" -> done(Act.BATTERY)
@@ -507,6 +561,22 @@ class Meaning(private val world: World, val directory: Directory) {
         return aiKey(scene.app) ?: listOf("claude", "chatgpt", "gemini", "perplexity", "copilot").firstOrNull { directory.installed(ai.nexus.core.exec.Intents.aiApps.getValue(it).first) } ?: "chatgpt"
     }
 
+    /**
+     * "Send it to Priya": the picture that was just taken, or the last one if the words speak of a picture. Anything else
+     * is what's on the screen, and never a photo nobody mentioned.
+     */
+    private fun Ctx.sendIt(haste: Haste): Step {
+        person()
+        val kind = if (said("video", "videos", "recording", "clip")) "video" else scene.shot ?: if (pictures.any { said(it) }) media() else null
+        set("msgapp", if (kind == null) appKey(Kind.MSGAPP) else messenger())
+        if (kind == null) return done(Act.SHARE, Haste.PAUSE)
+        set("media", kind)
+        return done(Act.SEND_PHOTO, haste)
+    }
+
+    /** The app that was just looked for in the Play Store, or being installed. */
+    private fun sought(c: Command?): Value? = c?.takeIf { it.act == Act.STORE || it.act == Act.SEARCH && it.value("app")?.app?.pkg == "com.android.vending" }?.value("query")
+
     private fun Ctx.play(video: Boolean): Step {
         if (!free("song", "QUERY", Kind.SONG)) return done(Act.RESUME, Haste.WORD)
         slots["song"]!!.let { v ->
@@ -535,13 +605,22 @@ class Meaning(private val world: World, val directory: Directory) {
         val s = p.slot("QUERY")!!
         var to = s.to
         while (to < p.to && r.words[to].w !in after && p.slots.none { to >= it.from && to < it.to }) to++
-        if (to > s.to) r.said(s.from, to).let { slots["query"] = Value(Kind.QUERY, it, plain(it), 1.0) }
+        // "Search for" itself sometimes ends up in what is searched for.
+        val whole = r.said(s.from, to)
+        val bare = if ((p.from until s.from).all { r.words[it].w in Mind.links }) whole.replace(seeking, "") else whole
+        if (bare != raw("QUERY")) slots["query"] = Value(Kind.QUERY, bare, plain(bare), 1.0)
         return true
     }
 
     private fun Ctx.search(): Step {
         val q = query()
-        val ws = names(words("APP"))
+        var ws = names(words("APP"))
+        // In Gmail, "search for the invoice from Amazon" is no trip to Amazon.
+        val place = p.slot("APP")
+        if (q && place != null && scene.opened && scene.app != null && place.from > p.slot("QUERY")!!.from && r.words[place.from - 1].w in setOf("from", "by", "of", "about") && directory.findApp(ws)?.first?.pkg != scene.app.pkg) {
+            r.said(p.slot("QUERY")!!.from, place.to).let { slots["query"] = Value(Kind.QUERY, it, plain(it), 1.0) }
+            ws = emptyList()
+        }
         // "Search on YouTube" and nothing more yet: get there, the words will come.
         if (!q) app()?.let { put("app", it); return done(Act.OPEN_APP, Haste.PAUSE) }
         if (ws.isNotEmpty()) {
@@ -560,7 +639,11 @@ class Meaning(private val world: World, val directory: Directory) {
     // ---------------------------------------------------------------- people
 
     private fun Ctx.person() {
-        val said = raw("CONTACT")?.removeSuffix("'s")?.removeSuffix("’s") ?: return
+        val named = raw("CONTACT")?.removeSuffix("'s")?.removeSuffix("’s")
+        // "Text Mom I'm late and then call her."
+        // Nobody was mentioned before: it stays open who is meant, and nothing goes to the wrong one.
+        if (named == null && loose.any { it in them } || named?.trim()?.lowercase()?.let { it in them } == true) { scene.who?.let { slots["contact"] = it }; return }
+        val said = named ?: return
         var ws = names(plain(said).map { it.removeSuffix("'s") })
         val at = said.trim()
         if (at.contains('@') && at.contains('.')) { slots["contact"] = Value(Kind.CONTACT, at, ws, 1.0, contact = ContactInfo(at, email = at), contactConf = 1.0, key = at); return }
@@ -785,6 +868,13 @@ class Meaning(private val world: World, val directory: Directory) {
             "me", "mein", "pe", "par", "ko", "or", "online", "search", "find", "look", "google", "open", "play", "click", "tap", "press", "select", "scroll",
         )
         private val whatever = Regex("(just )?((something|anything|whatever)( (nice|good|cool|new|random|fun|(that )?you (like|want|think)|i like|from my playlist))?|(a|any|some|the) (random |good |nice )?(song|songs|music|tunes?|track)|music|songs?|(this|that)( (song|one|music|track|video))?|it|the video)", RegexOption.IGNORE_CASE)
+        private val openIt = Regex("(open|show|view|see|play|launch|check|start)( me)? (it|that|this)( up| out| to me| now| please)*")
+        private val seeking = Regex("^(search( on)?( google| online| the web| the internet)?( for)?|look (up|for)|google( for)?) (?=\\S)", RegexOption.IGNORE_CASE)
+        private val callThem = Regex("(call|ring|phone|dial|video call|facetime) (him|her|them|usko|unko)( up| now| back| please| on (speaker|whatsapp|video))*")
+        private val tells = setOf("text", "message", "msg", "tell", "whatsapp", "ping", "ask", "inform")
+        private val them = setOf("him", "her", "them", "he", "she", "usko", "use", "unko", "unhe")
+        private val turns = setOf("at the end", "in the end", "at last", "at the very end", "in the last", "last of all", "first of all")
+        private val pictures = arrayOf("photo", "photos", "pic", "pics", "picture", "pictures", "image", "images", "selfie", "selfies", "snap", "snaps", "screenshot", "screenshots", "ss", "foto", "tasveer")
         private val songs = setOf("songs", "song", "music", "tunes", "beats", "playlist", "gaane", "gane", "gaana", "gana", "hits")
         private val moods = setOf(
             "sad", "happy", "romantic", "love", "old", "new", "latest", "party", "workout", "gym", "relaxing", "calm", "slow", "soft", "chill", "peaceful",

@@ -412,6 +412,8 @@ class JarvisAccessibility : AccessibilityService() {
 
     private var pressed = false
     private var talking = false
+    /** How long Volume Up was down the last time, in milliseconds. */
+    @Volatile var lastPress = 0L; private set
     private val audio by lazy { sys<AudioManager>() }
     private val startTalking = Runnable { talking = true; JarvisApp.get(this).session.press(Source.VOLUME) }
 
@@ -432,7 +434,8 @@ class JarvisAccessibility : AccessibilityService() {
         if (!pressed) return false
         pressed = false
         main.removeCallbacks(startTalking)
-        val volume = !talking || event.eventTime - event.downTime < BRIEF_MS
+        lastPress = event.eventTime - event.downTime
+        val volume = !talking || lastPress < BRIEF_MS
         if (talking) { talking = false; JarvisApp.get(this).session.run { if (volume) cancel() else release() } }
         if (volume) runCatching { audio.adjustSuggestedStreamVolume(AudioManager.ADJUST_RAISE, AudioManager.USE_DEFAULT_STREAM_TYPE, AudioManager.FLAG_SHOW_UI) }
         return true

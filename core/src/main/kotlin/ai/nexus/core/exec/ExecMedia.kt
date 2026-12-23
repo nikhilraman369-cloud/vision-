@@ -265,6 +265,7 @@ internal fun Executor.photo(front: Boolean, shoot: Boolean): Outcome {
     if (front) Find.byLabels(s, listOf("Switch to front camera", "Switch to selfie camera", "Front camera", "Selfie camera"))?.let { press(s, it); still(900, quiet = 200) }
     if (!shoot) return Outcome.done("Front camera")
     val before = phone.latestMedia("photo")
+    shot = Executor.Shot("photo", before, phone.clock())
     press(s, shutter(s)!!)
     // A camera that has only just opened can miss the first press: no new photo after a while means press again.
     if (phone.has(Perm.MEDIA_FILES)) later += {
@@ -279,6 +280,7 @@ internal fun Executor.video(): Outcome {
     needScreen()?.let { return it }
     val s = waitFor(4500) { find(it) != null } ?: return Outcome.done("Camera open", "Tap record.")
     still(300) // the camera is ready once its buttons have settled
+    shot = Executor.Shot("video", phone.latestMedia("video"), phone.clock())
     press(s, find(s)!!)
     return Outcome.done("Recording", "Say \"stop\" to finish.")
 }
@@ -307,6 +309,6 @@ internal fun Executor.scan(): Outcome {
 }
 
 internal fun Executor.lastPhoto(media: String): Outcome {
-    val uri = phone.latestMedia(media) ?: return openRole("gallery", "Photos", listOf("com.google.android.apps.photos"))
+    val uri = newest(media) ?: return openRole("gallery", "Photos", listOf("com.google.android.apps.photos"))
     return started(IntentSpec(Intents.VIEW, data = uri, type = if (media == "video") "video/*" else "image/*"), "Your last $media")
 }

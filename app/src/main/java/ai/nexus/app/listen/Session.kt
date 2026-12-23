@@ -304,6 +304,8 @@ class Session(private val app: JarvisApp) : Ears.Listener, Runner.Out {
     /** Talks that are over but whose steps aren't all done, oldest first. */
     private val waiting = ArrayDeque<Talk>()
     private var ids = 1
+    /** What the last sentence was about, and when it ended. */
+    private var lately: Pair<Scene, Long>? = null
 
     /** Gets everything ready for a new talk. Null when the language model can't run. */
     private fun talk(src: Source, held: Boolean, buds: Boolean, at: Long): Talk? {
@@ -320,7 +322,10 @@ class Session(private val app: JarvisApp) : Ears.Listener, Runner.Out {
         }
         val front = app.phone.foreground()?.let { f -> app.world.apps().firstOrNull { it.pkg == f } }
         val pause = app.prefs.pauseSeconds * 1000L
-        val live = Live(m, app.understanding.meaning, Scene(front), if (held) HELD else pause, ids, lag)
+        // "Text Mom I'm late" and, a moment later, "call her": what was just talked about is still known.
+        val gone = lately?.let { at - it.second } ?: Long.MAX_VALUE
+        val before = lately?.first?.takeIf { gone < REMEMBERED }
+        val live = Live(m, app.understanding.meaning, Scene(front, last = before?.last, who = before?.who, shot = before?.shot?.takeIf { gone < JUST_NOW }), if (held) HELD else pause, ids, lag)
         return Talk(live, at, pause, held, buds).also { current = it }
     }
 
@@ -416,6 +421,7 @@ class Session(private val app: JarvisApp) : Ears.Listener, Runner.Out {
         current = null
         app.prefs.lag = lag.ms
         ids = t.live.nextId
+        if (t.live.ran > 0) lately = t.live.sceneNow to SystemClock.uptimeMillis()
         mind.removeCallbacks(tick)
         waiting.addLast(t)
         main.post { if (open) closeEars(keepQuiet = t.sound) }
@@ -701,6 +707,9 @@ class Session(private val app: JarvisApp) : Ears.Listener, Runner.Out {
         /** While a key is held no pause ends listening. */
         private const val HELD = 600_000L
         private const val NOTHING_SAID = 7_000L
+        /** How long "her" and "it" can still mean what the last sentence was about, and a picture that was taken in it. */
+        private const val REMEMBERED = 120_000L
+        private const val JUST_NOW = 20_000L
         /** How long the last word may take to arrive after you stop. */
         private const val LAST_WORDS = 800L
         /** The same when a voice was heard but no word has arrived yet. */

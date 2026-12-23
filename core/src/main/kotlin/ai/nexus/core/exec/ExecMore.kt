@@ -108,7 +108,7 @@ private val storeIds = mapOf(
     "firefox" to "org.mozilla.firefox", "brave" to "com.brave.browser", "sharechat" to "in.mohalla.sharechat", "moj" to "in.mohalla.video",
 )
 
-/** "Install Telegram" (presses Install on its page), "update all apps" (presses Update all). Never buys anything. */
+/** "Install Telegram" (presses Install on its page), "… and open it", "update all apps" (presses Update all). Never buys anything. */
 internal fun Executor.store(cmd: Command): Outcome {
     needScreen()?.let { return it }
     if (cmd.text("op") == "update") {
@@ -122,8 +122,20 @@ internal fun Executor.store(cmd: Command): Outcome {
         return if (pressLabel(listOf("Update all"), 6000)) Outcome.done("Updating all apps")
         else Outcome.done("Play Store updates", "Tap Update all if it's there, or your apps are up to date.")
     }
-    val name = (cmd.text("query") ?: cmd.value("app")?.app?.label ?: return started(Intents.view("market://search?q=&c=apps", STORE), "Play Store"))
-        .lowercase().removeSuffix(" app").trim()
+    val named = cmd.text("query") ?: cmd.value("app")?.app?.label
+    if (cmd.text("op") == "open") {
+        // As soon as it is installed, however long that takes: the page's own button turns from Install into Open.
+        fun here() = named?.let { directory.findApp(it.lowercase().removeSuffix(" app").trim().split(' ')) }?.takeIf { it.second >= 0.95 }?.first
+        here()?.let { return if (phone.openApp(it.pkg)) Outcome.done("Opened ${it.label}") else Outcome.fail("Couldn't open ${it.label}") }
+        val open = listOf("Open", "Play")
+        waitFor(INSTALLING) { sc -> sc.packageName != STORE || Find.byLabels(sc, open) { !it.editable } != null } ?: return Outcome.fail("It isn't installed yet")
+        if (phone.foreground() != STORE || !pressLabel(open, 1500)) return Outcome.fail("It isn't installed yet", "Say \"open ${named ?: "it"}\" when it is.")
+        return Outcome.done("Opened ${cap(named ?: "it")}")
+    }
+    // "Install this", with its page open.
+    if (named == null) return if (phone.foreground() == STORE && pressLabel(listOf("Install"), 2500)) Outcome.done("Installing it", "It downloads in the background.")
+        else started(Intents.view("market://search?q=&c=apps", STORE), "Play Store")
+    val name = named.lowercase().removeSuffix(" app").trim()
     directory.findApp(name.split(' '))?.takeIf { it.second >= 0.95 }?.let { (app, _) ->
         return Outcome.done("${app.label} is already installed", "Say \"open ${app.label}\".")
     }
@@ -137,6 +149,9 @@ internal fun Executor.store(cmd: Command): Outcome {
 }
 
 private const val STORE = "com.android.vending"
+
+/** How long "… and open it" waits for an app to be installed. */
+private const val INSTALLING = 180_000L
 
 // ================================================================== screen
 

@@ -75,6 +75,21 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
     /** The words that were in the box when Send was pressed, and when that was. */
     internal var justSent: Pair<String, Long>? = null
 
+    /** A picture that was just taken: its kind, the newest one before it, and when. */
+    internal class Shot(val kind: String, val before: String?, val at: Long)
+    internal var shot: Shot? = null
+
+    /**
+     * The newest "photo", "screenshot" or "video". One that was just taken is waited for until it is saved; an older one
+     * is never handed out in its place.
+     */
+    internal fun newest(kind: String): String? {
+        val s = shot?.takeIf { it.kind == kind && phone.clock() - it.at < 60_000 } ?: return phone.latestMedia(kind)
+        // The camera may have missed the first press; the check for that has to happen now.
+        while (later.isNotEmpty()) later.removeFirst()()
+        return if (until(8000) { phone.latestMedia(kind) != s.before }) phone.latestMedia(kind) else null
+    }
+
     /** Another step is already waiting behind this one. */
     @Volatile var waiting: () -> Boolean = { false }
 

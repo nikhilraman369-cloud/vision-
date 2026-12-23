@@ -249,7 +249,11 @@ class DeviceTest : Instrumentation() {
         Thread.sleep(800); shoot("battery-page")
         talk("go back and go home", shots = listOf(900L to "going-back"))
         check(until(4_000) { JarvisAccessibility.instance?.isLauncher(front()) == true }, "back on the home screen (${front()})")
-        talk("take a screenshot")
+        // Android takes a moment to save it; what opens has to be the new one all the same.
+        val old = app.phone.latestMedia("screenshot")
+        allDone(talk("take a screenshot and open it"), 2)
+        Thread.sleep(1_500); shoot("screenshot-open")
+        check(app.phone.latestMedia("screenshot").let { it != null && it != old }, "the new screenshot opens (${front()}, ${app.phone.latestMedia("screenshot")}, before it $old)")
     }
 
     private fun message() {
@@ -282,11 +286,12 @@ class DeviceTest : Instrumentation() {
 
     private fun volumeKey() {
         val audio = targetContext.sys<AudioManager>()
+        var longest = 0L
         // Short presses, first handled by Android alone and then by Jarvis: nobody may notice a difference.
         fun presses(ms: Long): Int {
             sh("input keyevent KEYCODE_HOME"); Thread.sleep(4_500)
             audio.setStreamVolume(AudioManager.STREAM_MUSIC, 4, 0)
-            repeat(3) { hold(115, ms); Thread.sleep(450) }
+            repeat(3) { hold(115, ms); Thread.sleep(450); longest = maxOf(longest, JarvisAccessibility.instance?.lastPress ?: 0) }
             Thread.sleep(400)
             return audio.getStreamVolume(AudioManager.STREAM_MUSIC) - 4
         }
@@ -295,9 +300,12 @@ class DeviceTest : Instrumentation() {
         app.prefs.holdVolume = true
         val mine = presses(50)
         check(mine == plain && plain > 0, "short presses change the volume as always ($mine steps, without Jarvis $plain)")
-        // Held a moment too long for a tap, too short to say anything.
-        val slow = presses(220)
-        check(slow == plain, "slow presses change the volume too ($slow steps)")
+        // Held a moment too long for a tap, too short to say anything. A busy test machine can stretch a press until it
+        // really is a long one, so what counts is how long the key was down.
+        var slow = 0
+        for (n in 1..4) { longest = 0; slow = presses(220); say("slow presses: up to $longest ms"); if (longest < JarvisAccessibility.BRIEF_MS) break }
+        if (longest < JarvisAccessibility.BRIEF_MS) check(slow == plain, "slow presses change the volume too ($slow steps)")
+        else say("this machine can't press a key briefly enough to test slow presses")
         check(until(3_000) { session.state.stage == Stage.IDLE && !session.state.listening }, "and leave nothing behind (${session.state.stage})")
         talk("open settings", begin = { Thread { hold(115, 1_600); say("key let go") }.start() })
         check(session.source == Source.VOLUME, "came from the volume key")

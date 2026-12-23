@@ -80,6 +80,8 @@ class Live(
     /** Nothing said is left undone. */
     val settled: Boolean get() = steps.indices.all { i -> steps[i].command.act == Act.NOTHING || match(i) != null }
     val ran: Int get() = did.size
+    /** Where the phone is now, and what and who this sentence was about, for the next one. */
+    val sceneNow: Scene get() = did.sortedBy { it.id }.fold(scene) { sc, d -> meaning.after(sc, d.command) }
     /** What sounded like something to do and made no sense: "open YouTube and *make me a sandwich*". Small talk doesn't count. */
     val missed: String? get() {
         val r = reading ?: return null
@@ -287,7 +289,9 @@ class Live(
         val linked = next != null && (s.part.to until next.part.from).any { words[it] in links }
         // "Open YouTube" often goes on, but it is a whole command, and "… Music" can still change it.
         val named = s.exact && s.part.sure >= 0.9f && s.command.act in named && s.part.to - s.part.from > 1
-        val unsure = s.part.more > 0.5f && !named || s.part.sure < 0.5f
+        // "Scroll to the …": whatever it means so far, its end is still missing.
+        val cut = !over && !named && words.last() in open
+        val unsure = s.part.more > 0.5f && !named || s.part.sure < 0.5f || cut
         val quiet = when (s.haste) {
             Haste.NOW -> when {
                 over && !unsure || begun -> Quiet.NONE
@@ -417,6 +421,8 @@ class Live(
 
     companion object {
         private val links = Mind.links
+        /** No sentence ends with one of these. */
+        private val open = setOf("to", "the", "a", "an", "my", "by", "for", "at", "of", "with", "from", "till", "until", "into")
         private val dangling = Regex("(\\s+(and|then|aur|phir))+$", RegexOption.IGNORE_CASE)
 
         private val again = setOf("again", "more", "once", "another", "aur", "phir", "next")

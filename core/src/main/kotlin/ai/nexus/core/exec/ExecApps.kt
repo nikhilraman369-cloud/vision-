@@ -113,7 +113,10 @@ internal fun Executor.clearNotifications(): Outcome {
 
 internal fun Executor.screenshot(): Outcome {
     if (phone.coming != null || phone.stirred) needScreen()?.let { return it } // the picture is of what was asked for before it
-    return if (phone.global(Global.SCREENSHOT)) Outcome.done("Screenshot taken") else Outcome.fail("Couldn't take a screenshot")
+    if (!phone.global(Global.SCREENSHOT)) return Outcome.fail("Couldn't take a screenshot")
+    // Android saves it a moment later, so this is still the one before it.
+    shot = Executor.Shot("screenshot", phone.latestMedia("screenshot"), phone.clock())
+    return Outcome.done("Screenshot taken")
 }
 
 internal fun Executor.powerMenu(power: String?): Outcome {
