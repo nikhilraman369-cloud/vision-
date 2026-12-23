@@ -314,6 +314,49 @@ class StoryTest {
         assertTrue(p.starts.isEmpty() && p.log.none { it.startsWith("sms") || it.startsWith("reply") }, p.log.toString())
     }
 
+    @Test fun `a no in a message is part of it, or puts it right`() {
+        assumeTrue(Bench.ready)
+        val want = """
+            text rahul i'm coming no problem => MESSAGE Rahul Verma: i'm coming no problem
+            text rahul i can come no need to pick me up => MESSAGE Rahul Verma: i can come no need to pick me up
+            tell dad the train is late no idea when it comes => MESSAGE Papa: the train is late no idea when it comes
+            text rahul on whatsapp no i can't come today => MESSAGE Rahul Verma: no i can't come today
+            text rahul i'm actually at home => MESSAGE Rahul Verma: i'm actually at home
+            text rahul i'm late sorry bro => MESSAGE Rahul Verma: i'm late sorry bro
+            text rahul i have no class and then open youtube => MESSAGE Rahul Verma: i have no class
+            text rahul are you coming or no => MESSAGE Rahul Verma: are you coming or no
+            text mom no => MESSAGE Mummy: no
+            text mom no thanks => MESSAGE Mummy: no thanks
+            text rahul ok thanks => MESSAGE Rahul Verma: ok thanks
+            tell mom thank you => MESSAGE Mummy: thank you
+            message priya okay thanks bro => MESSAGE Priya: okay thanks bro
+            reply no thanks => REPLY null: no thanks
+            reply thanks bro => REPLY null: thanks bro
+            reply thanks to rahul => REPLY_TO Rahul Verma: thanks
+            text rahul i'm coming no wait i'm not coming => MESSAGE Rahul Verma: i'm not coming
+            text rahul i'm coming with priya no wait with mom => MESSAGE Rahul Verma: i'm coming with mom
+            text mom i'm coming at 5 no 6 => MESSAGE Mummy: i'm coming at 6
+            text mom i'm coming at 5 tomorrow no 6 => MESSAGE Mummy: i'm coming at 6 tomorrow
+            tell rahul the meeting is at 4 no at 5 => MESSAGE Rahul Verma: the meeting is at 5
+            text rahul i will be there in 10 minutes no 20 minutes => MESSAGE Rahul Verma: i will be there in 20 minutes
+            text rahul i'm coming no =>
+            text rahul i'm coming no never mind =>
+            text rahul i'm coming no don't send it =>
+            text rahul i'm coming no open youtube =>
+            text rahul i'm coming no text priya i'm coming => MESSAGE Priya: i'm coming
+        """.trimIndent().lines()
+        val writes = setOf(Act.MESSAGE, Act.REPLY, Act.REPLY_TO)
+        for ((word, lag, bunch) in listOf(Triple(240L, 200L, 1), Triple(330L, 200L, 1), Triple(330L, 500L, 3), Triple(300L, 300L, 100))) {
+            val bad = want.mapNotNull { line ->
+                val (said, right) = line.split("=>").map { it.trim() }
+                val did = Bench.say(said, word, lag, bunch = bunch).fired.associateBy({ it.id }, { it.command }).values.filter { it.act in writes }
+                    .joinToString(" | ") { c -> "${c.act} ${c.value("contact")?.contact?.name}: ${c.text("text")}" }
+                if (did == right) null else "$said => $did"
+            }
+            assertTrue(bad.isEmpty(), bad.joinToString("\n", "$word ms a word, $lag ms late, $bunch at a time\n"))
+        }
+    }
+
     @Test fun `my liked songs are my own list`() {
         assumeTrue(Bench.ready)
         for (said in listOf("play my liked songs", "play my favourite songs", "shuffle my liked songs", "play songs i like")) {

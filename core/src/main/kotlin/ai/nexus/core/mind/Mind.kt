@@ -39,6 +39,8 @@ data class Part(
     val to: Int,
     /** The words that say when, if it isn't now: "… in 30 minutes". */
     val wait: Span? = null,
+    /** What to write when it was put right halfway ("at 5, no, 6") and so isn't all in one piece. */
+    val text: String? = null,
 ) {
     fun slot(name: String): Span? = slots.firstOrNull { it.slot == name }
 

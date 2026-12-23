@@ -315,32 +315,29 @@ class DeviceTest : Instrumentation() {
         check(mine == plain && plain > 0, "short presses change the volume as always ($mine steps, without Jarvis $plain)")
         // Held a moment too long for a tap, too short to say anything. A busy test machine can stretch a press until it
         // really is a long one, so what counts is how long the key was down.
-        // The same goes for a machine too busy to answer Android in time, which then turns the volume up by itself.
-        val jarvis = JarvisAccessibility.instance!!
         var slow = 0
-        var clean = false
-        for (n in 1..4) {
-            longest = 0; val before = jarvis.timesShared
-            slow = presses(220); clean = longest < JarvisAccessibility.BRIEF_MS && jarvis.timesShared == before
-            say("slow presses: up to $longest ms, ${jarvis.timesShared - before} answered late, $slow steps")
-            if (clean) break
-        }
-        if (clean) check(slow == plain, "slow presses change the volume too ($slow steps)")
+        for (n in 1..4) { longest = 0; slow = presses(220); say("slow presses: up to $longest ms"); if (longest < JarvisAccessibility.BRIEF_MS) break }
+        if (longest < JarvisAccessibility.BRIEF_MS) check(slow == plain, "slow presses change the volume too ($slow steps)")
         else say("this machine can't press a key briefly enough to test slow presses")
-        check(until(3_000) { session.state.stage == Stage.IDLE && !session.state.listening }, "and leave nothing behind (${session.state.stage})")
-        // Busy for so long that Android takes the key: the volume may go up a little, but it mustn't run away.
+        fun idle() = until(4_000) { session.state.stage == Stage.IDLE && !session.state.listening }
+        check(idle(), "and leave nothing behind (${session.state.stage})")
+        // Jarvis is busy drawing for longer than Android waits for an answer: nobody may notice that either.
         val top = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-        for ((what, ms) in listOf("short" to 120L, "long" to 1_800L)) {
+        fun busy(who: Handler, ms: Long): Pair<Int, Int> {
             audio.setStreamVolume(AudioManager.STREAM_MUSIC, 2, 0)
-            val before = jarvis.timesShared
-            Handler(Looper.getMainLooper()).post { Thread.sleep(750) }
-            hold(115, ms)
-            Thread.sleep(1_200)
+            who.post { Thread.sleep(900) }
+            hold(115, ms); Thread.sleep(1_200)
             val first = audio.getStreamVolume(AudioManager.STREAM_MUSIC); Thread.sleep(700)
-            val then = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
-            check(first == then && then < top, "a $what press while Jarvis is busy doesn't make the volume run away ($first, then $then of $top; ${jarvis.timesShared - before} answered late)")
-            check(until(4_000) { session.state.stage == Stage.IDLE && !session.state.listening }, "and nothing is left behind (${session.state.stage})")
+            return first to audio.getStreamVolume(AudioManager.STREAM_MUSIC)
         }
+        val screen = Handler(Looper.getMainLooper())
+        val brief = busy(screen, 50)
+        check(idle() && brief.first == brief.second && brief.first in 2..3, "a short press while Jarvis is busy is one step at most ($brief from 2, ${JarvisAccessibility.instance?.lastPress} ms)")
+        val long = busy(screen, 1_800)
+        check(idle() && long == 2 to 2, "a long one doesn't touch the volume ($long from 2)")
+        // The whole app stands still, so Android takes the key: the volume may go up as long as it is down, but no longer.
+        val still = busy(JarvisAccessibility.instance!!.events, 50)
+        check(idle() && still.first == still.second && still.first < top, "the volume doesn't run away when Jarvis can't answer ($still from 2 of $top)")
         talk("open settings", begin = { Thread { hold(115, 1_600); say("key let go") }.start() })
         check(session.source == Source.VOLUME, "came from the volume key")
         check(until(4_000) { front() == "com.android.settings" }, "Settings is in front (${front()})")

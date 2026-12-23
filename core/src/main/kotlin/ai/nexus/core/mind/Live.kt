@@ -225,14 +225,17 @@ class Live(
         wakeAt = null
         val r = reading ?: return out
         val callOff = steps.indexOfLast { it.command.act == Act.CANCEL && it.part.sure >= 0.6f && it.part.more < 0.5f }
+        /** Taken back, by the look of it. "Text Rahul I'm coming, no …" can still go on with "problem". */
+        val held = ArrayList<Int>()
         for ((i, s) in steps.withIndex()) {
             val d = match(i)
             if (d != null) { redo(d, i, s, now)?.let { out += it }; continue }
             if (s.command.act == Act.NOTHING) continue
             // "… no, cancel": whatever was still waiting is forgotten, and what it had written disappears.
-            if (i < callOff || takenBack(r, i) || ended && i == steps.size - 1 && s.haste == Haste.END && Mind.doubtful(words)) {
+            val back = takenBack(r, i)
+            if (i < callOff || back || ended && i == steps.size - 1 && s.haste == Haste.END && Mind.doubtful(words)) {
                 draft?.let { out += Order.Drop(it.id); draft = null }
-                remember(nextId++, i, s)
+                if (back && !ended && i >= callOff) held += i else remember(nextId++, i, s)
                 continue
             }
             if (sameAgain(r, i, s)) { did += did.last().let { Did(it.id, it.command, range(s).toHashSet(), range(s).map { k -> words[k] }, open = false) }; continue }
@@ -247,6 +250,9 @@ class Live(
             val before = if (s.command.act == Act.CANCEL && s.command.flag("back")) steps.take(i).indexOfLast { it.command.act != Act.NOTHING }.takeIf { it >= 0 }?.let(::match)?.id?.takeIf { it in carriedOut } else null
             out += Order.Run(id, if (before == null) s.command else s.command.copy(fixed = s.command.fixed + ("step" to "$before")))
             carriedOut += id
+            // Something else is done instead: what was taken back before it stays that way.
+            for (h in held) remember(nextId++, h, steps[h])
+            held.clear()
             remember(id, i, s)
         }
         // Nothing is waiting: a draft whose words turned into something else is taken back.
@@ -294,6 +300,8 @@ class Live(
     private fun doubts(p: Part): List<String> {
         var at = p.to
         while (at > p.from + 1 && (words[at - 1] in regret || words[at - 1] in links) && p.slots.none { at - 1 in it.from until it.to }) at--
+        // "Are you coming or no" takes nothing back.
+        if (words.getOrNull(at) == "or") return emptyList()
         return words.drop(at).takeWhile { it in regret || it in links }.let { ws -> if (ws.any { it in regret }) ws else emptyList() }
     }
 

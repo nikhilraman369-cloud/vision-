@@ -281,9 +281,11 @@ commands.
 - **Second thoughts:** "call Mom, no, call Dad" calls Dad. "No, cancel" forgets what is still waiting and takes back
   the step before it if that was done already (an alarm, a switch, the volume); "in 10 minutes, no, 20" takes the second.
   A "no" or "actually" right after "call Mom" or "text Rahul" stops it at once, however late the recogniser brings the rest.
-- **The volume can't run away.** Android waits half a second for Jarvis to claim a pressed Volume Up. On a busy phone the
-  answer could come too late, and Android then never heard that the key was let go. Now it always does.
-  What you say not to do is never done ("don't call Mom"). "Undo" takes back everything the last sentence did, as far as possible.
+- **The volume can't run away.** Android waits half a second for Jarvis to claim a pressed Volume Up, then takes it and turns
+  the volume up until the key is let go, which it never heard. Now it always does, and keys are answered on a thread of
+  their own that nothing Jarvis draws can hold up.
+- **"No" inside a message** belongs to it ("I'm coming, no problem"), or puts it right: "I'm coming at 5, no, 6" sends 6, and
+  "I'm coming, no wait, I'm not coming" sends only the last part. "Ok thanks bro" and "thank you" are sent whole.
 - **It remembers what you're talking about**, for two minutes: "send it", "call her", "turn it off again", "open it".
   With nobody mentioned, "call her" calls nobody, and "send him …" goes to the open chat or to nobody.
 - **Talk that is no order does nothing:** "I already called Mom", "he said he will call me later". Jarvis never deletes
@@ -301,7 +303,7 @@ commands.
   they were opened. Jarvis puts the right one back, unless you touched the screen yourself in the meantime.
 - **A message goes to whoever you named and to nobody else.** "Send Mom I'm coming" is for Mom; "send hello" without a name
   only goes into the chat that is open. Only "reply …" and "say …" may answer the last message.
-- Tests: all 114 core tests pass, the ones about language also with the model in three other number formats. Exam used
+- Tests: all 115 core tests pass, the ones about language also with the model in three other number formats. Exam used
   while building: 211, 211 and 209 of 216 sentences right for three simulated speakers (steady, fast, slow); half of the
   steps run at the very last word they need.
 - **Sealed exam:** 130 sentences nobody had looked at, sat once with the finished model: 114, 116 and 111 of 130 right,

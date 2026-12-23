@@ -337,7 +337,7 @@ class Meaning(private val world: World, val directory: Directory) {
         }
         fun named(p: Part): Part {
             val said = p.slot("TEXT")
-            if (p.intent != "message" && p.intent != "reply" || said == null || said.from == p.from) return p
+            if (p.intent != "message" && p.intent != "reply" || said == null || said.from == p.from || p.text != null) return p
             val whom = p.slots.lastOrNull { it.slot == "CONTACT" && it.to <= said.from }
             // "Text Rahul thanks | bro": still what to write, and nobody else to write to.
             p.slots.firstOrNull { it.slot == "CONTACT" && it.from == said.to }?.takeIf { whom != null }?.let { c ->
@@ -389,14 +389,77 @@ class Meaning(private val world: World, val directory: Directory) {
             return listOf(p.copy(slots = p.slots.map { if (it === said) text else it }, to = to.to)) +
                 split(p.copy(slots = listOf(Span("CONTACT", said.from, text.from)) + p.slots.filter { it.slot != "CONTACT" && it !== said } + text, from = said.from))
         }
-        /** "Text Rahul no | Priya I'm coming": one message, whoever it is for. */
+        fun doubt(from: Int, to: Int) = (from until to).let { ws -> ws.any { r.words[it].w in corrected } && ws.all { r.words[it].w in rather } }
+        fun number(i: Int) = Numbers.parse(listOf(r.words[i].w)) != null
+        /** Nothing but a time or a number: "6", "at 5 pm". */
+        fun clock(s: Span) = (s.from until s.to).let { ws -> ws.any { number(it) || r.words[it].w in days } && ws.all { number(it) || r.words[it].w in days || r.words[it].w in clockwork } }
+        /**
+         * [p] writes [a], and then [b] puts it right: "I'm coming, no wait, I'm not coming", "at 4, no, at 5", "at 5, no, 6".
+         * When it isn't clear what it replaces, it is written the way it was said. [text]: [b] makes sense by itself.
+         */
+        fun mended(p: Part, a: Span, b: Span, to: Int, text: Boolean): Part {
+            val rest = p.slots.filter { it.slot != "TEXT" }
+            fun write(s: Span, words: String? = null) = p.copy(slots = (rest + s.copy(slot = "TEXT")).sortedBy { it.from }, to = to, text = words)
+            val sure = (a.to until b.from).any { r.words[it].w in instead }
+            val again = (a.to - 1 downTo a.from).firstOrNull { r.words[it].w == r.words[b.from].w }?.takeIf { sure || r.words[b.from].w in joints }
+            // A number stands for the last one before it.
+            val count = (b.from until b.to).firstOrNull(::number)
+            val n = if (again == null && (clock(b) || count == b.from && b.to - b.from <= 3)) (a.to - 1 downTo a.from).firstOrNull(::number) else null
+            // "… actually I'm not" needs what was before it.
+            val open = r.words[b.to - 1].w.let { it == "not" || it.endsWith("n't") }
+            if (open || again == null && n == null && !(sure && text)) return write(a.copy(to = b.to))
+            if (again == null && n == null || again == a.from) return write(b)
+            val start = again ?: (n!! downTo a.from).takeWhile(::number).last()
+            // "5 tomorrow, no, 6" keeps the "tomorrow", "10 minutes, no, 20 minutes" says its own.
+            val after = if (n == null) "" else r.said(n + 1 + (b.to - 1 - (count ?: (b.to - 1))), a.to)
+            return write(a.copy(to = b.to), listOf(r.said(a.from, start), r.said(b.from, b.to), after).filter { it.isNotBlank() }.joinToString(" "))
+        }
+        /** Begins the way an order does, so it is no more of a message. */
+        fun orders(q: Part): Boolean {
+            val v = (q.from until q.to).firstOrNull { r.words[it].w !in politely && r.words[it].w !in Mind.links } ?: return true
+            return q.intent in calledOff || r.words[v].w in doing || r.words[v].w in refusing || q.sure >= 0.9f && q.more < 0.3f && (v until q.to).any { r.words[it].w in doing }
+        }
         val whole = ArrayList<Part>()
-        for (q in r.parts) {
+        for (part in r.parts) {
+            var q = named(lone(part))
+            // Put right within one step.
+            val texts = if (q.intent in texting && q.text == null) q.slots.filter { it.slot == "TEXT" } else emptyList()
+            (1 until texts.size).firstOrNull { doubt(texts[it - 1].to, texts[it].from) }?.let { k -> q = mended(q, texts[k - 1], texts[k], q.to, true) }
+            // "Type hello, no wait, hi there": the end may be left over.
+            texts.singleOrNull()?.takeIf { t -> t.to < q.to && q.slots.none { it.from >= t.to } }?.let { t ->
+                val from = (t.to until q.to).firstOrNull { r.words[it].w !in rather } ?: return@let
+                if (doubt(t.to, from) && (from until q.to).any { r.words[it].w !in kindly }) q = mended(q, t, Span("TEXT", from, q.to), q.to, true)
+            }
+            // Put right by what was taken for a step of its own.
+            val before = whole.lastOrNull()
+            val a = before?.slot("TEXT")
+            if (a != null && before.text == null && before.intent in texting && doubt(a.to, q.from) && q.slot("CONTACT").let { it == null || it.from > q.from } && !orders(q)) {
+                whole[whole.size - 1] = mended(before, a, Span("TEXT", q.from, q.to), q.to, q.intent in texting && q.slot("TEXT")?.from == q.from).copy(more = q.more)
+                continue
+            }
+            // "Text Rahul no | Priya I'm coming": one message, whoever it is for.
             val p = whole.lastOrNull(); val said = p?.slot("TEXT")
             if (p == null || said == null || p.intent != "message" || said.to != q.from || (said.from until said.to).any { r.words[it].w !in rather } || (said.from until said.to).none { r.words[it].w in corrected } || name(Span("TEXT", q.from, q.to), 0.85) == null) whole += q
             else whole[whole.size - 1] = p.copy(slots = p.slots.map { if (it === said) it.copy(to = q.to) else it }, to = q.to, more = q.more)
         }
-        val parts = whole.map { named(lone(it)) }.flatMap(::split).flatMap(::each)
+        /** "Tell Mom thank | you", "reply ok | thanks bro": when politeness is all there is to write, all of it is. */
+        fun courteous(p: Part, next: Part?): Part {
+            val said = p.slot("TEXT") ?: return p
+            if (p.intent != "message" && p.intent != "reply" || p.text != null) return p
+            var to = said.to
+            // "I'm late | sorry bro" is an apology and takes nothing back.
+            val sorry = r.words.getOrNull(to)?.w == "sorry"
+            if (sorry) to++ else if ((said.from until said.to).any { r.words[it].w !in polite && r.words[it].w !in kindly }) return p
+            while (to < r.words.size && r.words[to].w in kindly) to++
+            if (sorry && to < r.words.size && r.words[to].w !in Mind.links) return p
+            // "Text Mom ok, please open YouTube": that one is for Jarvis.
+            if (next != null && to > next.from && (next.from until next.to).any { r.words[it].w !in kindly }) to = maxOf(said.to, next.from)
+            if (to == said.to) return p
+            return p.copy(slots = p.slots.filter { it.from !in said.to until to }.map { if (it === said) it.copy(to = to) else it }, to = maxOf(p.to, to))
+        }
+        val polished = ArrayList<Part>()
+        for ((k, q) in whole.withIndex()) if (polished.isEmpty() || q.to > polished.last().to) polished += courteous(named(lone(q)), whole.getOrNull(k + 1))
+        val parts = polished.flatMap(::split).flatMap(::each)
         return if (parts == r.parts) r else Reading(r.text, r.words, parts)
     }
 
@@ -714,7 +777,7 @@ class Meaning(private val world: World, val directory: Directory) {
         val loose by lazy { (p.from until p.to).filter { i -> p.slots.none { i >= it.from && i < it.to } }.map { r.words[it].w } }
 
         fun said(vararg w: String) = w.any { low.contains(" $it ") }
-        fun raw(slot: String): String? = p.slot(slot)?.let { r.said(it.from, it.to) }?.takeIf { it.isNotBlank() }
+        fun raw(slot: String): String? = (p.text?.takeIf { slot == "TEXT" } ?: p.slot(slot)?.let { r.said(it.from, it.to) })?.takeIf { it.isNotBlank() }
         fun words(slot: String): List<String> = raw(slot)?.let { plain(it) } ?: emptyList()
         fun put(name: String, v: Value?) { if (v != null) slots[name] = v }
         fun set(name: String, v: String?) { if (v != null) fixed[name] = v }
@@ -1482,6 +1545,17 @@ class Meaning(private val world: World, val directory: Directory) {
         /** Only these may go to whoever wrote last; "send …" and "write …" are for the chat that is open. */
         private val replying = setOf("reply", "answer", "respond", "back", "say", "bolo", "bol", "keh", "kehna", "kaho", "jawab")
         private val polite = setOf("thanks", "okay", "ok", "sorry", "yes", "no", "hi", "hello", "hey", "bye", "welcome", "congratulations", "congrats")
+        private val texting = setOf("message", "reply", "email", "type", "note")
+        /** "No, *wait*", "I *mean*": what was said before is wrong. After a mere "no" that isn't certain. */
+        private val instead = setOf("wait", "mean", "meant", "make", "rather")
+        private val calledOff = setOf("cancel", "undo", "stop")
+        private val refusing = setOf("don't", "dont", "never", "leave", "forget", "nothing", "nevermind", "ignore", "abort", "undo", "scratch", "turn", "switch")
+        private val joints = setOf("at", "by", "in", "on", "with", "to", "from", "for", "after", "before", "near", "around", "until", "till")
+        /** What polite words are followed by. */
+        private val kindly = setOf("thanks", "thank", "you", "please", "so", "much", "very", "a", "lot", "bro", "bhai", "yaar", "dude", "man", "buddy", "dear", "sir", "ma'am", "maam", "madam", "ok", "okay", "bye", "again")
+        private val days = setOf("today", "tomorrow", "tonight", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "noon", "midnight")
+        private val amPm = setOf("am", "pm", "a.m.", "p.m.")
+        private val clockwork = amPm + setOf("at", "by", "in", "on", "around", "about", "after", "before", "half", "past", "quarter", "to", "o'clock", "minute", "minutes", "mins", "hour", "hours", "days", "morning", "evening", "afternoon", "night", "next", "the")
         private val family = setOf(
             "mom", "mum", "mother", "mummy", "dad", "father", "papa", "brother", "sister", "wife", "husband", "son", "daughter", "uncle", "aunt", "aunty", "auntie", "cousin", "friend", "girlfriend",
             "boyfriend", "boss", "teacher", "doctor", "driver", "bhai", "didi", "grandma", "grandpa", "grandmother", "grandfather",
