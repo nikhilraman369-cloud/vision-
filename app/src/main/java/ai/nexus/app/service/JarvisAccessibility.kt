@@ -59,6 +59,8 @@ class JarvisAccessibility : AccessibilityService() {
         overlay.start()
         JarvisService.ensure(this)
         JarvisApp.get(this).session.warm()
+        // Volume Up is left alone in the camera. Finding out which app that is takes a moment, and a key can't wait.
+        Thread { runCatching { JarvisApp.get(this).world.defaultApp("camera") } }.start()
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
@@ -70,6 +72,7 @@ class JarvisAccessibility : AccessibilityService() {
 
     private fun teardown() {
         if (instance === this) instance = null
+        main.removeCallbacks(startTalking); main.removeCallbacks(keepLevel)
         if (::overlay.isInitialized) runCatching { overlay.stop() }
     }
 
@@ -136,11 +139,14 @@ class JarvisAccessibility : AccessibilityService() {
 
     fun isLauncher(pkg: String?) = pkg != null && (pkg in launchers || pkg.contains("launcher"))
 
-    /** The app window in front (Jarvis's own screens included, its bubble not). Never waits for that app. */
-    fun foreground(): String? {
+    /**
+     * The app window in front (Jarvis's own screens included, its bubble not). A window nobody has heard of yet is asked
+     * whose it is, which takes as long as that app is busy, unless there's no time to [ask].
+     */
+    fun foreground(ask: Boolean = true): String? {
         val ws = runCatching { windows }.getOrNull().orEmpty().filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
         val w = ws.firstOrNull { it.isActive || it.isFocused } ?: ws.firstOrNull() ?: return lastPkg
-        return owners[w.id] ?: w.root?.packageName?.toString()?.also { owners[w.id] = it } ?: lastPkg
+        return owners[w.id] ?: (if (ask) w.root else null)?.packageName?.toString()?.also { owners[w.id] = it } ?: lastPkg
     }
 
     fun previousApp(): String? {
@@ -414,37 +420,60 @@ class JarvisAccessibility : AccessibilityService() {
     private var talking = false
     /** How long Volume Up was down the last time, in milliseconds. */
     @Volatile var lastPress = 0L; private set
+    /** Android has the key as well: this app was too busy to say in time that it wants it. */
+    private var shared = false
+    /** How often that happened. */
+    @Volatile var timesShared = 0; private set
     private val audio by lazy { sys<AudioManager>() }
-    private val startTalking = Runnable { talking = true; JarvisApp.get(this).session.press(Source.VOLUME) }
+    private var level = 0
+    private var since = 0L
+    /** While somebody holds a [shared] key to talk, Android turns the volume up step by step. This takes each step back. */
+    private val keepLevel = object : Runnable {
+        override fun run() {
+            if (!pressed || SystemClock.uptimeMillis() - since > 60_000) return
+            val now = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+            if (now - level in 1..2) runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, level, 0) } else level = now
+            main.postDelayed(this, 40)
+        }
+    }
+    private val startTalking = Runnable { talking = true; if (shared) keepLevel.run(); JarvisApp.get(this).session.press(Source.VOLUME) }
 
     /**
      * Volume Up is a talk button while it is held: press, speak, let go. A short press turns the volume up as always.
      * During calls, ringing and in the camera (where it takes the photo) the key is left alone.
+     *
+     * Android waits half a second for the answer. After that it takes the key itself and turns the volume up until it hears
+     * that the key was let go, so it is always told that, whoever has the key.
      */
     override fun onKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode != KeyEvent.KEYCODE_VOLUME_UP) return false
         if (event.action == KeyEvent.ACTION_DOWN) {
-            if (pressed) return true
+            if (pressed) return !shared
             val app = JarvisApp.get(this)
-            if (!app.prefs.holdVolume || audio.mode != AudioManager.MODE_NORMAL || foreground().let { it != null && it == app.world.defaultApp("camera") }) return false
+            if (!app.prefs.holdVolume || audio.mode != AudioManager.MODE_NORMAL || foreground(ask = false).let { it != null && it == app.world.defaultApp("camera") }) return false
             pressed = true
-            main.postDelayed(startTalking, HOLD_MS)
-            return true
+            since = event.eventTime
+            main.postAtTime(startTalking, event.eventTime + HOLD_MS)
+            shared = SystemClock.uptimeMillis() - event.eventTime > ANSWER_MS
+            if (shared) { timesShared++; level = audio.getStreamVolume(AudioManager.STREAM_MUSIC) }
+            return !shared
         }
         if (!pressed) return false
         pressed = false
-        main.removeCallbacks(startTalking)
+        main.removeCallbacks(startTalking); main.removeCallbacks(keepLevel)
         lastPress = event.eventTime - event.downTime
         val volume = !talking || lastPress < BRIEF_MS
         if (talking) { talking = false; JarvisApp.get(this).session.run { if (volume) cancel() else release() } }
-        if (volume) runCatching { audio.adjustSuggestedStreamVolume(AudioManager.ADJUST_RAISE, AudioManager.USE_DEFAULT_STREAM_TYPE, AudioManager.FLAG_SHOW_UI) }
-        return true
+        if (volume && !shared) runCatching { audio.adjustSuggestedStreamVolume(AudioManager.ADJUST_RAISE, AudioManager.USE_DEFAULT_STREAM_TYPE, AudioManager.FLAG_SHOW_UI) }
+        return false
     }
 
     companion object {
         const val SYSTEMUI = "com.android.systemui"
         /** How long a press has to last to mean "talk". */
         const val HOLD_MS = 240L
+        /** An answer that takes longer than this may reach Android too late. */
+        const val ANSWER_MS = 300L
         /** Nobody says anything in less than this, so the volume was meant after all. */
         const val BRIEF_MS = 450L
         @Volatile var instance: JarvisAccessibility? = null; private set

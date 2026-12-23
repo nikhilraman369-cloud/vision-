@@ -43,7 +43,7 @@ class Prefs(context: Context) {
     /** "auto" (earbuds mic when the phone is locked, dark or in your pocket), "always" or "never". */
     var earbudsMic: String get() = str("earbuds_mic", "auto") ?: "auto"; set(v) = setStr("earbuds_mic", v)
     /** How long words take to show up after they were spoken, as learned on this phone (milliseconds). */
-    var lag: Long get() = sp.getLong("lag", 200); set(v) { if (v != lag) sp.edit().putLong("lag", v).apply() }
+    var lag: Long get() = sp.getLong("lag", 300); set(v) { if (v != lag) sp.edit().putLong("lag", v).apply() }
     var language: String get() = str("lang", "en-IN") ?: "en-IN"; set(v) = setStr("lang", v)
     var keepReady: Boolean get() = bool("keep_ready", true); set(v) = setBool("keep_ready", v)
 

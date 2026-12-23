@@ -280,10 +280,21 @@ class Live(
 
     /** "message Rahul … no wait, message Priya": the first one is dropped if it hasn't gone out. */
     private fun takenBack(r: Reading, i: Int): Boolean {
-        val next = steps.getOrNull(i + 1) ?: return false
         if (steps[i].haste < Haste.PAUSE) return false
+        // "Call Mom, no …": that is enough, whatever comes instead of it. After an "actually" something has to come.
+        val doubt = doubts(steps[i].part)
+        if (doubt.any { it in halt }) return true
+        val next = steps.getOrNull(i + 1) ?: return false
+        if (doubt.isNotEmpty() && next.part.to > steps[i].part.to + doubt.size) return true
         val between = (steps[i].part.to until next.part.from).map { r.words[it].w }
         return between.any { it in regret } || between.joinToString(" ").contains("i mean")
+    }
+
+    /** "Call Mom, *no wait* …": the words behind a step that take it back. The model can count them to it, or to what comes next. */
+    private fun doubts(p: Part): List<String> {
+        var at = p.to
+        while (at > p.from + 1 && (words[at - 1] in regret || words[at - 1] in links) && p.slots.none { at - 1 in it.from until it.to }) at--
+        return words.drop(at).takeWhile { it in regret || it in links }.let { ws -> if (ws.any { it in regret }) ws else emptyList() }
     }
 
     /** The moment this step may run if nothing more is said. */
@@ -301,12 +312,16 @@ class Live(
         val named = s.exact && s.part.sure >= 0.9f && s.command.act in named && s.part.to - s.part.from > 1 && !going
         // "Please don't …" says nothing yet, or the opposite of what comes.
         if (!over && words.last().let { it in nots || it == "not" && words.getOrNull(words.size - 2) == "do" }) return changedAt + pauseMs
+        // "Call Mom, actually …"
+        if (s.haste >= Haste.PAUSE && doubts(s.part).isNotEmpty()) return changedAt + pauseMs
         // "Scroll to the …": whatever it means so far, its end is still missing. So is that of "press sign …" and "make Chrome go …".
         val cut = going || !over && !named && (words.last() in open || s.command.act == Act.TAP && words.last() in halfLabels)
         val unsure = s.part.more > 0.5f && !named || s.part.sure < 0.5f || cut
         // "Take a photo in 10 …": not now, by the look of it.
         val timing = !over && s.command.act in Packed.alone && words.size - s.part.from > 2 && (words.last() in timely || words[words.size - 2] in timely && words.last()[0].isDigit())
-        val quiet = if (timing) Quiet.PAUSE else when (s.haste) {
+        // "Take a screenshot and send it … to Rahul": only after "type hello" is "send it" sure to be complete.
+        val whom = !over && s.command.act == Act.SEND_NOW && steps.take(i).none { it.command.act == Act.TYPE }
+        val quiet = if (timing || whom) Quiet.PAUSE else when (s.haste) {
             Haste.NOW -> when {
                 over && !unsure || begun -> Quiet.NONE
                 // Even if the sentence goes on ("open WhatsApp … and find Mom"), this is never wrong to have done already.
@@ -329,8 +344,10 @@ class Live(
         }
         if (quiet == Quiet.NONE) return Long.MIN_VALUE
         if (quiet == Quiet.END) return changedAt + pauseMs
-        // The voice goes on but no words come: the recogniser is catching its breath, not the speaker.
-        val byWords = changedAt + minOf(if (talking) quiet.words * 8 / 5 else quiet.words, pauseMs)
+        // The voice goes on but no words come, or it went on after the last one: the recogniser is catching its breath, not
+        // the speaker.
+        val still = talking || quietSince != null
+        val byWords = changedAt + minOf(if (still) quiet.words * 8 / 5 else quiet.words, pauseMs)
         // The voice may be silent while its last word is still on the way.
         val byVoice = quietSince?.let { maxOf(changedAt, it + minOf(maxOf(quiet.voice, lag.ms + 60), pauseMs)) } ?: return byWords
         return minOf(byWords, byVoice)
@@ -457,6 +474,8 @@ class Live(
         private val calls = setOf(Act.CALL, Act.WA_CALL, Act.CALL_SPEAKER, Act.VIDEO_CALL)
 
         private val regret = Mind.regret
+        /** Those that stop somebody by themselves. */
+        private val halt = setOf("no", "wait", "nahi", "nahin", "ruko", "oops")
 
         /** Done the moment the thing they name is heard. */
         private val named = setOf(Act.OPEN_APP, Act.TOGGLE)

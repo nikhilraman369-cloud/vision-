@@ -315,11 +315,32 @@ class DeviceTest : Instrumentation() {
         check(mine == plain && plain > 0, "short presses change the volume as always ($mine steps, without Jarvis $plain)")
         // Held a moment too long for a tap, too short to say anything. A busy test machine can stretch a press until it
         // really is a long one, so what counts is how long the key was down.
+        // The same goes for a machine too busy to answer Android in time, which then turns the volume up by itself.
+        val jarvis = JarvisAccessibility.instance!!
         var slow = 0
-        for (n in 1..4) { longest = 0; slow = presses(220); say("slow presses: up to $longest ms"); if (longest < JarvisAccessibility.BRIEF_MS) break }
-        if (longest < JarvisAccessibility.BRIEF_MS) check(slow == plain, "slow presses change the volume too ($slow steps)")
+        var clean = false
+        for (n in 1..4) {
+            longest = 0; val before = jarvis.timesShared
+            slow = presses(220); clean = longest < JarvisAccessibility.BRIEF_MS && jarvis.timesShared == before
+            say("slow presses: up to $longest ms, ${jarvis.timesShared - before} answered late, $slow steps")
+            if (clean) break
+        }
+        if (clean) check(slow == plain, "slow presses change the volume too ($slow steps)")
         else say("this machine can't press a key briefly enough to test slow presses")
         check(until(3_000) { session.state.stage == Stage.IDLE && !session.state.listening }, "and leave nothing behind (${session.state.stage})")
+        // Busy for so long that Android takes the key: the volume may go up a little, but it mustn't run away.
+        val top = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        for ((what, ms) in listOf("short" to 120L, "long" to 1_800L)) {
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, 2, 0)
+            val before = jarvis.timesShared
+            Handler(Looper.getMainLooper()).post { Thread.sleep(750) }
+            hold(115, ms)
+            Thread.sleep(1_200)
+            val first = audio.getStreamVolume(AudioManager.STREAM_MUSIC); Thread.sleep(700)
+            val then = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+            check(first == then && then < top, "a $what press while Jarvis is busy doesn't make the volume run away ($first, then $then of $top; ${jarvis.timesShared - before} answered late)")
+            check(until(4_000) { session.state.stage == Stage.IDLE && !session.state.listening }, "and nothing is left behind (${session.state.stage})")
+        }
         talk("open settings", begin = { Thread { hold(115, 1_600); say("key let go") }.start() })
         check(session.source == Source.VOLUME, "came from the volume key")
         check(until(4_000) { front() == "com.android.settings" }, "Settings is in front (${front()})")

@@ -343,6 +343,11 @@ class Meaning(private val world: World, val directory: Directory) {
             p.slots.firstOrNull { it.slot == "CONTACT" && it.from == said.to }?.takeIf { whom != null }?.let { c ->
                 return named(p.copy(slots = p.slots.filter { it !== c }.map { if (it === said) it.copy(to = c.to) else it }))
             }
+            // "Text Rahul, no, Priya, I'm coming."
+            val at = (said.from until said.to).firstOrNull { r.words[it].w !in rather } ?: said.from
+            if (whom != null && at > said.from && (said.from until at).any { r.words[it].w in corrected }) name(said.copy(from = at), 0.85)?.takeIf { r.words.getOrNull(at + it)?.w !in aboutThem }?.let { n ->
+                return p.copy(slots = p.slots.map { if (it === whom) it.copy(from = at, to = at + n) else if (it === said) it.copy(from = at + n) else it })
+            }
             // "Tell Rahul's | mom I'm coming" is for his mom.
             if (whom != null && whom.to == said.from && said.to - said.from > 1 && r.words[whom.to - 1].w.endsWith("'s") && r.words[said.from].w in family)
                 return p.copy(slots = p.slots.map { if (it === whom) it.copy(to = it.to + 1) else if (it === said) it.copy(from = it.from + 1) else it })
@@ -384,7 +389,14 @@ class Meaning(private val world: World, val directory: Directory) {
             return listOf(p.copy(slots = p.slots.map { if (it === said) text else it }, to = to.to)) +
                 split(p.copy(slots = listOf(Span("CONTACT", said.from, text.from)) + p.slots.filter { it.slot != "CONTACT" && it !== said } + text, from = said.from))
         }
-        val parts = r.parts.map { named(lone(it)) }.flatMap(::split).flatMap(::each)
+        /** "Text Rahul no | Priya I'm coming": one message, whoever it is for. */
+        val whole = ArrayList<Part>()
+        for (q in r.parts) {
+            val p = whole.lastOrNull(); val said = p?.slot("TEXT")
+            if (p == null || said == null || p.intent != "message" || said.to != q.from || (said.from until said.to).any { r.words[it].w !in rather } || (said.from until said.to).none { r.words[it].w in corrected } || name(Span("TEXT", q.from, q.to), 0.85) == null) whole += q
+            else whole[whole.size - 1] = p.copy(slots = p.slots.map { if (it === said) it.copy(to = q.to) else it }, to = q.to, more = q.more)
+        }
+        val parts = whole.map { named(lone(it)) }.flatMap(::split).flatMap(::each)
         return if (parts == r.parts) r else Reading(r.text, r.words, parts)
     }
 

@@ -278,6 +278,8 @@ class StoryTest {
             send rahul thanks => Rahul Verma: thanks
             send mom ok => Mummy: ok
             send dad yes and lock the phone => Papa: yes
+            text rahul no priya i'm coming => Priya: i'm coming
+            text rahul no priya is coming => Rahul Verma: no priya is coming
             tell rahul's mom i'm coming => rahul's mom: i'm coming
             send good night to mom and dad => Mummy: good night | Papa: good night
             say hi to mom => Mummy: hi
@@ -299,6 +301,13 @@ class StoryTest {
             }
             assertTrue(bad.isEmpty(), bad.joinToString("\n", "$word ms a word\n"))
         }
+        // However the words arrive, nobody is called or written to who was taken back while they did.
+        for (said in listOf("call mom no call dad", "call mom no dad", "call mom actually call dad", "call mom no wait", "text rahul no priya i'm coming", "take a screenshot and send it to rahul on whatsapp"))
+            for (bunch in 1..4) for (k in 0L..4L) {
+                val did = Bench.say(said, 330, 450, bunch = bunch, dice = java.util.Random(k * 7919)).fired.associateBy({ it.id }, { it.command }).values.filter { it.act != Act.CANCEL }
+                val right = when { said.endsWith("wait") -> emptyList(); said.startsWith("call") -> listOf("CALL Papa"); said.startsWith("text") -> listOf("MESSAGE Priya"); else -> listOf("SCREENSHOT null", "SEND_PHOTO Rahul Verma") }
+                assertEquals(right, did.map { "${it.act} ${it.value("contact")?.contact?.name}" }, "$said, bunches of $bunch, cut $k")
+            }
         // No chat is open: "send hello" goes to nobody, however many messages are waiting for an answer.
         val (p, out) = tell("send hello")
         assertFalse(out.single().ok, p.log.toString())
