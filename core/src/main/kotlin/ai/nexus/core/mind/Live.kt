@@ -149,9 +149,7 @@ class Live(
         val first = tail.parts.firstOrNull() ?: return r
         if (first.intent == "none" || first.sure < 0.75f || first.more > 0.5f && next !in links) return r
         settledTo = end
-        return Reading(r.text, r.words, tail.parts.map { p ->
-            p.copy(slots = p.slots.map { it.copy(from = it.from + end, to = it.to + end) }, from = p.from + end, to = p.to + end)
-        })
+        return Reading(r.text, r.words, tail.parts.map { it.moved(end) })
     }
 
     /**
@@ -219,6 +217,9 @@ class Live(
 
     private fun firstOpen(): Int = steps.indices.firstOrNull { steps[it].command.act != Act.NOTHING && match(it) == null } ?: -1
 
+    /** The numbers of the steps that were really done; the others were called off before that. */
+    private val carriedOut = HashSet<Int>()
+
     private fun advance(now: Long): List<Order> {
         val out = ArrayList<Order>()
         wakeAt = null
@@ -242,7 +243,10 @@ class Live(
                 return out
             }
             val id = newId(s, out)
-            out += Order.Run(id, s.command)
+            // "Set an alarm for 7 … no, cancel": it is set already, because nothing here waits. What was still waiting is forgotten above.
+            val before = if (s.command.act == Act.CANCEL && s.command.flag("back")) steps.take(i).indexOfLast { it.command.act != Act.NOTHING }.takeIf { it >= 0 }?.let(::match)?.id?.takeIf { it in carriedOut } else null
+            out += Order.Run(id, if (before == null) s.command else s.command.copy(fixed = s.command.fixed + ("step" to "$before")))
+            carriedOut += id
             remember(id, i, s)
         }
         // Nothing is waiting: a draft whose words turned into something else is taken back.

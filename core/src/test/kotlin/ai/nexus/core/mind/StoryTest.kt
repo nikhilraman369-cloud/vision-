@@ -320,6 +320,11 @@ class StoryTest {
             turn on do not disturb until tomorrow morning => Turn on Do Not Disturb | Turn off Do Not Disturb · tomorrow 9:00 AM
             play lofi for 30 minutes => Play “lofi” | Stop the music · 3:00 PM
             pause the music for 5 minutes => Pause | Play music · 2:35 PM
+            unmute after 5 minutes => Unmute · 2:35 PM
+            stop the music in 10 minutes no 20 minutes => Stop the music · 2:50 PM
+            open spotify and play kesariya for 20 minutes => Open Spotify | Play “kesariya” on Spotify | Stop the music · 2:50 PM
+            open youtube and play lofi for 30 minutes => Open YouTube | Play “lofi” on YouTube | Stop the music · 3:00 PM
+            open whatsapp and lock the phone in 10 minutes => Open WhatsApp | Lock the phone · 2:40 PM
             call mom in 10 minutes => Remind you · “Call Mummy” · 2:40 PM
             at 5 call mom => Remind you · “Call Mummy” · 5:00 PM
             call mom in the evening => Remind you · “Call Mummy” · 6:00 PM
@@ -365,6 +370,12 @@ class StoryTest {
         val (s, o) = tell("cancel the sleep timer") { waitingNow += "Stop the music" to NOW.plusMinutes(20); waitingNow += "Lock the phone" to NOW.plusMinutes(20) }
         assertEquals("Sleep timer off", o.single().text)
         assertEquals(listOf("Lock the phone"), s.waitingNow.map { it.first })
+        // "No, cancel" takes back the step before it, and only that one.
+        assertEquals(emptyList(), tell("lock the phone in 10 minutes no cancel").first.waitingNow.toList())
+        assertEquals(listOf("set torch true", "set torch false"), tell("turn on the torch no cancel").first.log.toList())
+        assertEquals(listOf("volume music 80", "volume music 50"), tell("set the volume to 80 no cancel that").first.log.toList())
+        assertEquals(listOf("set dnd true"), tell("turn on do not disturb and don't turn on bluetooth").first.log.toList())
+        assertEquals(listOf("set dnd true"), tell("turn on do not disturb and text mom i'm late no cancel").first.log.toList())
     }
 
     @Test fun `a step keeps its meaning while it waits`() {

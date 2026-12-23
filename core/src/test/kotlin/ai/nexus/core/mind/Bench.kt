@@ -153,6 +153,7 @@ object Bench {
             "SITE_SEARCH" -> v["site"]?.let { app(it) }?.let { a -> act = "SEARCH"; v.remove("site"); v["app"] = a }
             "GOOGLE" -> if (v.containsKey("whole")) { v.remove("whole"); v.remove("query") }
             "REFUSE" -> v.clear()
+            "CANCEL" -> v.remove("back")
             "ALARM" -> v.remove("dur")?.let { d -> v["when"] = world.now().plusSeconds(d.toLong()).toString() }
             "SCROLL" -> v.putIfAbsent("dir", "down")
             "SEEK_FWD" -> v.putIfAbsent("dur", "30"); "SEEK_BACK" -> v.putIfAbsent("dur", "10")

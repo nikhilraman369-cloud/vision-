@@ -368,7 +368,8 @@ class Session(private val app: JarvisApp) : Ears.Listener, Runner.Out {
         if (orders.isEmpty()) return
         val stop = orders.indexOfLast { it is Order.Run && it.command.act == Act.CANCEL }
         if (stop >= 0) stopRunning(t)
-        runner.take(if (stop < 0) orders else orders.filterIndexed { i, o -> i > stop || o is Order.Drop })
+        // Of a cancel the phone only hears when there is a finished step for it to take back.
+        runner.take(if (stop < 0) orders else orders.filterIndexed { i, o -> i > stop || o is Order.Drop || i == stop && o is Order.Run && o.command.key("step") != null })
         val now = SystemClock.uptimeMillis()
         for (o in orders) when (o) {
             is Order.Run -> {

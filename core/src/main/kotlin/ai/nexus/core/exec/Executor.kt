@@ -420,7 +420,7 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
         Act.STORAGE -> if (cmd.text("what") == "ram") ram() else storage()
 
         // Jarvis itself
-        Act.CANCEL -> Outcome.done("Cancelled")
+        Act.CANCEL -> callOff(cmd)
         Act.HELP -> Outcome.answer("Say it your way", "“Open Claude, type how to make cake, send it, then play Kesariya.” Jarvis starts while you're still talking.")
         Act.AGAIN -> again()
         Act.UNDO -> undo()
@@ -596,6 +596,9 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
         for (c in what) { last = execute(c); if (!last.ok) break }
         return last
     }
+
+    /** "… no, cancel": takes back the step before it, if it was done already and can be taken back. */
+    private fun callOff(cmd: Command): Outcome = cmd.key("step")?.toIntOrNull()?.let { undos.remove(it) }?.let { runCatching(it).getOrNull() } ?: Outcome.done("Cancelled")
 
     private fun undo(): Outcome {
         // "… no, undo that" means the step before it; said by itself, everything the last sentence did.

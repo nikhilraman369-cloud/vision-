@@ -278,8 +278,9 @@ commands.
   marks its steps, so "open YouTube", "I want to use YouTube" and "let me check what's going on on YouTube" are the same
   thing. The old list of phrases is gone from the app, and the phrasebook PDF with it.
 - **Long commands:** "open Claude and type how to make cake and then send it and then open YouTube and play Kesariya".
-- **Second thoughts:** "call Mom, no, call Dad" calls Dad. "No, cancel" takes back what hasn't gone out. What you say
-  not to do is never done ("don't call Mom"). "Undo" takes back everything the last sentence did, as far as possible.
+- **Second thoughts:** "call Mom, no, call Dad" calls Dad. "No, cancel" forgets what is still waiting and takes back
+  the step before it if that was done already (an alarm, a switch, the volume); "in 10 minutes, no, 20" takes the second.
+  What you say not to do is never done ("don't call Mom"). "Undo" takes back everything the last sentence did, as far as possible.
 - **It remembers what you're talking about**, for two minutes: "send it", "call her", "turn it off again", "open it".
   With nobody mentioned, "call her" calls nobody, and "send him …" goes to the open chat or to nobody.
 - **Talk that is no order does nothing:** "I already called Mom", "he said he will call me later". Jarvis never deletes

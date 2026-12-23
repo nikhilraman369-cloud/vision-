@@ -223,6 +223,10 @@ class DeviceTest : Instrumentation() {
         check(audio.getStreamVolume(AudioManager.STREAM_MUSIC) == v, "the volume waits (${audio.getStreamVolume(AudioManager.STREAM_MUSIC)}, it was $v)")
         check(until(14_000) { audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / top >= 80 }, "and changes by itself (${audio.getStreamVolume(AudioManager.STREAM_MUSIC)} of $top)")
         say("do not disturb: " + Settings.Global.getInt(targetContext.contentResolver, "zen_mode", -1))
+        // It is done at its last word, so a change of mind has to take it back.
+        val was = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+        talk("set the volume to 20 percent no cancel", shots = listOf(3_600L to "cancelled"))
+        check(until(3_000) { audio.getStreamVolume(AudioManager.STREAM_MUSIC) == was }, "no, cancel: the volume is back (${audio.getStreamVolume(AudioManager.STREAM_MUSIC)}, it was $was)")
         talk("turn off do not disturb and set the brightness to 70 percent")
         say("brightness: " + Settings.System.getInt(targetContext.contentResolver, Settings.System.SCREEN_BRIGHTNESS, -1))
         talk("set an alarm for 7 am and start a timer for 5 minutes", shots = listOf(4_200L to "alarm"))

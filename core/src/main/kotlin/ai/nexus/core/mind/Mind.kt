@@ -42,6 +42,12 @@ data class Part(
 ) {
     fun slot(name: String): Span? = slots.firstOrNull { it.slot == name }
 
+    /** The same step, [n] words further on. */
+    fun moved(n: Int): Part {
+        fun Span.moved() = copy(from = from + n, to = to + n)
+        return copy(slots = slots.map { it.moved() }, from = from + n, to = to + n, wait = wait?.moved())
+    }
+
     /** The step without the words that say when. */
     val own: Part get() {
         val w = wait ?: return this

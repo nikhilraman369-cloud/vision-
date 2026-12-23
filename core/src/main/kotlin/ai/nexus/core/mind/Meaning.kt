@@ -108,6 +108,12 @@ class Meaning(private val world: World, val directory: Directory) {
                 continue
             }
             if (lastSong.matches(all)) { out += Part("pause", 0.97f, 0.1f, emptyList(), q.from, q.to, Span("SONG", q.from + ws.indexOfFirst { it in thenEnd }, q.to)); continue }
+            // "Stop the music in 10 minutes, no, 20 minutes."
+            val said = last?.wait?.to?.takeIf { it >= last.to }
+            val a = said?.let { (it until end).firstOrNull { k -> w(k) !in rather } }
+            if (a != null && a > said && a >= q.from && (said until a).any { w(it) in corrected } && (says(a, end, day = true) || When.duration(time(plain(r.said(a, end)))) != null)) {
+                out[out.size - 1] = last.copy(wait = Span("WAIT", a, end)); continue
+            }
             // Nothing but a time. ("Show my calendar | tomorrow" is a day to look at.)
             if (says(from, end, day = true) && (q.intent != "calendar" || last != null && last.to == from && last.intent in puttable)) {
                 val text = last?.slots?.lastOrNull()?.takeIf { it.slot == "TEXT" && it.to == from }
@@ -132,6 +138,7 @@ class Meaning(private val world: World, val directory: Directory) {
                 q.intent == "video_record" && "video" !in ws && ws.any { it in stills } -> if ("selfie" in ws) "selfie" else "photo"
                 (q.intent == "alarm" || q.intent == "mute") && (verb == "silent" || verb == "mute") && ws.none { it == "alarm" || it == "alarms" } && (q.intent == "alarm" || "phone" in ws) -> "silent"
                 q.intent == "alarm" && verb == "vibrate" -> "vibrate"
+                verb == "unmute" -> "unmute"
                 q.intent == "alarm" && verb == "play" && ws.none { it == "alarm" || it == "wake" } -> "play"
                 q.intent == "tap" && (verb == "open" || verb == "launch") && q.slot("APP") != null -> "open"
                 else -> q.intent
@@ -181,7 +188,7 @@ class Meaning(private val world: World, val directory: Directory) {
     /** The words that say when are part of their step again: [Live] goes by where a step stands in the sentence. */
     private fun rejoined(r: Reading): Reading = if (r.parts.none { it.wait != null }) r else Reading(r.text, r.words, r.parts.map { p ->
         val w = p.wait
-        if (w == null) p else if (w.to == p.from) p.copy(from = w.from) else if (w.from == p.to) p.copy(to = w.to) else p
+        if (w == null) p else if (w.to == p.from) p.copy(from = w.from) else if (w.from >= p.to) p.copy(to = w.to) else p
     })
 
     /** The time that these words name. */
@@ -209,7 +216,8 @@ class Meaning(private val world: World, val directory: Directory) {
             if (w.slot == "SONG") set("after", "song")
             else if (length != null) slots["when"] = Value(Kind.WHEN, r.said(w.from, w.to), plain(r.said(w.from, w.to)), 1.0, moment = Moment(world.now().plusSeconds(length).withNano(0), hasDate = false, hasTime = true))
             else moment()
-            if ("when" !in slots && "after" !in fixed) return now.copy(part = p)
+            // It is for some other time, so whatever happens it isn't done now.
+            if ("when" !in slots && "after" !in fixed) return Step(p, Command(Act.NOTHING), Haste.END)
             exact = now.exact
             if (alone) { set("do", Packed.write(c)); return done(Act.LATER, Haste.WORD) }
             Describe.line(c).let { slots["text"] = Value(Kind.TEXT, it, plain(it), 1.0) }
@@ -943,7 +951,8 @@ class Meaning(private val world: World, val directory: Directory) {
             }
 
             // ------------------------------------------------ Jarvis itself
-            "cancel" -> done(Act.CANCEL)
+            // "Don't …" is no more than that; "no, cancel" is about what was just done, too.
+            "cancel" -> { if (!said("don't", "dont", "never", "need") || said("never mind")) set("back", "1"); done(Act.CANCEL) }
             "help" -> done(Act.HELP)
             "again" -> done(Act.AGAIN)
             "undo" -> done(Act.UNDO)
@@ -1457,6 +1466,8 @@ class Meaning(private val world: World, val directory: Directory) {
         private val facts = setOf("weather", "news", "define")
         private val onClock = setOf("at", "around", "tomorrow", "tonight", "every", "everyday")
         private val onDays = setOf("today", "on", "this", "next", "by", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+        private val corrected = setOf("no", "sorry", "actually", "wait", "mean", "meant", "make", "rather", "nahi", "nahin")
+        private val rather = corrected + setOf("i", "it", "that")
         private val untilThen = setOf("till", "until", "til")
         private val courtesy = setOf("please", "jarvis", "na", "yaar", "bro", "ok", "okay", "thanks")
         private val endings = setOf("cancel", "stop", "off", "delete", "remove", "end", "disable", "kill", "clear")

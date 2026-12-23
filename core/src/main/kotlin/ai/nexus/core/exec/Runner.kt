@@ -89,7 +89,8 @@ class Runner(private val x: Executor, private val out: Out, prepare: () -> Unit 
                 is Order.Draft -> { out.preparing(o.id, o.command); x.draft(o.id, o.command) }
                 is Order.Drop -> { x.drop(o.id); rest() }
                 is Order.Run -> {
-                    if (o.command.act == Act.CANCEL) return
+                    // Unless there is something to take back, there is nothing to do and nothing to show.
+                    if (o.command.act == Act.CANCEL && o.command.key("step") == null) return
                     out.started(o.id, o.command)
                     val r = x.run(o.id, o.command)
                     out.finished(o.id, o.command, if (cancelled) Outcome.fail("Stopped") else r)
