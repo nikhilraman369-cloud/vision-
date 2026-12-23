@@ -112,7 +112,7 @@ class Mind(private val net: Net, private val pieces: Pieces, private val labels:
             val need = labels.need[k]
             if (need != null && slots.none { it.slot == need }) likeliest(m, g, need, offset)?.let { slots += it }
             val part = Part(labels.intents[k], sure.toFloat(), more.toFloat(), slots, g.first() + offset, g.last() + offset + 1)
-            if (need != null && part.intent in each && slots.count { it.slot == need } > 1) apart(part, need, words) else listOf(part)
+            if (need != null && part.intent in each && slots.count { it.slot == need } > 1) apart(part, need, words) else mended(part, words).flatMap { perPerson(it, words) }
         }
     }
 
@@ -148,7 +148,38 @@ class Mind(private val net: Net, private val pieces: Pieces, private val labels:
         }
     }
 
+    /** "call Mom no call Dad", "navigate to work wait home": the correction is a step of its own, and takes the first one's place. */
+    private fun mended(p: Part, words: List<Spoken>): List<Part> {
+        for (k in 1 until p.slots.size) {
+            val a = p.slots[k - 1]
+            val b = p.slots[k]
+            if (a.slot != b.slot || a.slot in long && a.slot != "QUERY") continue
+            val at = (a.to until b.from).firstOrNull { words[it].w in regret } ?: continue
+            var from = at
+            while (from < b.from && (words[from].w in regret || words[from].w == "i" || words[from].w == "mean")) from++
+            return listOf(p.copy(more = 0f, slots = p.slots.take(k), to = at)) + mended(p.copy(slots = p.slots.drop(k), from = from), words)
+        }
+        return listOf(p)
+    }
+
+    /** "tell Neha I'll call later and tell Rahul the meeting moved": another person and another text make another message. */
+    private fun perPerson(p: Part, words: List<Spoken>): List<Part> {
+        val said = p.slots.firstOrNull { it.slot == "TEXT" } ?: return listOf(p)
+        val next = p.slots.firstOrNull { it.slot == "CONTACT" && it.from >= said.to } ?: return listOf(p)
+        if (p.slots.none { it.slot == "CONTACT" && it.to <= said.from } || p.slots.none { it.slot == "TEXT" && it.from >= next.to }) return listOf(p)
+        var from = said.to
+        while (from < next.from && words[from].w in links) from++
+        return listOf(p.copy(more = 0f, slots = p.slots.filter { it.to <= said.to }, to = said.to)) +
+            perPerson(p.copy(slots = p.slots.filter { it.from >= from }, from = from), words)
+    }
+
     companion object {
+        /** Words that start the next step. */
+        internal val links = setOf("and", "then", "after", "next", "also", "aur", "phir", "fir", "uske", "or", "followed", "finally", "lastly", "plus")
+
+        /** Words that take back what was just said. */
+        internal val regret = setOf("no", "wait", "sorry", "actually", "nahi", "nahin", "ruko", "oops", "instead", "scratch")
+
         const val MAX = 120
         /** How likely a word must be to stand in for a slot the model left out. */
         private const val HINT = 0.12f

@@ -11,10 +11,11 @@ STEPS = int(sys.argv[5]) if len(sys.argv) > 5 else 4000
 LAYERS = int(sys.argv[6]) if len(sys.argv) > 6 else 6
 GO_ON = sys.argv[7] if len(sys.argv) > 7 else None
 BUDGET, POOL = 4096, 4096
-torch.manual_seed(2 if GO_ON else 1); random.seed(2 if GO_ON else 1)
+torch.manual_seed(4 if GO_ON else 1); random.seed(4 if GO_ON else 1)
 torch.set_num_threads(4)
 tok = Pieces(vocab)
 rows = data.load_massive(massive)
+data.load_words(vocab)
 
 
 def batches():

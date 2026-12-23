@@ -16,6 +16,9 @@ class Loudness {
     /** The voice can be told from the room, and it is speaking right now. */
     val speaking: Boolean get() = spoke && quietSince == null
 
+    /** A voice was heard at all. */
+    val heard: Boolean get() = spoke
+
     fun level(db: Float, now: Long) {
         if (floor.isNaN()) { floor = db; peak = db; return }
         // Both ends jump out quickly and creep back slowly.

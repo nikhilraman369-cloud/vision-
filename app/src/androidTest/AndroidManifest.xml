@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only in the test APK that runs on CI's emulator, never in Jarvis itself: a recogniser that speaks a script, and a chat app. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+    <application android:label="Jarvis device test">
+        <service
+            android:name="ai.nexus.app.device.FakeEars"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+            </intent-filter>
+        </service>
+        <receiver
+            android:name="ai.nexus.app.device.FakeEars$Script"
+            android:exported="true" />
+        <activity
+            android:name="ai.nexus.app.device.ChatActivity"
+            android:exported="true"
+            android:label="Claude"
+            android:launchMode="singleTask"
+            android:taskAffinity="ai.nexus.app.device.chat"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

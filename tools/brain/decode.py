@@ -12,6 +12,27 @@ PLACES = {"in", "on", "from", "inside", "using", "with", "via", "through", "of"}
 EACH = {"open", "close", "install", "update", "uninstall", "on", "off", "toggle"}  # said in rows without their verb
 
 
+REGRET = {"no", "wait", "sorry", "actually", "nahi", "nahin", "ruko", "oops", "instead", "scratch"}
+
+
+def mended(found, words):
+    """"call Mom no call Dad": the correction is a step of its own."""
+    for k in range(1, len(found)):
+        a, b = found[k - 1], found[k]
+        if a[0] != b[0] or a[0] in ("TEXT", "WHEN", "DUR"): continue
+        if any(w in REGRET for w in words[a[2] + 1:b[2] - len(b[1]) + 1]): return [found[:k]] + mended(found[k:], words)
+    return [found]
+
+
+def per_person(found):
+    """"tell Neha I'll call later and tell Rahul the meeting moved": another person and another text make another message."""
+    text = next((k for k, f in enumerate(found) if f[0] == "TEXT"), None)
+    if text is None: return [found]
+    who = next((k for k in range(text + 1, len(found)) if found[k][0] == "CONTACT"), None)
+    if who is None or all(f[0] != "CONTACT" for f in found[:text]) or all(f[0] != "TEXT" for f in found[who + 1:]): return [found]
+    return [found[:text + 1]] + per_person(found[text + 1:])
+
+
 def likeliest(slot, ix, kind):
     """"open" has to open something: the words most likely to be it, when none was marked for sure. The same as Mind.kt."""
     b, i = TAGS.index("B-" + kind), TAGS.index("I-" + kind)
@@ -58,7 +79,8 @@ def steps(words, seg, slot, intent, final=True):
             for n, t in enumerate(things):
                 lo = things[n - 1][2] if n else -1; hi = t[2] if n < len(things) - 1 else 10 ** 6
                 out.append((intent_, [(k, " ".join(w)) for k, w, e in found if lo < e <= hi], logits))
-        else: out.append((intent_, [(k, " ".join(w)) for k, w, _ in found], logits))
+        else:
+            for f in [y for x in mended(found, words) for y in per_person(x)]: out.append((intent_, [(k, " ".join(w)) for k, w, _ in f], logits))
     return out
 
 

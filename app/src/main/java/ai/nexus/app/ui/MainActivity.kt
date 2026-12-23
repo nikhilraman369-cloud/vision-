@@ -105,7 +105,8 @@ class MainActivity : Activity() {
 
     private fun build() {
         pages = FrameLayout(this).apply { setBackgroundColor(Theme.BG) }
-        val col = column()
+        // Takes the focus, so the text box doesn't.
+        val col = column().apply { isFocusableInTouchMode = true }
 
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         top.addView(text(20f, Theme.TEXT, Theme.bold, "JARVIS").apply { letterSpacing = 0.3f }, lp(0, -2, l = dp(4), weight = 1f))
@@ -202,7 +203,7 @@ class MainActivity : Activity() {
         }
         title.textSize = if (s.heard.length > 60) 19f else 24f
         detail.text = when {
-            s.stage == Stage.IDLE -> "One thing or five, in your own words.\n${s.let { app.prefs.pauseSeconds }} quiet seconds end it."
+            s.stage == Stage.IDLE -> "One thing or five, in your own words.\n${app.prefs.pauseSeconds} quiet seconds end it."
             asking -> listOfNotNull(s.detail, if (s.stage == Stage.CONFIRM) "Going ahead in ${s.countdown}" else null).joinToString("\n")
             s.stage == Stage.RESULT && !told && s.heard.isNotBlank() && (!s.ok || s.answer || s.steps.isEmpty()) -> listOfNotNull(s.title, s.detail).joinToString("\n")
             s.stage == Stage.RESULT -> s.detail.takeIf { !told }
@@ -245,7 +246,7 @@ class MainActivity : Activity() {
         val phoneControl = Setup.items.first { it.title == "Phone control" }
         way("bubble", "Tap", "the bubble on the edge", control && app.prefs.bubble) { if (!control) phoneControl.fix(this) else app.prefs.bubble = true }
         way("power", "Hold power", "pocket or locked", Setup.assistant(this)) { Setup.power.fix(this) }
-        way("keys", "Hold Volume Up", "let go when done", control && app.prefs.holdVolume) { if (!control) phoneControl.fix(this) else app.prefs.holdVolume = true }
+        way("keys", "Hold volume", "Volume Up; let go when done", control && app.prefs.holdVolume) { if (!control) phoneControl.fix(this) else app.prefs.holdVolume = true }
     }
 
     private fun way(glyph: String, name: String, note: String, on: Boolean, fix: () -> Unit) {
@@ -327,7 +328,7 @@ class MainActivity : Activity() {
         val langs = listOf("en-IN", "en-US", "en-GB")
         val mics = listOf("auto", "always", "never")
         col.addView(group(
-            pickRow("wave", "Stop listening after", pauses.map { "$it s" }, pauses.indexOf(p.pauseSeconds).coerceAtLeast(0), "of silence. Steps don't wait for this: they run while you talk.") { p.pauseSeconds = pauses[it] },
+            pickRow("wave", "Listening ends after a pause of", pauses.map { "$it s" }, pauses.indexOf(p.pauseSeconds).coerceAtLeast(0), "Steps don't wait for it: they run while you talk.") { p.pauseSeconds = pauses[it] },
             toggleRow("keys", "Hold Volume Up to talk", "A short press still turns the volume up.", p.holdVolume) { p.holdVolume = it },
             pickRow("earbuds", "Earbuds microphone", listOf("Auto", "Always", "Never"), mics.indexOf(p.earbudsMic).coerceAtLeast(0), "Auto: when the phone is locked or in your pocket.") { p.earbudsMic = mics[it] },
             pickRow("globe", "Accent", listOf("India", "US", "UK"), langs.indexOf(p.language).coerceAtLeast(0)) { p.language = langs[it] },

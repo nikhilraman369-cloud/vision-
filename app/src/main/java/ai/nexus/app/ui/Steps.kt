@@ -60,7 +60,7 @@ class StepsView(ctx: Context, private val most: Int = 5) : LinearLayout(ctx) {
     private class Row(ctx: Context) : LinearLayout(ctx) {
         val icon = Glyph(ctx, "spark", Theme.TEXT_DIM)
         val title = ctx.text(14.5f, Theme.TEXT, Theme.bold).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
-        val note = ctx.text(13f, Theme.TEXT_DIM).apply { maxLines = 6; ellipsize = TextUtils.TruncateAt.END }
+        val note = ctx.text(13f, Theme.TEXT_DIM).apply { maxLines = 8; ellipsize = TextUtils.TruncateAt.END }
         val mark = Mark(ctx)
         init {
             orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -76,7 +76,12 @@ class StepsView(ctx: Context, private val most: Int = 5) : LinearLayout(ctx) {
             title.setTextColor(if (v.progress == Progress.OFF) Theme.TEXT_FAINT else Theme.TEXT)
             title.paintFlags = if (v.progress == Progress.OFF) title.paintFlags or Paint.STRIKE_THRU_TEXT_FLAG else title.paintFlags and Paint.STRIKE_THRU_TEXT_FLAG.inv()
             note.text = v.note
-            note.setTextColor(if (v.progress == Progress.FAILED) Theme.BAD else Theme.TEXT_DIM)
+            // An answer is what you came for: it is the big line, the question the small one.
+            val answer = v.note != null && v.progress == Progress.DONE
+            note.textSize = if (answer) 18f else 13f
+            title.textSize = if (answer) 13f else 14.5f
+            note.setTextColor(if (v.progress == Progress.FAILED) Theme.BAD else if (answer) Theme.TEXT else Theme.TEXT_DIM)
+            if (answer) title.setTextColor(Theme.TEXT_DIM)
             note.gone(v.note.isNullOrBlank())
             icon.kind = glyphFor(v.cat)
             icon.color = if (v.progress == Progress.HEARD) Theme.TEXT_DIM else c

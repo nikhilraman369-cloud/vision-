@@ -297,7 +297,7 @@ class Live(
     private fun redo(d: Did, i: Int, s: Step, now: Long): Order? {
         val w = range(s).map { words[it] }
         if (w == d.words) return null
-        if (sign(s.command) == sign(d.command)) { d.at = range(s).toHashSet(); d.words = w; return null }
+        if (alike(d.command, s.command)) { d.at = range(s).toHashSet(); d.words = w; return null }
         if (did.last() !== d || d.command.act !in harmless || s.command.act == Act.NOTHING) return null
         if (now < readyAt(i, s)) { wakeAt = readyAt(i, s); return null }
         val c = rest(d.command, s.command)
@@ -354,15 +354,14 @@ class Live(
     }
 
     companion object {
-        /** Words that start the next step. */
-        private val links = setOf("and", "then", "after", "next", "also", "aur", "phir", "fir", "uske", "or", "followed", "finally", "lastly", "plus")
+        private val links = Mind.links
 
         private val again = setOf("again", "more", "once", "another", "aur", "phir", "next")
 
         /** Saying these in different words still means doing them again. */
         private val repeats = setOf(Act.SCROLL, Act.SWIPE, Act.BACK, Act.NEXT, Act.PREVIOUS, Act.NEXT_ITEM, Act.PREV_ITEM, Act.NEXT_TRACK, Act.PREV_TRACK, Act.TAP, Act.TAP_NTH, Act.TAP_NUMBER, Act.ENTER, Act.DELETE_WORD, Act.SEEK_FWD, Act.SEEK_BACK, Act.ZOOM, Act.TYPE)
 
-        private val regret = setOf("no", "wait", "sorry", "actually", "nahi", "nahin", "ruko", "oops", "instead", "scratch")
+        private val regret = Mind.regret
 
         /** Done the moment the thing they name is heard. */
         private val named = setOf(Act.OPEN_APP, Act.TOGGLE)
@@ -380,6 +379,12 @@ class Live(
             Act.WEATHER, Act.NEWS, Act.DEFINE, Act.OPEN_CHAT, Act.SHOW_MESSAGES, Act.PHOTOS, Act.LAST_PHOTO, Act.DOWNLOADS, Act.SHOW_NOTES,
             Act.TIME, Act.DATE, Act.BATTERY, Act.STATUS, Act.STORAGE, Act.DIALER, Act.CALL_LOG, Act.STORE, Act.APP_INFO, Act.SELFIE, Act.PHOTO,
         )
+
+        private val searches = setOf(Act.SEARCH, Act.GOOGLE)
+
+        /** The same thing in other words, or the same search with its place no longer mentioned. */
+        private fun alike(old: Command, new: Command): Boolean = sign(old) == sign(new) ||
+            old.act in searches && new.act in searches && old.text("query") == new.text("query") && (new.value("app") == null || new.value("app")?.app == old.value("app")?.app)
 
         /** Two commands with the same signature do the same thing. */
         fun sign(c: Command): String = c.act.name + c.slots.map { (k, v) ->

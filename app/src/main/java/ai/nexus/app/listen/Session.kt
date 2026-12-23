@@ -111,6 +111,7 @@ class Session(private val app: JarvisApp) : Ears.Listener, Runner.Out {
     private val loud = Loudness()
     @Volatile private var quietSince: Long? = null
     @Volatile private var speaking = false
+    @Volatile private var voiced = false
     @Volatile private var words = ""
     @Volatile private var wordsAt = 0L
     private val wake by lazy { app.sys<PowerManager>().newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jarvis:talk").apply { setReferenceCounted(false) } }
@@ -154,7 +155,7 @@ class Session(private val app: JarvisApp) : Ears.Listener, Runner.Out {
 
     private fun openEars(buds: Boolean, src: Source) {
         open = true
-        loud.reset(); quietSince = null; speaking = false; words = ""
+        loud.reset(); quietSince = null; speaking = false; voiced = false; words = ""
         runCatching { wake.acquire(120_000) }
         ears.start(buds, app.prefs.language, names, headsetVr = src == Source.HEADSET && buds)
     }
@@ -173,8 +174,8 @@ class Session(private val app: JarvisApp) : Ears.Listener, Runner.Out {
         val now = SystemClock.uptimeMillis()
         // The key was only tapped: go on listening like after a tap on the bubble.
         if (t.held && t.live.heardAt == null) { t.held = false; t.live.pauseMs = t.pause; t.began = now; publish(); schedule(); return@post }
-        val silent = quietSince?.let { now - it } ?: 0
-        if (silent >= 400 || t.live.heardAt.let { it != null && now - it >= 900 }) { over(t); return@post }
+        val silent = quietSince?.let { now - it } ?: if (voiced) 0 else 400
+        if (silent >= 400 && (t.live.heardAt != null || !voiced) || t.live.heardAt.let { it != null && now - it >= 900 }) { over(t); return@post }
         // The last word may still be on its way.
         t.closing = now + LAST_WORDS
         main.post { ears.stop() }
@@ -241,6 +242,7 @@ class Session(private val app: JarvisApp) : Ears.Listener, Runner.Out {
         val now = SystemClock.uptimeMillis()
         loud.level(db, now)
         speaking = loud.speaking
+        voiced = loud.heard
         val q = loud.quietSince
         if (q != quietSince) {
             quietSince = q

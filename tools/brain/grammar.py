@@ -39,6 +39,16 @@ G = {
 ={{app}} (kholke|khol ke) (do|dikhao)
 (open|go to|visit|load|browse) [the] [website|site|page] {{url}}
 ={{url}} [kholo|open karo]
+(let me|i want to|i need to|i have to) (check|see|look at) (what's going on|what is going on|what's happening|what's new|what is new|something) (on|in) {{app}}
+=i (want|need|would like|wanna) to (watch|see|find|look for|do|check) something (on|in) {{app}}
+=i (want|need|would like|wanna) to (chat|talk|text|be|go live) on {{app}}
+=what's (new|happening|going on) (on|in) {{app}}
+(search|find|look for|look up|watch|play|buy|order|do) something (on|in) {{app}}
+=i (want|need|would like|wanna) to order [some] food (on|from) {{app}}
+=i (want|need|would like|wanna) to (play) {{game}} [now|for a bit]
+(go|get|come) (back|back over) (to|into) {{app}}
+(open|launch|start) {{app}} (again|once more|one more time|back up)
+=jaldi [se] {{app}} (kholo|khol do|khol|open karo|chalao)
 """,
 "close": """
 (close|exit|quit|kill|shut|shut down|close down|force stop|force close|end|stop|terminate|leave|get out of|get rid of|close out|close out of|turn off|swipe away) [the|my] {app} [app]
@@ -50,14 +60,18 @@ G = {
 =exit
 =quit
 =close
-=(i am|i'm) (done|finished|through) (with|using) [this|this app|{app}]
 =i (don't|do not) (need|want|use) {app} [open|running|anymore|now|any more]
-=(no more|enough of|enough) {app} [for now|for today]
 =i want to (close|quit|leave|exit|get out of) [this|this app|{app}]
 ={app} (band karo|band kar do|band kar de|band kardo|close karo|close kar do|hatao|hata do|se bahar aao)
 =(ye|yeh|is) app [ko] (band karo|band kar do|hatao|close karo)
 =(isko|ise) (band karo|band kar do|hatao)
 =(bas|ab) {app} (band karo|band kar do)
+=(i am|i'm) (done|finished|through) (with|using) (this|this app|{app}|{app}|{app}) [now|for now|for today]
+=(i am|i'm) (done|finished) here
+(get|take|remove) {app} (off my screen|off the screen|from the screen|from my screen)
+=(enough of|enough|that's enough|no more of) {app} [for now|for today|today]
+(make|let) {app} (go away|disappear|close)
+(shut|turn|close) {app} (down|off) [please|for me]
 """,
 "close_all": """
 (close|clear|kill|remove|shut|end|stop|swipe away|quit|get rid of|wipe|wipe out) all [the|my|of the|of my] [open|running|recent|background|opened|active|other] (apps|applications|app|tabs|windows|things)
@@ -252,12 +266,15 @@ scroll up {n} (times|pages)
 (scroll|go) all the way up
 =(top|beginning|start) of [the|this] (page|list|chat|screen|feed)
 =(sabse|bilkul|ekdum) upar [jao|chalo|le jao]
+(go|take me|jump|scroll|get|move|bring me) [back] [up] (to the top|to the start|to top|up to the top|on top) [again|please|of it]
+=(back|go back|scroll back) to the top
 """,
 "scroll_bottom": """
 (scroll|go|jump|take me|move|skip|get|bring me) [all the way] [down] to [the] [very] (bottom|end) [of the (page|list|chat|screen|feed)|of this|of this page]
 (scroll|go) all the way down
 =(bottom|end) of [the|this] (page|list|chat|screen|feed)
 =(sabse|bilkul|ekdum) neeche [jao|chalo|le jao]
+(go|take me|jump|scroll|get|move|bring me) [down] (to the bottom|to the end|to bottom|to the last|down to the bottom) [please|of it]
 """,
 "swipe_left": """
 (swipe|slide|flick) [to the] left [{times}|again|once]
@@ -299,6 +316,7 @@ swipe down {n} times
 =[the] {ord} (one|result|option|video|link|item) [please]
 ={ord} (one|wala|wali|video|result|option|wale pe) (kholo|open karo|chalao|pe click karo|select karo|click karo|dikhao)
 =i want [to see|to open] the {ord} (one|result|option|video|link)
+(open|play|tap|click|choose|select|pick|press) [on] [the] {lastone} [one|video|result|chat|item|option|post|photo|message]
 """,
 "tap_number": """
 (tap|click|press|select|choose|open|hit|go for) number {n}
@@ -411,7 +429,6 @@ pull (down to refresh|to refresh)
 =(not this one|not this song|i'm tired of this song|this song sucks|boring) [next|skip|skip it|next one]
 """,
 "previous": """
-(play|go to|go back to|switch to|show|show me|open|skip back to|return to|put on) [the] (previous|last|prev|earlier) (song|track|one|video|reel|photo|picture|story|short|episode|post|slide)
 (go|skip|jump) back [a|one] (song|track|video|photo|reel|story)
 play the (last|previous) (song|track|one) [again|once more]
 play (that|the) last (song|one) again
@@ -419,6 +436,8 @@ play (that|the) last (song|one) again
 =(previous|prev|last) (song|track|one|video|photo|reel|gaana|story)
 =previous
 =(pichla|pichhla|pichli|pehle wala) (gaana|song|video|reel|photo|gana|wala) [chalao|lagao|bajao|dikhao|play karo]
+(play|go to|go back to|switch to|show|show me|open|skip back to|return to|put on) [the] (previous|prev|earlier) (song|track|one|video|reel|photo|picture|story|short|episode|post|slide)
+(play|go back to|put on|skip back to|return to) [the] last (song|track)
 """,
 "btn_like": """
 like [this|it|that|the] [post|video|reel|photo|picture|song|tweet|comment|story|short|one]
@@ -684,6 +703,11 @@ hold (the|this) (call|line)
 ={who} ko {hmsg} (bhejo|bhej do|send karo|message karo|msg karo|bol do|send kar do|bhej de|likh ke bhejo|likh do)
 ={who} ko (bolo|bol do|bata do|batao|bol|bata|keh do) [ki] {hmsg}
 =(message|msg|text|bolo|message karo) {who} ko [ki] {hmsg}
+(send|text|message|tell|ask) {who} [that] {msg} (on|via|over|through) {msgapp}
+(message|text) {who} and (tell|let) (him|her|them) [know] [that] {msg}
+(send|write) [a|an] {msgapp} to {who} (saying|that says|telling them) {msg}
+(drop) {who} [a] {msgapp} (saying|that) {msg}
+(tell|ask|remind) {who} {toverb}
 """,
 "open_chat": """
 (open|show|go to|check|see|take me to|bring up|pull up|get to|view) [me] [my|the] (chat|chats|conversation|messages|dm|dms|thread|texts|whatsapp chat) (with|of|from) {who}
@@ -787,6 +811,15 @@ play {song} (on|in|from|using|with|through) {musicapp}
 ={musicapp} (pe|par|mein) {song} (bajao|chalao|play karo|lagao|laga do|sunao|chala do|baja do)
 =(mujhe|mereko) {song} (sunna hai|sunao|sunna h|sunne hai|suna do)
 =(ek|koi|zara) {genre} (gaana|song|gana|songs|gaane) (bajao|chalao|lagao|laga do|sunao|chala do|play karo)
+=(i'm|i am) (in the mood for|in a mood for|feeling like|craving|dying to hear) [some] {song} [on {musicapp}|now|today]
+=i (would love|would like|am dying) to (hear|listen to) [some] {song} [on {musicapp}|now|please]
+=i want (this song|the song|a song called|the song called|that song) {song}
+=(gimme|give me|i want|i need) [some] {song} [on {musicapp}|playing]
+(play|put on|start) (this song called|the song called|the one called|a song named|the song named) {song}
+(find|get) me [some] {song} on {musicapp}
+(play|put on) {mood} [on {musicapp}|please|for me]
+(play|put on) me {mood}
+=i want to (hear|listen to) {mood}
 """,
 "play_video": """
 (watch|show me|play|put on|start|stream|show|let me watch|let me see) {video}
@@ -909,6 +942,9 @@ keep playing this [song|over and over|again and again]
 =(volume|awaaz|aawaz|awaz|sound) (badhao|badha do|zyada karo|tez karo|badha|badha de|up karo|tez kar do|thodi badhao|full tez karo)
 =(thoda|thodi|aur) (louder|tez karo|awaaz badhao|volume badhao|tez)
 =(sunai nahi de raha|kuch sunai nahi de raha) [volume badhao|awaaz badhao]
+(set|turn|put|bring|make|keep|change|take|push) [the|my] [{stream}] (volume|sound|audio|volume level) [to|on|at|on the|to the] (high|higher|a high level|a higher level|loud|louder|high side)
+=[{stream}] (volume|sound) (high|higher|on high|to high|high karo|high kar do) [please]
+=(not loud enough|it's not loud enough|a little more volume|i need more volume|i want it louder|i need it louder|more sound|make it louder please)
 """,
 "volume_down": """
 (decrease|lower|reduce|turn down|drop|cut|bring down|dial down|tone down) [the] [{stream}] (volume|sound|audio|noise) [by {pct}|a bit|a little|a lot|please|slightly]
@@ -921,6 +957,10 @@ keep playing this [song|over and over|again and again]
 =(my ears hurt|you're going to wake everyone up|everyone is sleeping) [lower the volume|turn it down]
 =(volume|awaaz|aawaz|awaz|sound) (kam karo|kam kar do|dheere karo|dheema karo|kam|ghatao|kam kar de|down karo|thodi kam karo|halki karo)
 =(thoda|thodi|aur) (kam karo|dheere|awaaz kam karo|volume kam karo|dheema)
+(set|turn|put|bring|make|keep|change|take|drop) [the|my] [{stream}] (volume|sound|audio|volume level) [to|on|at|on the|to the] (low|lower|a low level|a lower level|lower side|quiet|quieter|low side|softer)
+=[{stream}] (volume|sound) (low|lower|on low|to low|low karo|low kar do) [please]
+=(it is too noisy|too much noise|too much sound|the volume is too much|not so much volume|less noise please|make it less loud|quieter please|a little less volume)
+(cut down|ease down|soften|quieten|go easy on) [the] (volume|sound|music|noise)
 """,
 "volume_set": """
 (set|put|change|make|turn|keep|bring|get|fix|adjust) [the] [{stream}] (volume|sound|volume level) (to|at|on) {pct}
@@ -941,6 +981,8 @@ keep playing this [song|over and over|again and again]
 =(volume|awaaz|aawaz) (full karo|full kar do|poori karo|max karo|full pe karo|full)
 =(as loud as possible|make it as loud as possible|full blast)
 (make|get|play) (it|the music|the song|the sound|this) as loud as (possible|it can be|it can get|it goes|you can)
+(set|put|turn|keep|make|bring|take) [the|my] [{stream}] (volume|sound) [to|on|at|on the|to the] (full|max|maximum|highest|loudest)
+(put|turn|crank) it (on|to) (full|max|maximum) [volume]
 """,
 "volume_min": """
 (set|put|turn|make|lower|reduce) [the] [{stream}] (volume|sound|it) [down] (to|at) [the] (min|minimum|zero|lowest|0)
@@ -948,6 +990,7 @@ keep playing this [song|over and over|again and again]
 =(min|minimum|lowest|zero) [{stream}] (volume|sound)
 =[{stream}] volume [to] (min|minimum|zero|lowest)
 =(volume|awaaz) (zero karo|zero kar do|bilkul kam karo|sabse kam karo)
+(set|put|turn|keep|make|bring|take) [the|my] [{stream}] (volume|sound) [to|on|at|on the|to the] (lowest|minimum|zero|least|lowest level)
 """,
 "mute": """
 mute [the|this|my] (sound|volume|audio|media|music|video|tv|song|player|reel|speaker)
@@ -1045,6 +1088,8 @@ scan [a|the|this|that] (qr|qr code|barcode|code|document|bill|text|receipt|menu)
 =(it is|it's) (dark|so dark|too dark|very dark) [in here|here|outside] (turn on the {torch}|turn the {torch} on|switch on the {torch}|put the {torch} on|switch the {torch} on|{torch} on|i need the {torch}|give me the {torch})
 =(is it possible to|could we) have [the|my] {set} on
 =(andhera hai|bahut andhera hai) [{torch} jalao|{torch} on karo]
+(make it|change it to|set it to|change the phone to|switch the phone to|put it in|put it on) {mode2}
+=(don't|do not) (disturb|let anyone disturb|let anything disturb) me
 """,
 "off": """
 (turn|switch|put|shut) off [the|my] {set}
@@ -1066,6 +1111,9 @@ scan [a|the|this|that] (qr|qr code|barcode|code|document|bill|text|receipt|menu)
 "toggle": """
 toggle [the|my] {set}
 (flip|switch) [the|my] {set} [state]
+={set} [please]
+={torch} [please]
+={set}
 """,
 "silent": """
 (put|set|switch|turn|change|keep|make) [the|my|this] (phone|ringer|mobile|device|ringtone) (on|to|in|into) (silent|silent mode|mute|quiet mode)
@@ -1107,6 +1155,9 @@ brightness up [by {pct}|a bit|a little|more|please]
 =(the screen|my screen|the display|the phone|this screen|it) is (too|very|so|a bit|really) (dark|dim) [make it brighter|turn it up|increase the brightness|brighten it up|raise the brightness|brightness up]
 =(i can't|i cannot|can't|i can barely|i can hardly) see (the screen|anything on the screen|my screen|the display) [properly|clearly|in the sun|outside|out here] [make it brighter|increase the brightness|brighten it|turn up the brightness|raise the brightness]
 =(brightness|screen ki brightness|screen ki light) (badhao|badha do|zyada karo|tez karo|badha|badha de|up karo|thodi badhao)
+(set|turn|put|bring|make|keep|change) [the|my] [screen] brightness [to|on|at] (high|higher|a high level|a higher level)
+=[screen] brightness (high|higher|high karo) [please]
+=(i can't|i cannot|i can hardly|can't) (see|read) (anything|it|the text|properly|what's written) [on (my|the) (screen|phone|display)] [make it brighter|brightness up|increase the brightness]
 """,
 "brightness_down": """
 (decrease|lower|reduce|turn down|dim|drop|cut|bring down) [the|my] [screen] brightness [by {pct}|a bit|a little|a lot|please|slightly]
@@ -1118,6 +1169,8 @@ brightness down [by {pct}|a bit|a little|more|please]
 =(the screen|my screen|the display|the phone|this screen|it) is (very|so|a bit|really|way too|hurting my eyes it's too) bright
 =(my eyes hurt|my eyes are hurting) [dim the screen|lower the brightness|reduce the brightness]
 =(brightness|screen ki brightness|screen ki light) (kam karo|kam kar do|ghatao|kam|kam kar de|down karo|thodi kam karo|dheemi karo)
+(set|turn|put|bring|make|keep|change) [the|my] [screen] brightness [to|on|at] (low|lower|a low level|a lower level)
+=[screen] brightness (low|lower|low karo) [please]
 """,
 "brightness_set": """
 (set|put|change|make|turn|keep|bring|get|fix|adjust) [the|my] [screen] brightness (to|at|on) {pct}
@@ -1214,6 +1267,8 @@ join [the] {net} [wifi|network]
 =alarm (lagao|laga do|set karo|set kar do|rakho|laga|laga de) {hwhen} [ka|ke liye|wala|pe]
 =(mujhe|muje) {hwhen} (utha dena|uthana|jaga dena|uthana hai|jagana|utha do|uthna hai)
 =alarm (lagao|laga do|set karo)
+=i (need|have|want|gotta|got) to (wake up|get up|be up|be awake) early (at|by) {at0} [tomorrow]
+(get|wake) me up early [tomorrow] (at|by) {at0}
 """,
 "timer": """
 (set|start|create|put|make|run|keep|begin|give me|get me|set up) [a|an|the|one] timer (for|of|to|on) {dur} [please|now|for me]
@@ -1316,11 +1371,12 @@ remind me (about|of|that) {todo2}
 =(am i|will i be) (free|busy) {day}
 =(mera|meri) (schedule|calendar|meetings) (dikhao|batao|kya hai) [{day}]
 =(aaj|kal) kya (hai|kya hai|plan hai) [schedule mein|calendar mein]
+=[my] (schedule|agenda|calendar|appointments) [please|for {day}|{day}]
+=(anything|do i have anything|what do i have) (planned|scheduled|coming up|on|on my calendar) [{day}]
 """,
 "navigate": """
 (navigate|navigation|directions|get directions|drive|drive me|take me|guide me|show me the way|show the way|show me directions|show directions|give me directions|lead me|find a route|find the way|start navigation|get me|bring me|show me the route|start directions|set a course|plot a route) (to|towards|till) {place}
 (navigate|take me|directions|drive|get directions|start navigation) (to) {place} (by|on|in|via|using) [a|my] {way}
-(take me|drive me|get me|navigate|bring me|directions) home [by {way}]
 (open|start|use) {mapsapp} (to|and go to|and navigate to|and take me to|for) {place}
 (find|show|get) [me] (the fastest|the shortest|the best|a|the) (route|way|road) to {place}
 (walk|walking directions|cycle|cycling directions|walking route) to {place}
@@ -1333,6 +1389,12 @@ remind me (about|of|that) {todo2}
 ={place} (ka|ki|ke liye) (rasta|raasta|route|direction|directions|navigation) (dikhao|batao|chalu karo|start karo|lagao)
 ={place} (kaise jaun|kaise jaaun|kaise jaye|kaise pahunchu|kaise jana hai|jana hai|le chalo|chalo|kitna door hai|kitni door hai)
 =mujhe {place} (jana hai|jaana hai|le chalo|pahunchna hai)
+(take me|drive me|get me|navigate|bring me|directions|show me the way|guide me|lead me|route) {hm} [by {way}|now|please|from here]
+=i (need|have) to (get|go|head|drive|reach) {hm} [now|soon|quickly|by {way}]
+=(i'm|i am|we are|we're) (going|heading|driving) {hm} [show me the way|start navigation|navigate]
+=how (do i|can i|should i|do we) (get|go|drive|reach) {hm} [from here|by {way}|fastest]
+=(directions|route|way) {hm} [please]
+={hm} (jana hai|le chalo|ka rasta batao|ka rasta dikhao)
 """,
 "map_search": """
 (show|find|search|locate|search for|look up|pin|open|see) [me] {place} (on|in) [the|google] (map|maps)
@@ -1381,6 +1443,11 @@ remind me (about|of|that) {todo2}
 =is there (traffic|a lot of traffic|heavy traffic) [right now|outside|on the road]
 =traffic (update|status|kaisa hai|kitna hai|right now)
 ={place} (tak|mein|pe) traffic (kaisa hai|kitna hai|hai kya)
+=(is there|is there a|is there any|do you see any) (jam|traffic jam|congestion|rush|roadblock) [to|on|near|towards|on the way to|on the road to] {place}
+=is (the road|the way|the highway|the route|the drive) to {place} (busy|clear|blocked|open|crowded|free|empty|congested)
+=(is|are) (the road|the roads|the highway|the streets) (busy|clear|blocked|crowded|empty) [right now|today|outside]
+=how (busy|crowded|bad|clear|congested) (is|are) (the road|the roads|the highway|the way) [to {place}|right now]
+=how is the (road|drive|way) to {place} [right now|today]
 """,
 "search": """
 (search|search for|look for|find|hunt for|look up) {thing}
@@ -1541,6 +1608,12 @@ share (this|it|that) (with|to) {who} on {msgapp}
 =(battery|battery percentage|battery level|battery status|battery left)
 =battery (kitni hai|kitni bachi hai|kitna hai|kitna percent hai|batao|kitni reh gayi)
 =(phone|mobile) mein battery kitni (hai|bachi hai)
+=(will|would) (my|the) (phone|battery) (last the day|last long|last till evening|last till night|make it through the day|run out soon|die soon|survive the day)
+=how (long|many hours) will (my|the) (battery|phone|charge) last
+=how (many percent|much percent|much percentage) [of] [battery|charge] (do i have|is left|have i got|is my phone on|is remaining)
+=(do i|should i) need to charge [my phone|the phone]
+=(is|am) (my phone|i) (low on|running out of|running low on|about to run out of|almost out of) (battery|charge|power)
+=how much (battery|charge|power) (do i still have|has my phone got|has it got left)
 """,
 "status": """
 (check|tell me|see) (if|whether) [the|my] {set} is (on|off|enabled|working|connected|running)
@@ -1613,6 +1686,7 @@ undo [that|it|the last one|the last thing|the last command|this|what you did|wha
 ={chat}
 ={chat}
 ={chat}
+=(unlock|unlock my phone|unlock the phone|unlock it|who are you|what are you|what's your name|how are you|yes|yeah|yep|sure|okay|wait|hold on|one second|just a second|shut up)
 """,
 }
 

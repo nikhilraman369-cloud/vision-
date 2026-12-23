@@ -15,6 +15,8 @@ android {
         versionName = "7.0.0"
         // The language model's engine is native code: one kind of processor keeps the app small. CI's emulator asks for its own.
         ndk { abiFilters += (findProperty("abi") as String? ?: "arm64-v8a") }
+        // The device test (src/androidTest) needs no library, only Android itself.
+        testInstrumentationRunner = "ai.nexus.app.device.DeviceTest"
     }
 
     // The model is mapped straight from the installed app, so it has to lie there uncompressed.

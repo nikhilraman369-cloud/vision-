@@ -169,7 +169,8 @@ class Meaning(private val world: World, val directory: Directory) {
 
             // ------------------------------------------------ messages
             "message" -> { person(); set("msgapp", messenger()); done(Act.MESSAGE, if (free("text", "TEXT", Kind.TEXT)) Haste.END else Haste.PAUSE) }
-            "open_chat" -> { person(); set("msgapp", messenger()); done(Act.OPEN_CHAT, if (exact && p.slot("CONTACT") != null) Haste.WORD else Haste.PAUSE) }
+            // "I want to chat on WhatsApp" names nobody: the app itself.
+            "open_chat" -> if (p.slot("CONTACT") == null && p.slot("APP") != null) open() else { person(); set("msgapp", messenger()); done(Act.OPEN_CHAT, if (exact && p.slot("CONTACT") != null) Haste.WORD else Haste.PAUSE) }
             "reply" -> { free("text", "TEXT", Kind.TEXT); if (p.slot("CONTACT") != null) { person(); set("msgapp", appKey(Kind.MSGAPP)); done(Act.REPLY_TO, Haste.END) } else done(Act.REPLY, Haste.END) }
             "send_photo" -> { person(); set("msgapp", messenger()); set("media", media()); done(Act.SEND_PHOTO, Haste.LONG) }
             "send_location" -> { person(); set("msgapp", messenger()); done(Act.SEND_LOCATION, Haste.LONG) }
@@ -263,7 +264,8 @@ class Meaning(private val world: World, val directory: Directory) {
 
             // ------------------------------------------------ searching and asking
             "search" -> search()
-            "google" -> { if (!free("query", "QUERY", Kind.QUERY)) set("whole", "1"); done(Act.GOOGLE, Haste.PAUSE) }
+            // "Search on YouTube how to tie a tie" is asked there, whatever kind of question it is.
+            "google" -> if (p.slot("APP") != null) search() else { if (!free("query", "QUERY", Kind.QUERY)) set("whole", "1"); done(Act.GOOGLE, Haste.PAUSE) }
             "translate" -> {
                 free("text", "QUERY", Kind.TEXT)
                 set("lang", words("LANG").lastOrNull()?.let { Vocab.lookup(Kind.LANG, listOf(it)) } ?: "hi")
@@ -276,7 +278,7 @@ class Meaning(private val world: World, val directory: Directory) {
                 else { free("query", "QUERY", Kind.QUERY); done(Act.GOOGLE, Haste.PAUSE) }
             }
             "weather" -> { free("place", "PLACE", Kind.PLACE); done(Act.WEATHER, Haste.PAUSE) }
-            "news" -> { free("query", "QUERY", Kind.QUERY); done(Act.NEWS, Haste.PAUSE) }
+            "news" -> if (p.slot("APP") != null && p.slot("QUERY") == null) open() else { free("query", "QUERY", Kind.QUERY); done(Act.NEWS, Haste.PAUSE) }
             "define" -> { free("query", "QUERY", Kind.QUERY); done(Act.DEFINE, Haste.PAUSE) }
             "ask_ai" -> {
                 raw("QUERY")?.let { q -> val t = q.replace(asking, "").ifEmpty { q }; slots["query"] = Value(Kind.QUERY, t, plain(t), 1.0) }

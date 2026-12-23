@@ -3,10 +3,12 @@ package ai.nexus.app
 import android.os.SystemClock
 import ai.nexus.core.command.Directory
 import ai.nexus.core.mind.Labels
+import ai.nexus.core.mind.Live
 import ai.nexus.core.mind.Meaning
 import ai.nexus.core.mind.Mind
 import ai.nexus.core.mind.OrtNet
 import ai.nexus.core.mind.Pieces
+import ai.nexus.core.mind.Scene
 import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -32,13 +34,23 @@ class Understanding(private val app: JarvisApp, directory: Directory) {
             val vocab = app.assets.open("vocab.txt").bufferedReader().use { it.readLines() }
             val labels = Labels.parse(app.assets.open("labels.txt").bufferedReader().use { it.readText() })
             val m = Mind(OrtNet(model(), threads = 1), Pieces(vocab), labels)
-            // The first few runs set up memory; let nobody wait for that.
-            for (s in listOf("open", "open whatsapp and then", "message mom that i will be home by nine and then open youtube and play some music")) m.read(s)
+            rehearse(m)
             mind = m
         } catch (e: Throwable) {
             problem = e.message?.take(160) ?: e.javaClass.simpleName
         } finally {
             loaded.countDown()
+        }
+    }
+
+    /** Goes through a few sentences word by word without doing anything, so your first one doesn't pay for loading code and memory. */
+    private fun rehearse(m: Mind) {
+        for (s in listOf("open whatsapp and then open youtube and play some music", "message mom that i will be home by nine", "open claude and type how to make cake and then send it", "set an alarm for 7 and turn the volume up")) {
+            val live = Live(m, meaning, Scene(null))
+            val words = s.split(' ')
+            for (i in words.indices) live.heard(words.take(i + 1).joinToString(" "), i * 300L)
+            live.finish(words.size * 300L)
+            live.view()
         }
     }
 

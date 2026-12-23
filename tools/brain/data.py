@@ -128,6 +128,7 @@ SAFE_JOIN = [m for m in MSG_E if m.split()[0] in ("i", "i'm", "i'll", "we", "you
 
 def msg():
     r = R.random()
+    if R.random() < .04: return W("the same", "the same thing", "this", "yes", "no", "okay", "i will", "not today", "maybe later", "what happened", "where are you", "i'm here", "done", "all good", "nothing much", "call me back")
     if r < .60: m = pick(MSG_E)
     elif r < .76: m = pick(MSG_H)
     elif r < .88: m = pick(SAFE_JOIN) + " " + W("and", "and", "but", "so", "because", "and then") + " " + pick(SAFE_JOIN)
@@ -150,6 +151,7 @@ def prompt():
 
 def typed():
     r = R.random()
+    if R.random() < .07: return junk(6)
     if r < .42: return prompt()
     if r < .62: return msg()
     if r < .72: return pick(HUMAN) if HUMAN else pick(T.QUESTIONS)
@@ -290,8 +292,42 @@ def math():
     return W(B + " squared", B + " cubed", "half of " + A, B + " to the power " + W("2", "3", "4"), "a third of " + A)
 
 
+RARE = []  # whole words of the base model's vocabulary: names of songs and things nobody could list
+
+
+def load_words(vocab):
+    """Most of what people search for, play or type is in no list. Any word can stand there, and the model has to know it by its place."""
+    words_ = [w.strip() for w in open(vocab, encoding="utf-8")]
+    RARE[:] = [w for w in words_[2400:] if w.isascii() and w.isalpha() and len(w) > 2 and w not in STEER]
+
+
+STEER = set("then next also finally please thanks jarvis alexa siri quickly open launch opened opening send sending sent type typed typing message messages messaging call called calling calls text texted texting search searching searched play played playing scroll "
+            "turn turned turning switch switched switching close closed closing whatsapp youtube instagram facebook google spotify telegram chrome gmail twitter netflix amazon reply replied tap click press remind reminder alarm timer navigate install installed cancel "
+            "monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december morning evening tonight tomorrow today yesterday hour hours minute minutes second seconds percent".split())
+
+
+def junk(most=4):
+    """Words that don't have to mean anything together."""
+    if not RARE: return pick(N.THINGS)
+    k = R.randint(1, most)
+    if R.random() < .3:  # a few words of Hinglish, the way song names are
+        w = pick(MSG_H).split()
+        if len(w) >= 2:
+            a = R.randint(0, max(0, len(w) - k)); return " ".join(w[a:a + max(2, k)])
+    ws = [pick(RARE) for _ in range(k)]
+    if k > 2 and R.random() < .5: ws[R.randint(1, k - 2)] = W("of", "the", "in", "for", "and", "with", "to", "on", "my", "your")
+    if R.random() < .12: ws.insert(0, W("the", "a", "my", "best", "new", "how", "what"))
+    if R.random() < .2: ws[-1] += "s" if not ws[-1].endswith("s") else ""
+    return " ".join(ws)
+
+
+MOOD = N.lines("something relaxing, something sad, something happy, something romantic, something upbeat, something slow, something nice, something new, something old, something to sleep to, something for the gym, something for studying, something fun, something soft, something loud, something in hindi, something in punjabi, something good, something calm, something energetic, some soft music, soft music, slow songs, loud music, happy songs")
+
+
 def song():
     r = R.random()
+    if R.random() < .16: return junk(4)
+    if R.random() < .05: return W("the latest song of ", "latest song by ", "the new song of ", "old songs of ", "the best songs of ", "the first song of ", "all songs of ") + pick(N.ARTISTS)
     if r < .46: s = pick(N.SONGS)
     elif r < .58: s = pick(N.ARTISTS)
     elif r < .68: s = pick(N.ARTISTS) + W(" songs", " songs", " hits", " music", " latest song", " new song", "'s new song", " playlist", " best songs")
@@ -305,6 +341,7 @@ def song():
 
 def video():
     r = R.random()
+    if R.random() < .14: return junk(4)
     if r < .34: return pick(N.TOPICS)
     if r < .62: return pick(N.CHANNELS) + (W(" videos", " latest video", " vlogs", " new video", " roast") if R.random() < .35 else "")
     if r < .74: return pick([p for p in T.PROMPTS if p.startswith("how to")])
@@ -327,6 +364,7 @@ def question():
 
 def thing():
     r = R.random()
+    if R.random() < .22: return junk(5)
     if r < .72: return pick(N.THINGS)
     if r < .82: return pick(N.TOPICS)
     if r < .87: return pick(N.SONGS)
@@ -378,16 +416,17 @@ FILL = {
     "msg": ("TEXT", msg), "hmsg": ("TEXT", lambda: pick(SHORT_H) if R.random() < .14 else pick(MSG_H) if R.random() < .8 else pick(MSG_E)), "typed": ("TEXT", typed), "ask": ("TEXT", lambda: pick(ASK)), "wish": ("TEXT", lambda: pick(WISH)),
     "comment": ("TEXT", lambda: pick(COMMENTS)), "subject": ("TEXT", lambda: pick(SUBJECTS)), "aname": ("TEXT", lambda: pick(ANAMES)), "tname": ("TEXT", lambda: pick(TNAMES)),
     "todo": ("TEXT", todo), "todo2": ("TEXT", lambda: pick(TODO_N) if R.random() < .7 else pick(TODO_S)), "htodo": ("TEXT", lambda: pick(TODO_H)), "note": ("TEXT", lambda: pick(T.NOTES)),
-    "event": ("TEXT", lambda: pick(T.EVENTS)), "li": ("TEXT", lambda: pick(T.LISTITEMS)),
+    "event": ("TEXT", lambda: pick(T.EVENTS)), "li": ("TEXT", lambda: junk(2) if R.random() < .15 else pick(T.LISTITEMS)),
     "song": ("QUERY", song), "genre": ("QUERY", lambda: pick(N.GENRES)), "video": ("QUERY", video), "channel": ("QUERY", lambda: pick(N.CHANNELS)), "movie": ("QUERY", lambda: pick(N.MOVIES)),
     "thing": ("QUERY", thing), "q": ("QUERY", question), "tr": ("QUERY", lambda: pick(T.TRANSLATE) if R.random() < .7 else pick(MSG_E)), "math": ("QUERY", math), "word": ("QUERY", lambda: pick(N.WORDS)),
     "newsq": ("QUERY", lambda: pick(NEWSQ)), "prompt": ("QUERY", prompt), "promptv": ("QUERY", lambda: pick(PROMPTV)), "topic": ("QUERY", lambda: pick(TOPICQ)),
     "place": ("PLACE", lambda: pick(N.PLACES) if R.random() < .62 else pick(N.MYPLACES)), "near": ("PLACE", lambda: pick(N.NEARBY)),
-    "btn": ("LABEL", lambda: pick(N.BUTTONS) if R.random() < .93 else pick(N.FIRST + N.APPS)), "tab": ("LABEL", lambda: pick(TABS)), "flip": ("OPT", lambda: pick(N.FLIPS)), "device": ("LABEL", lambda: pick(N.DEVICES)), "net": ("LABEL", lambda: pick(N.NETWORKS)),
+    "btn": ("LABEL", lambda: junk(2) if R.random() < .08 else pick(N.BUTTONS) if R.random() < .93 else pick(N.FIRST + N.APPS)), "tab": ("LABEL", lambda: pick(TABS)), "flip": ("OPT", lambda: pick(N.FLIPS)), "device": ("LABEL", lambda: pick(N.DEVICES)), "net": ("LABEL", lambda: pick(N.NETWORKS)),
     "when": ("WHEN", when), "at": ("WHEN", at), "at0": ("WHEN", at0), "day": ("WHEN", day), "hwhen": ("WHEN", hwhen), "dur": ("DUR", dur),
     "n": ("NUM", n), "pct": ("NUM", pct), "times": ("NUM", times), "ord": ("NUM", ordn),
     "set": ("OPT", lambda: pick(N.SETTINGS) if R.random() < .94 else pick(N.LIGHT)), "torch": ("OPT", lambda: W("torch", "flashlight", "light", "flash light", "torch")), "mode2": ("OPT", lambda: pick(MODE2)),
     "page": ("OPT", lambda: pick(N.PAGES)), "stream": ("OPT", lambda: pick(N.STREAMS)), "way": ("OPT", lambda: pick(N.MODES)), "lang": ("LANG", lambda: pick(N.LANGS)),
+    "hm": ("PLACE", lambda: "home"), "mood": ("QUERY", lambda: pick(MOOD)), "lastone": ("NUM", lambda: "last"), "toverb": ("TEXT", lambda: W("to ", "to ", "to ", "not to ") + pick(TODO_V)),
     "money": (None, money), "chat": (None, lambda: pick(T.CHAT)),
 }
 HUMANQ = []
@@ -415,7 +454,7 @@ def realise(ast, out):
 PRE = N.lines("""can you, can you, can you please, could you, could you please, would you, will you, will you please, i want you to, i need you to, i want to, i want to, i need to, i have to, i'd like to, i would like to
 i'd like you to, let's, let me, help me, go ahead and, just, please just, can we, could we, i was wondering if you could, would you please, you need to, you have to, try to, i wanna, do me a favour and, be quick and
 why don't you, can you quickly, can you just, i want jarvis to, it would be great if you could, would you be able to, you can, you should, we need to, mind if you, do you think you could, i'm gonna need you to, may you, kindly""")
-EDGE = N.lines("please, jarvis, hey jarvis, okay jarvis, ok jarvis, hey, okay, ok, now, so, um, uh, yeah, alright, right, hi jarvis, listen, bhai, yaar, zara, quickly, okay so, yes, accha, suno, jarvis please, okay now")
+EDGE = N.lines("jaldi se, jaldi, please, jarvis, hey jarvis, okay jarvis, ok jarvis, hey, okay, ok, now, so, um, uh, yeah, alright, right, hi jarvis, listen, bhai, yaar, zara, quickly, okay so, yes, accha, suno, jarvis please, okay now")
 POST = N.lines("please, please, please, for me, for me, now, right now, quickly, real quick, for me please, thanks, thank you, yaar, bhai, jarvis, if you can, asap, will you, would you, na, okay, immediately, fast, for a second, for a minute, na please, real fast, once")
 POLITE = N.lines("please, for me, for me please, thanks, thank you, jarvis, yaar, bhai, na")
 EDGEW = {"please", "jarvis", "hey", "hi", "okay", "ok", "now", "so", "um", "uh", "yeah", "yes", "alright", "right", "listen", "bhai", "yaar", "zara", "jara", "quickly", "kindly", "accha", "suno", "thanks", "just", "na", "asap", "abhi", "jaldi", "umm", "hmm", "well", "and", "then", "also"}
@@ -551,7 +590,8 @@ def scene():
         if R.random() < .7: a("type"); a("send")
         if R.random() < .4: a(W("home", "back", "open", "lock"))
     elif r < .64:
-        a("open"); a(W("photo", "selfie", "video_record"))
+        if R.random() < .75: a("open")
+        a(W("photo", "photo", "selfie", "video_record", "screenshot"))
         if R.random() < .6: a(W("send_photo", "send_photo", "share", "btn_edit", "open"))
     elif r < .78:
         for _ in range(W(2, 2, 3, 3, 4)): a(W("on", "off", "volume_set", "volume_up", "volume_down", "brightness_set", "brightness_down", "brightness_up", "silent", "vibrate", "alarm", "timer", "lock", "on", "off", "remind", "play", "home"))
@@ -565,8 +605,25 @@ def scene():
     return s, None
 
 
+SORRY = N.lines("no, no, no wait, wait no, no no, sorry, no sorry, sorry no, i mean, no i mean, actually, actually no, oh wait, scratch that, wait, nahi, nahi nahi, oops, no actually, not that")
+
+
+def mend():
+    """Someone corrects themselves: "call mom no call dad", "open claude no wait spotify"."""
+    i = W("open", "open", "open", "call", "call", "message", "play", "alarm", "timer", "volume_set", "navigate", "search", "on", "off", "video_call", "open_chat", "remind")
+    a, b = step(i, .3), step(i, 0)
+    if i in ("open", "call", "play", "navigate") and R.random() < .35:  # only the name again
+        kind = {"open": "APP", "call": "CONTACT", "play": "QUERY", "navigate": "PLACE"}[i]
+        ws = [w for w in b.words if w[1].endswith(kind)]
+        if ws: b = Step(i, ws, len(ws))
+    out, joins = [a, b], [pick(SORRY)]
+    if R.random() < .3: out.append(step(pick(CHAINPOOL), .4)); joins.append(pick(JOIN))
+    return out, joins
+
+
 def chain():
     r = R.random()
+    if R.random() < .035: return mend()
     if r < .09: return lists()
     if r < .34: return scene()
     k = 1 if R.random() < .60 else W(2, 2, 2, 3, 3, 4, 5, 6)
