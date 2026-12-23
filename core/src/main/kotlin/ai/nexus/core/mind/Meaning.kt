@@ -60,7 +60,61 @@ data class Step(
 class Meaning(private val world: World, val directory: Directory) {
 
     /** The model's reading with what belongs together put together: one more person for a message, one more time for an alarm. */
-    fun whole(r: Reading): Reading = again(errands(people(titles(plainly(r)))))
+    fun whole(r: Reading): Reading = safely(r) { refused(again(errands(people(titles(halved(plainly(r))))))) }
+
+    /** Tests want to see a rule that trips over a sentence; somebody talking to Jarvis only that this one step isn't understood. */
+    internal var strict = false
+    private inline fun <T> safely(otherwise: T, f: () -> T): T = if (strict) f() else try { f() } catch (e: RuntimeException) { otherwise }
+
+    /**
+     * "Don't call Mom", "please don't lock the phone": what comes after a "don't" is never done, and if it was only just
+     * asked for, it is taken back. The model hears the "call Mom" in it and can miss what the "don't" does to it.
+     */
+    private fun refused(r: Reading): Reading {
+        fun w(i: Int) = r.words.getOrNull(i)?.w ?: ""
+        var parts = r.parts
+        for (k in r.words.indices) {
+            var v = when {
+                w(k) == "don't" || w(k) == "dont" || w(k) == "never" || w(k) == "not" && k > 0 && w(k - 1) in setOf("do", "please", "to") -> k + 1
+                w(k) == "no" && w(k + 1) == "need" -> k + 2
+                w(k) == "mat" && w(k + 1) in karo -> k + 1
+                else -> continue
+            }
+            // "Type don't worry", "play don't stop me now", "why don't you play something".
+            if (parts.any { p -> p.slots.any { it.slot in free && k in it.from until it.to } } || w(k - 1) == "why") continue
+            // "I don't like this song, change it" says how it is, "I don't want to open it" what not to do.
+            if (w(k - 1) == "i" && w(k) != "never" && w(v) != "want" && w(v) != "wanna" && w(v) != "need") continue
+            while (w(v) in before) v++
+            // "Don't forget to call Mom", "don't let me forget the milk": quite the opposite.
+            if (w(v) == "let" && w(v + 1) == "me") v += 2
+            if (w(v) == "forget") {
+                val i = parts.indexOfFirst { v in it.from until it.to || it.from > v }
+                var to = v + 1
+                while (w(to) in setOf("to", "about", "that")) to++
+                if (i < 0 || parts[i].intent == "remind" || to >= r.words.size) continue
+                val end = parts[i].to
+                val times = parts[i].slots.filter { it.slot == "WHEN" || it.slot == "DUR" }
+                val text = Span("TEXT", to, times.filter { it.from > to }.minOfOrNull { it.from } ?: end)
+                parts = parts.take(i).filter { it.to <= k } + Part("remind", 0.97f, 0.1f, listOf(text).filter { it.from < it.to } + times, k, end) + parts.drop(i + 1)
+                continue
+            }
+            if (w(v) !in doing && w(k) != "mat") continue
+            val i = parts.indexOfFirst { v in it.from until it.to }.takeIf { it >= 0 } ?: continue
+            val p = parts[i]
+            // What the model already made the right thing of: "don't send it", "don't play this one".
+            if (p.intent in spared && !(p.intent == "reject" && w(v) in setOf("call", "dial", "phone")) || p.intent == "next" && w(v) == "play") continue
+            // A part of its own, in front of what it refuses: "please don't | lock the phone".
+            val first = parts.indexOfFirst { k in it.from until it.to }.takeIf { it in 0 until i } ?: i
+            val ahead = parts.take(first) + listOfNotNull(parts[first].takeIf { q -> q.slots.any { it.to <= k } }?.let { q -> q.copy(to = k, slots = q.slots.filter { it.to <= k }) })
+            var next = i + 1
+            // "Don't call Mom or Dad."
+            while (next < parts.size && (parts[next - 1].to until parts[next].from).any { w(it) == "or" }) next++
+            val back = ahead.isEmpty() || ahead.any { it.intent == p.intent || it.intent == "call" && p.intent == "reject" }
+            val from = maxOf(parts[first].from, ahead.lastOrNull()?.to ?: 0)
+            parts = ahead + Part(if (back) "cancel" else "none", 0.97f, 0.1f, emptyList(), from, parts[next - 1].to) + parts.drop(next)
+        }
+        return if (parts === r.parts) r else Reading(r.text, r.words, parts)
+    }
 
     /** "Remind me to call Mom at 5 and Dad at 6": two reminders, the second one with only its own words. */
     private fun errands(r: Reading): Reading {
@@ -150,6 +204,32 @@ class Meaning(private val world: World, val directory: Directory) {
         return if (parts == r.parts) r else Reading(r.text, r.words, parts)
     }
 
+    /** "Turn the Wi-Fi off and on" is two steps, "pull the notification shade | down" is one. */
+    private fun halved(r: Reading): Reading {
+        fun w(i: Int) = r.words.getOrNull(i)?.w ?: ""
+        val out = ArrayList<Part>()
+        for (p in r.parts) {
+            val last = out.lastOrNull()
+            if (last != null && last.to == p.from && p.to - p.from == 1 && w(p.from) in setOf("down", "open") && (last.intent == "notifications" || last.intent == "quick_settings")) { out[out.size - 1] = last.copy(to = p.to); continue }
+            out += p
+        }
+        for (i in out.indices.reversed()) {
+            val p = out[i]
+            if (p.intent != "on" && p.intent != "off") continue
+            val j = (p.from + 2..p.to).firstOrNull { w(it) in Mind.joins && (w(it - 1) == "on" || w(it - 1) == "off" || it == p.to) } ?: continue
+            var at = j
+            while (w(at) in Mind.joins) at++
+            var end = at
+            while (end < r.words.size && w(end) in switching) end++
+            if (end == at || (at until end).none { w(it) == "on" || w(it) == "off" } || end < r.words.size && w(end) !in Mind.links || out.any { it !== p && it.from < at && it.to > at || it.from in at until end && it.to > end }) continue
+            val half = Part(if ((at until end).any { w(it) == "on" }) "on" else "off", 0.97f, 0.1f, emptyList(), at, end)
+            out[i] = p.copy(to = minOf(p.to, j), slots = p.slots.filter { it.to <= j })
+            out.removeAll { it.from >= at && it.to <= end }
+            out.add(i + 1, half)
+        }
+        return if (out == r.parts) r else Reading(r.text, r.words, out)
+    }
+
     /** "Play love me like you do": here "do" ends the title, and not the command as in "believer chala do". */
     private fun titles(r: Reading): Reading {
         fun title(p: Part) = p.slot("QUERY")?.takeIf { q ->
@@ -176,6 +256,22 @@ class Meaning(private val world: World, val directory: Directory) {
             if (callThem.matches(ws.joinToString(" "))) return p.copy(
                 intent = if (verb == "video" || verb == "facetime") "video_call" else "call", sure = 0.97f, more = minOf(p.more, 0.2f),
                 slots = p.slots.filter { it.slot == "APP" } + (from + ws.indexOfFirst { it in them }).let { Span("CONTACT", it, it + 1) }, from = from)
+            val all = ws.joinToString(" ")
+            fun means(intent: String) = p.copy(intent = intent, sure = 0.97f, more = minOf(p.more, 0.2f), slots = p.slots.filter { it.slot == "CONTACT" || it.slot == "APP" })
+            // "Pull the notification shade down" has nothing to do with brightness, nor "pull the notifications down" with volume.
+            if (verb in pulling && "down" in ws && ws.any { it.startsWith("notification") } && ws.none { it in shutting }) return means("notifications")
+            if (ws.any { it.startsWith("notification") } && ws.any { it in shades } && p.intent !in setOf("clear_notifications", "close_panel", "notifications")) return means("notifications")
+            if (p.intent == "call" && ("face to face" in all || "facetime" in all || "video" in ws)) return means("video_call")
+            if (verb in setOf("end", "finish", "hang") && ws.any { it == "call" || it == "conversation" }) return means("hang_up")
+            if (takeBack.matches(all)) return means("undo")
+            if (newest.matches(all)) return means("last_photo")
+            // "Increase the volume to max."
+            if (p.intent in louder && ws.any { it in most }) return means(p.intent.substringBefore('_') + "_max")
+            if (p.intent in louder && ws.any { it in least }) return means(p.intent.substringBefore('_') + "_min")
+            // "Find the song …" is about to name it, and doesn't ask which one is playing.
+            if (p.intent == "now_playing" && verb in seekers && ws.none { it == "this" || it == "playing" || it == "that" }) return p.copy(intent = "none", more = 0.95f)
+            // "Find a video on YouTube …": looking for it isn't playing it yet.
+            if ((p.intent == "play_video" || p.intent == "play") && verb in seekers && "play" !in ws && ws.any { it in screens }) return p.copy(intent = "search")
             // Your liked songs are a list of your own, and no song by that name.
             if (likes.containsMatchIn(ws.joinToString(" "))) {
                 val app = p.slot("APP")
@@ -198,13 +294,38 @@ class Meaning(private val world: World, val directory: Directory) {
             val ws = (p.from until p.to).map { r.words[it].w }.dropWhile { it in Mind.links }.joinToString(" ") + " "
             return if (turns.any { ws.startsWith("$it ") }) p.copy(intent = "none", sure = 1f, more = 0.97f, slots = emptyList()) else p
         }
-        val parts = r.parts.map(::plain).map(::literally)
+        val each = r.parts.map(::plain).map(::literally)
+        // "Not this one, next song": one request, said in two ways.
+        val parts = each.filterIndexed { i, p ->
+            !(p.intent == "next" && r.words[p.from].w == "not" && each.getOrNull(i + 1)?.intent.let { it == "next" || it == "previous" }) &&
+                // "I want to sleep, set an alarm for 8": why, and not what.
+                !(p.intent == "lock" && each.size > 1 && (p.from until p.to).none { r.words[it].w in locking })
+        }
         return if (parts == r.parts) r else Reading(r.text, r.words, parts)
     }
 
     fun steps(r: Reading, scene: Scene): List<Step> {
         var here = scene
-        return r.parts.map { p -> step(r, pointed(r, p, here), here).also { here = after(here, it.command) } }
+        return r.parts.map { p -> safely(Step(p, Command(Act.NOTHING), Haste.END)) { flipped(r, p, here) ?: step(r, pointed(r, p, here), here) }.also { here = after(here, it.command) } }
+    }
+
+    /** "Turn on the flashlight … and turn it off", "Wi-Fi off, then on again": the switch that was used last. */
+    private fun flipped(r: Reading, p: Part, scene: Scene): Step? {
+        val last = scene.last ?: return null
+        val ws = (p.from until p.to).map { r.words[it].w }.dropWhile { it in Mind.links }
+        if (!flip.matches(ws.joinToString(" "))) return null
+        // "… and turn on" is still waiting for what to turn on.
+        if (ws.size > 1 && ws.none { it in setOf("it", "that", "this", "them", "again", "back") }) return null
+        val on = "on" in ws
+        val c = when (last.act) {
+            Act.TOGGLE, Act.SHUFFLE, Act.REPEAT, Act.SPEAKER, Act.MIC -> last.copy(fixed = last.fixed + ("onoff" to if (on) "on" else "off"))
+            Act.PLAY, Act.RESUME -> if (on) return null else Command(Act.PAUSE)
+            Act.PAUSE -> if (on) Command(Act.RESUME) else return null
+            Act.MUTE -> if (on) Command(Act.UNMUTE) else return null
+            Act.RINGER -> if (last.text("ringer") == "normal") return null else last.copy(fixed = last.fixed + ("ringer" to "normal"))
+            else -> return null
+        }
+        return Step(p.copy(intent = if (on) "on" else "off", sure = 0.97f, more = 0.1f, slots = emptyList()), c, Haste.WORD)
     }
 
     /** "… and open it", "… show it to me", "… tell him I'm outside": what and who the steps before were about. */
@@ -223,6 +344,8 @@ class Meaning(private val world: World, val directory: Directory) {
         val last = scene.last ?: return p
         if (!openIt.matches(ws.joinToString(" "))) return p
         val intent = when (last.act) {
+            // "Find the song Perfect … and play it": that's what is happening.
+            Act.PLAY -> if (ws[0] == "play" || ws[0] == "start") "none" else return p
             Act.SEARCH, Act.GOOGLE, Act.SITE_SEARCH -> "tap_nth"
             Act.STORE -> if (ws[0] == "play") return p else "open_installed"
             Act.SCREENSHOT, Act.PHOTO, Act.SELFIE -> "last_photo"
@@ -295,7 +418,7 @@ class Meaning(private val world: World, val directory: Directory) {
             "quick_settings" -> done(Act.QUICK_SETTINGS)
             "close_panel" -> done(Act.CLOSE_PANEL)
             "clear_notifications" -> done(Act.CLEAR_NOTIFICATIONS)
-            "lock" -> done(Act.LOCK)
+            "lock" -> done(Act.LOCK, if (loose.any { it in locking }) Haste.NOW else Haste.END)
             "screenshot" -> done(Act.SCREENSHOT)
             "long_screenshot" -> { set("long", "1"); done(Act.SCREENSHOT) }
             "restart" -> { set("power", "restart"); done(Act.POWER_MENU, Haste.END) }
@@ -317,7 +440,7 @@ class Meaning(private val world: World, val directory: Directory) {
             "scroll_down", "scroll_up", "scroll_left", "scroll_right" -> { set("dir", i.substringAfter('_')); count("n"); done(Act.SCROLL) }
             "scroll_top", "scroll_bottom" -> { set("edge", i.substringAfter('_')); done(Act.SCROLL_EDGE) }
             "swipe_left", "swipe_right", "swipe_up", "swipe_down" -> { set("dir", i.substringAfter('_')); count("n"); done(Act.SWIPE) }
-            "tap" -> if (p.slot("LABEL") == null && p.slot("APP") != null) open() else { free("label", "LABEL", Kind.LABEL); put("app", app()); done(Act.TAP, Haste.WORD) }
+            "tap" -> if (p.slot("LABEL") == null && p.slot("QUERY") != null) search() else if (p.slot("LABEL") == null && p.slot("APP") != null) open() else { free("label", "LABEL", Kind.LABEL); put("app", app()); done(Act.TAP, Haste.WORD) }
             "tap_nth" -> { ordinal("ord"); done(Act.TAP_NTH) }
             "tap_number" -> { count("n"); done(Act.TAP_NUMBER, Haste.WORD) }
             "long_press" -> { free("label", "LABEL", Kind.LABEL); done(Act.LONG_PRESS, Haste.WORD) }
@@ -332,7 +455,7 @@ class Meaning(private val world: World, val directory: Directory) {
             "paste" -> done(Act.PASTE)
             // "Cut …" may be on its way to "cut the call", and "send …" to "send Neha a message".
             "cut" -> done(Act.CUT, if (p.to - p.from == 1) Haste.PAUSE else Haste.WORD)
-            "enter" -> if (said("search") && said("button", "icon", "bar", "box", "symbol")) { slots["label"] = Value(Kind.LABEL, "search", listOf("search"), 1.0); done(Act.TAP, Haste.WORD) } else done(Act.ENTER, Haste.WORD)
+            "enter" -> if (p.to - p.from == 1 && said("enter")) done(Act.ENTER, Haste.PAUSE) else if (said("search") && said("button", "icon", "bar", "box", "symbol", "go", "open")) { slots["label"] = Value(Kind.LABEL, "search", listOf("search"), 1.0); done(Act.TAP, Haste.WORD) } else done(Act.ENTER, Haste.WORD)
             "send" -> done(Act.SEND_NOW, if (p.to - p.from == 1) Haste.PAUSE else Haste.WORD)
             "zoom_in", "zoom_out" -> { set("dir", i.substringAfter('_')); done(Act.ZOOM) }
             "refresh" -> done(Act.REFRESH)
@@ -340,7 +463,9 @@ class Meaning(private val world: World, val directory: Directory) {
                 val next = i == "next"
                 val song = said("song", "songs", "track", "gaana", "gana", "music", "tune")
                 val item = said("reel", "reels", "short", "shorts", "photo", "picture", "image", "pic", "story", "stories", "status", "video", "post", "episode", "page", "tweet")
-                done(if (song) (if (next) Act.NEXT_TRACK else Act.PREV_TRACK) else if (item) (if (next) Act.NEXT_ITEM else Act.PREV_ITEM) else if (next) Act.NEXT else Act.PREVIOUS)
+                // "Skip" can go on with "… 30 seconds", and "not this one" with what it should be instead.
+                done(if (song) (if (next) Act.NEXT_TRACK else Act.PREV_TRACK) else if (item) (if (next) Act.NEXT_ITEM else Act.PREV_ITEM) else if (next) Act.NEXT else Act.PREVIOUS,
+                    if (said("skip") && p.to - p.from == 1 || r.words[p.from].w == "not") Haste.PAUSE else Haste.NOW)
             }
             "comment" -> { free("text", "TEXT", Kind.TEXT); done(Act.COMMENT, Haste.END) }
 
@@ -416,7 +541,8 @@ class Meaning(private val world: World, val directory: Directory) {
             "last_photo" -> { set("media", scene.shot?.takeIf { pictures.none { said(it) } } ?: media()); done(Act.LAST_PHOTO) }
 
             // ------------------------------------------------ settings
-            "on", "off", "toggle" -> setting(i)
+            // "Turn the internet …" isn't finished: on or off is still to come.
+            "on", "off", "toggle" -> setting(i).let { if (i == "toggle" && !said("toggle") && it.command.act == Act.TOGGLE) it.copy(haste = Haste.END) else it }
             "silent", "vibrate" -> { set("ringer", i); done(Act.RINGER) }
             "ringer_normal" -> { set("ringer", "normal"); done(Act.RINGER) }
             "brightness_up", "brightness_down", "brightness_set", "brightness_max", "brightness_min" -> level(Act.BRIGHTNESS, i.substringAfter('_'))
@@ -608,7 +734,8 @@ class Meaning(private val world: World, val directory: Directory) {
                 return done(Act.PLAY, Haste.WORD)
             }
             // "Some sad songs": "sad" alone would be a song of that name.
-            val more = p.slot("QUERY")!!.to.takeIf { it < p.to && r.words[it].w in songs && plain(v.raw).all { w -> w in moods } }?.let { " " + r.words[it].w } ?: ""
+            val some = p.slot("QUERY")!!.from.let { it > 0 && r.words[it - 1].w in setOf("some", "few", "any", "nice", "good") }
+            val more = p.slot("QUERY")!!.to.takeIf { it < p.to && r.words[it].w in songs && (some || plain(v.raw).all { w -> w in moods }) }?.let { " " + r.words[it].w } ?: ""
             val s = (v.raw.trim() + more).replace(anyBy, "").let { t -> something.find(t)?.let { t.substring(it.range.last + 1) + if (video) "" else " music" } ?: t }
             if (s.isNotEmpty() && s != v.raw) slots["song"] = v.copy(raw = s, words = plain(s))
         }
@@ -636,10 +763,30 @@ class Meaning(private val world: World, val directory: Directory) {
         return true
     }
 
+    /** "… what's trending on YouTube": an app at the very end that the model didn't mark as one. */
+    private fun Ctx.tail(): List<String>? = (2 downTo 1).firstNotNullOfOrNull { n ->
+        val at = p.to - n
+        if (at - 1 <= p.from || r.words[at - 1].w !in setOf("on", "in") || p.slots.any { it.to > at - 1 }) null
+        else (at until p.to).map { r.words[it].w }.takeIf { (directory.findApp(it)?.second ?: 0.0) >= 0.95 }
+    }
+
     private fun Ctx.search(): Step {
-        val q = query()
+        // "Go to the search and type Cristiano Ronaldo."
+        val q = query() || free("query", "TEXT", Kind.QUERY)
+        // "Find a recipe video on YouTube for butter chicken": both halves say what to look for.
+        halves.matchEntire(heard)?.let { m ->
+            val (front, app, back) = m.destructured
+            val a = directory.findApp(names(plain(app)))
+            if (a != null && a.second >= 0.9) {
+                val what = if (plain(front).all { it in vague }) back else "$front for $back"
+                slots["query"] = Value(Kind.QUERY, what, plain(what), 1.0)
+                put("app", Value(Kind.APP, app, plain(app), a.second, app = a.first, key = a.first.pkg))
+                return done(Act.SEARCH, Haste.PAUSE)
+            }
+        }
         var ws = names(words("APP"))
         // In Gmail, "search for the invoice from Amazon" is no trip to Amazon.
+        if (ws.isEmpty()) tail()?.let { ws = it }
         val place = p.slot("APP")
         if (q && place != null && scene.opened && scene.app != null && place.from > p.slot("QUERY")!!.from && r.words[place.from - 1].w in setOf("from", "by", "of", "about") && directory.findApp(ws)?.first?.pkg != scene.app.pkg) {
             r.said(p.slot("QUERY")!!.from, place.to).let { slots["query"] = Value(Kind.QUERY, it, plain(it), 1.0) }
@@ -651,7 +798,7 @@ class Meaning(private val world: World, val directory: Directory) {
             val a = directory.findApp(ws)
             val site = Vocab.lookup(Kind.SITE, ws)
             if (site == "google") return done(Act.GOOGLE, Haste.PAUSE)
-            if (a != null) put("app", Value(Kind.APP, raw("APP")!!, ws, a.second, app = a.first, key = a.first.pkg))
+            if (a != null) put("app", Value(Kind.APP, raw("APP") ?: ws.joinToString(" "), ws, a.second, app = a.first, key = a.first.pkg))
             else if (site != null) { set("site", site); return done(Act.SITE_SEARCH, Haste.PAUSE) }
         } else if (scene.opened && scene.app != null) {
             if (scene.app.pkg == ai.nexus.core.exec.Intents.GOOGLE) return done(Act.GOOGLE, Haste.PAUSE)
@@ -663,7 +810,7 @@ class Meaning(private val world: World, val directory: Directory) {
     // ---------------------------------------------------------------- people
 
     private fun Ctx.person() {
-        val named = raw("CONTACT")?.removeSuffix("'s")?.removeSuffix("’s")
+        val named = raw("CONTACT")?.removeSuffix("'s")?.removeSuffix("’s")?.let { it.replace(article, "").ifBlank { it } }
         // "Text Mom I'm late and then call her."
         // Nobody was mentioned before: it stays open who is meant, and nothing goes to the wrong one.
         if (named == null && loose.any { it in them } || named?.trim()?.lowercase()?.let { it in them } == true) { scene.who?.let { slots["contact"] = it }; return }
@@ -893,6 +1040,35 @@ class Meaning(private val world: World, val directory: Directory) {
         )
         private val whatever = Regex("(just )?((something|anything|whatever)( (nice|good|cool|new|random|fun|(that )?you (like|want|think)|i like|from my playlist))?|(a|any|some|the) (random |good |nice )?(song|songs|music|tunes?|track)|music|songs?|(this|that)( (song|one|music|track|video))?|it|the video)", RegexOption.IGNORE_CASE)
         private val likes = Regex("^(play|shuffle|start|put on) (on |my |all |the |some |from |of |music )*(liked (songs?|music|tracks?|videos?|ones|playlist|list)|(favou?rite|loved) (songs?|music|tracks?|videos?)|favou?rites|likes|(songs|music|tracks) (that )?i(ve| have)? (liked?|loved?))\\b")
+        /** Slots with words of the speaker's own, where a "don't" is only a word. */
+        private val free = setOf("TEXT", "QUERY", "LABEL", "CONTACT")
+        /** Verbs that can be told not to happen, and what may stand between them and the "don't". */
+        private val doing = setOf(
+            "open", "launch", "start", "run", "call", "dial", "phone", "video", "lock", "unlock", "send", "share", "forward", "play", "pause", "stop", "resume", "turn", "switch", "put", "set",
+            "cancel", "delete", "remove", "clear", "close", "quit", "exit", "kill", "type", "write", "enter", "press", "tap", "click", "hit", "select", "take", "capture", "text", "message", "msg",
+            "tell", "whatsapp", "reply", "search", "google", "look", "find", "scroll", "swipe", "go", "restart", "reboot", "shut", "power", "mute", "unmute", "silence", "record", "save", "add",
+            "remind", "install", "uninstall", "update", "download", "navigate", "book", "order", "change", "increase", "decrease", "raise", "lower", "reduce", "skip", "shuffle", "repeat",
+            "connect", "disconnect", "read", "copy", "paste", "cut", "post", "comment", "like", "subscribe", "follow", "email", "mail", "hang", "end",
+        )
+        private val before = setOf("you", "ever", "even", "just", "please", "want", "wanna", "to", "have", "need", "u", "actually")
+        private val karo = setOf("kholo", "kholna", "karo", "karna", "bhejo", "bhejna", "chalao", "chalana", "bajao", "bajana", "lagao", "lagana", "dabao", "likho", "likhna")
+        /** What the model makes of a "don't" that already says it right: "don't answer", "don't forget", "don't send it". */
+        private val spared = setOf("cancel", "reject", "remind", "none", "silent", "vibrate", "btn_dislike")
+        private val flip = Regex("((turn|switch|put|shut|set|bring) )?((it|that|this|them) )?((back|right) )?(on|off)( (it|that|them))?( (again|back|now|please))*")
+        private val switching = setOf("on", "off", "back", "again", "it", "turn", "switch")
+        private val takeBack = Regex("take (that|it|this) back( please| again)?")
+        private val newest = Regex("(show|open|see|view)( me)?( the| my)? (last|latest|newest|most recent|recent) (photo|picture|pic|image|screenshot|selfie)( i took| that i took)?( please)?")
+        private val louder = setOf("volume_up", "volume_down", "volume_set", "brightness_up", "brightness_down", "brightness_set")
+        private val most = setOf("max", "maximum", "full", "highest", "fullest")
+        private val least = setOf("min", "minimum", "lowest")
+        private val locking = setOf("lock", "screen", "phone", "display", "off", "band", "bandh")
+        private val pulling = setOf("pull", "drag", "slide", "swipe", "bring", "drop", "roll")
+        private val shutting = setOf("close", "hide", "away", "up", "clear", "dismiss", "volume", "sound")
+        private val shades = setOf("shade", "panel", "bar", "drawer", "tray", "center", "centre")
+        private val seekers = setOf("find", "search", "look", "get")
+        private val screens = setOf("video", "videos", "youtube", "clip", "clips", "tutorial")
+        private val vague = setOf("a", "an", "some", "the", "video", "videos", "something", "anything", "clip", "clips", "me")
+        private val halves = Regex("(?:find|search|look)(?: for| up| me)*(?: a| an| some| the)? (.+?) (?:on|in) ((?:\\S+ ){0,1}\\S+) (?:for|about|on) (.+)", RegexOption.IGNORE_CASE)
         private val openIt = Regex("(open|show|view|see|play|launch|check|start)( me)? (it|that|this)( up| out| to me| now| please)*")
         private val seeking = Regex("^(search( on)?( google| online| the web| the internet)?( for)?|look (up|for)|google( for)?) (?=\\S)", RegexOption.IGNORE_CASE)
         private val callThem = Regex("(call|ring|phone|dial|video call|facetime) (him|her|them|usko|unko)( up| now| back| please| on (speaker|whatsapp|video))*")

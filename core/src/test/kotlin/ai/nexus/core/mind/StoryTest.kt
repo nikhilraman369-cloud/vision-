@@ -4,6 +4,7 @@ import ai.nexus.core.FakePhone
 import ai.nexus.core.FakeWorld
 import ai.nexus.core.Rig
 import ai.nexus.core.Ui
+import ai.nexus.core.command.Act
 import ai.nexus.core.exec.CallState
 import ai.nexus.core.exec.Global
 import ai.nexus.core.exec.MediaInfo
@@ -73,6 +74,78 @@ class StoryTest {
             assertFalse(out.single().ok, said + p.log)
             assertTrue(p.log.none { it.startsWith("sms") || it.startsWith("call") } && p.starts.isEmpty(), said + p.log)
         }
+    }
+
+    @Test fun `what you say not to do is not done`() {
+        assumeTrue(Bench.ready)
+        // Word by word, by a slow speaker too, whose "don't …" hangs in the air for a while.
+        for (word in listOf(330L, 900L)) {
+            fun did(said: String) = Bench.say(said, word, 200).fired.filter { it.command.act != Act.CANCEL }.joinToString(" | ") { ai.nexus.core.mind.Live.sign(it.command) }
+            val never = listOf(
+                "don't call mom", "please don't lock the phone", "do not turn off the wifi", "don't open whatsapp", "i don't want to open instagram", "don't stop the music",
+                "never open facebook", "don't call mom or dad", "whatsapp mat kholo",
+            )
+            // Taken back before it was done; a slow speaker's "call Mom" has long been carried out by then.
+            val back = listOf("call mom no don't call mom", "call mom no no don't call", "set an alarm for 7 no don't set an alarm")
+            for (said in if (word < 500) never + back else never) assertEquals("", did(said), said)
+            assertEquals("NEXT_TRACK[]{}", did("i don't like this song change it").substringAfterLast(" | "))
+            assertEquals("REJECT[]{}", did("don't pick up"))
+            assertEquals("OPEN_APP[app=com.whatsapp]{}", did("open whatsapp but don't open youtube"))
+            assertEquals("OPEN_APP[app=com.google.android.youtube]{}", did("don't open whatsapp open youtube"))
+            // A "don't" of yours is nobody else's.
+            assertEquals("MESSAGE[contact=Mummy, text=don't call me]{}", did("text mom don't call me"))
+            assertEquals("PLAY[song=don't stop believin]{}", did("play don't stop believin"))
+            assertEquals("REMINDER[text=call mom]{}", did("don't forget to call mom"))
+            assertEquals("REMINDER[text=buy milk, when=2026-12-12T17:00]{}", did("don't let me forget to buy milk at 5"))
+            assertEquals("RESUME[]{}", did("why don't you play some music"))
+        }
+    }
+
+    /** Said the way people talk. Each of these did something else once. */
+    @Test fun `loose talk`() {
+        assumeTrue(Bench.ready)
+        val want = """
+            let's say open whatsapp open youtube open play store => OPEN_APP com.whatsapp | OPEN_APP com.google.android.youtube | OPEN_APP com.android.vending
+            let's say open youtube and search for carryminati => OPEN_APP com.google.android.youtube | SEARCH com.google.android.youtube carryminati
+            make chrome go away => CLOSE_APP com.android.chrome
+            pull the notification shade down => NOTIFICATIONS
+            pull the notifications down => NOTIFICATIONS
+            face to face call with mom please => VIDEO_CALL Mummy
+            end this conversation on the phone => HANG_UP
+            find the song perfect by ed sheeran and play it => PLAY perfect by ed sheeran
+            not this one next song => NEXT_TRACK
+            find me a recipe video on youtube for butter chicken => SEARCH com.google.android.youtube recipe video for butter chicken
+            open instagram go to the search and type cristiano ronaldo => OPEN_APP com.instagram.android | SEARCH com.instagram.android cristiano ronaldo or OPEN_APP com.instagram.android | TAP search | TYPE cristiano ronaldo
+            play some road trip songs => PLAY road trip songs
+            the button that says sign up press it => TAP sign up
+            show me what's trending on youtube => SEARCH com.google.android.youtube trending
+            i want to sleep set an alarm for 8 => ALARM
+            open my gallery and show me the last photo => OPEN_APP com.vivo.gallery | LAST_PHOTO
+            turn the internet off => TOGGLE data off
+            increase the volume to max => VOLUME up | VOLUME max
+            take that back => UNDO
+            tap the search button and type cats => TAP search | TYPE cats
+        """.trimIndent().lines()
+        for (word in listOf(240L, 330L)) {
+            val bad = want.mapNotNull { line ->
+                val (said, right) = line.split("=>").map { it.trim() }
+                val did = Bench.say(said, word, 200).fired.joinToString(" | ") { f ->
+                    val c = f.command
+                    listOfNotNull(c.act.name, c.value("app")?.app?.pkg, c.value("contact")?.contact?.name, c.text("text"), c.text("song"), c.text("query"), c.text("label"), c.key("setting"), c.key("onoff"), c.text("op")).joinToString(" ")
+                }
+                if (did in right.split(" or ")) null else "$said: $did"
+            }
+            assertTrue(bad.isEmpty(), bad.joinToString("\n", "$word ms a word\n"))
+        }
+    }
+
+    @Test fun `off and on again is the same switch`() {
+        assumeTrue(Bench.ready)
+        fun did(said: String) = Bench.say(said).fired.joinToString(" | ") { f -> f.command.act.name + (f.command.key("setting")?.let { " $it" } ?: "") + (f.command.key("onoff")?.let { " $it" } ?: "") }
+        for (said in listOf("switch the wifi off then on again", "turn off wifi and turn it back on", "turn the wifi off and on", "turn off wifi then turn it on again"))
+            assertEquals("TOGGLE wifi off | TOGGLE wifi on", did(said), said)
+        assertEquals("TOGGLE torch on | TOGGLE torch off", did("turn on the flashlight and turn it off"))
+        assertEquals("RESUME | PAUSE", did("play some music then turn it off"))
     }
 
     @Test fun `the caller who was turned away gets the text`() {

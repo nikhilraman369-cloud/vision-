@@ -68,9 +68,15 @@ class Mind(private val net: Net, private val pieces: Pieces, private val labels:
     private fun steps(words: List<Spoken>): List<Part> {
         // The model takes about 120 pieces at once. Very long talk keeps its end, where the news is.
         var from = 0
-        var coded = pieces.encode(words.map { it.w })
-        while (coded.ids.size > MAX) { from += 8; coded = pieces.encode(words.drop(from).map { it.w }) }
+        val ws = unfilled(words.map { it.w })
+        var coded = pieces.encode(ws)
+        while (coded.ids.size > MAX) { from += 8; coded = pieces.encode(ws.drop(from)) }
         return parts(net.run(coded.ids, coded.first), words, from)
+    }
+
+    /** "Let's say, open YouTube": a way to begin, and nothing to say to anybody. */
+    private fun unfilled(ws: List<String>): List<String> = ws.mapIndexed { i, w ->
+        if ((w == "let's" || w == "lets") && ws.getOrNull(i + 1) == "say") "okay" else if (w == "say" && i > 0 && (ws[i - 1] == "let's" || ws[i - 1] == "lets")) "so" else w
     }
 
     private fun best(a: FloatArray, row: Int, n: Int): Int {

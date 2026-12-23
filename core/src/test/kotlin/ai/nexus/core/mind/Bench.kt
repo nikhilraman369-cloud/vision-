@@ -33,7 +33,7 @@ object Bench {
         for (n in listOf("Ananya", "Aisha", "Karan", "Simran", "Boss")) contactList += ContactInfo(n, listOf("80000 0000${contactList.size % 10}"), whatsapp = "9180000000${contactList.size}")
     }
     val directory = Directory(world)
-    val meaning = Meaning(world, directory)
+    val meaning = Meaning(world, directory).apply { strict = true }
 
     // ---------------------------------------------------------------- the exam (tools/brain/eval.txt)
 

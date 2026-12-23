@@ -112,7 +112,9 @@ class Live(
         return advance(now)
     }
 
-    private fun read(text: String): Reading = meaning.whole(mind.read(text))
+    /** If the model fails for once, these words mean nothing yet; the next one brings another reading. */
+    private fun read(text: String): Reading =
+        try { meaning.whole(mind.read(text)) } catch (e: Exception) { if (meaning.strict) throw e; Reading(text, Speech.words(text), emptyList()) }
 
     /** Words before this one belong to steps that ran and are read no more. */
     private var settledTo = 0
@@ -288,9 +290,12 @@ class Live(
         val begun = next != null && next.part.more < 0.4f && next.part.sure >= 0.6f
         val linked = next != null && (s.part.to until next.part.from).any { words[it] in links }
         // "Open YouTube" often goes on, but it is a whole command, and "… Music" can still change it.
-        val named = s.exact && s.part.sure >= 0.9f && s.command.act in named && s.part.to - s.part.from > 1
-        // "Scroll to the …": whatever it means so far, its end is still missing.
-        val cut = !over && !named && words.last() in open
+        val going = words.last() == "go" && words[s.part.from] in lets
+        val named = s.exact && s.part.sure >= 0.9f && s.command.act in named && s.part.to - s.part.from > 1 && !going
+        // "Please don't …" says nothing yet, or the opposite of what comes.
+        if (!over && words.last().let { it in nots || it == "not" && words.getOrNull(words.size - 2) == "do" }) return changedAt + pauseMs
+        // "Scroll to the …": whatever it means so far, its end is still missing. So is that of "press sign …" and "make Chrome go …".
+        val cut = going || !over && !named && (words.last() in open || s.command.act == Act.TAP && words.last() in halfLabels)
         val unsure = s.part.more > 0.5f && !named || s.part.sure < 0.5f || cut
         val quiet = when (s.haste) {
             Haste.NOW -> when {
@@ -425,7 +430,10 @@ class Live(
     companion object {
         private val links = Mind.links
         /** No sentence ends with one of these. */
-        private val open = setOf("to", "the", "a", "an", "my", "by", "for", "at", "of", "with", "from", "till", "until", "into")
+        private val open = setOf("to", "the", "a", "an", "my", "by", "for", "at", "of", "with", "from", "till", "until", "into", "go")
+        private val nots = setOf("don't", "dont", "never", "forget")
+        private val lets = setOf("make", "let", "have")
+        private val halfLabels = setOf("sign", "log")
         private val dangling = Regex("(\\s+(and|then|aur|phir))+$", RegexOption.IGNORE_CASE)
 
         private val again = setOf("again", "more", "once", "another", "aur", "phir", "next")
