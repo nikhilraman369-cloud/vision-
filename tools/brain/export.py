@@ -4,6 +4,7 @@ import os, shutil, sys, time
 import numpy as np, onnx, torch
 from onnxruntime.quantization import QuantType, quantize_dynamic
 from onnxruntime.quantization.shape_inference import quant_pre_process
+from grammar import NEED
 from model import Brain
 
 ck, vocab, out = sys.argv[1:4]
@@ -27,5 +28,6 @@ final = os.path.join(out, "brain.onnx")
 quantize_dynamic(pre, final, weight_type=QuantType.QInt8, per_channel=True, reduce_range=False, op_types_to_quantize=["MatMul", "Gather", "Gemm"], extra_options={"MatMulConstBOnly": True})
 os.remove(raw); os.remove(pre)
 shutil.copy(vocab, os.path.join(out, "vocab.txt"))
-with open(os.path.join(out, "labels.txt"), "w") as f: f.write(" ".join(c["intents"]) + "\n" + " ".join(c["tags"]) + "\n")
+with open(os.path.join(out, "labels.txt"), "w") as f:
+    f.write(" ".join(c["intents"]) + "\n" + " ".join(c["tags"]) + "\n" + " ".join(f"{k}:{v[0]}" for k, v in NEED.items() if len(v) == 1) + "\n")
 print("brain.onnx %.1f MB" % (os.path.getsize(final) / 1e6), "inputs", [i.name for i in onnx.load(final).graph.input])

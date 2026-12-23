@@ -83,7 +83,7 @@ internal fun Executor.closeAll(): Outcome {
 
 internal fun Executor.back(n: Int): Outcome {
     val times = n.coerceIn(1, 10)
-    repeat(times) { i -> if (i > 0) still(320); if (!phone.global(Global.BACK)) return Outcome.fail("Couldn't go back", "Turn on Jarvis in Settings → Accessibility.") }
+    repeat(times) { i -> if (i > 0) phone.awaitChange(320); if (!phone.global(Global.BACK)) return Outcome.fail("Couldn't go back", "Turn on Jarvis in Settings → Accessibility.") }
     return Outcome.done(if (times == 1) "Back" else "Back ×$times")
 }
 

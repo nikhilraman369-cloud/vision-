@@ -264,9 +264,12 @@ internal fun Executor.photo(front: Boolean, shoot: Boolean): Outcome {
     val s = waitFor(4500) { sc -> sc.packageName != Intents.JARVIS && shutter(sc) != null } ?: return Outcome.done("Camera open", "Tap the shutter.")
     if (front) Find.byLabels(s, listOf("Switch to front camera", "Switch to selfie camera", "Front camera", "Selfie camera"))?.let { press(s, it); still(900, quiet = 200) }
     if (!shoot) return Outcome.done("Front camera")
-    phone.sleep(400) // the lens needs a moment to focus
-    val s2 = phone.screen()?.takeIf { shutter(it) != null } ?: s
-    press(s2, shutter(s2)!!)
+    val before = phone.latestMedia("photo")
+    press(s, shutter(s)!!)
+    // A camera that has only just opened can miss the first press: no new photo after a while means press again.
+    if (phone.has(Perm.MEDIA_FILES)) later += {
+        if (!until(3500) { phone.latestMedia("photo") != before } && !stopped()) phone.screen()?.let { now -> shutter(now)?.let { press(now, it) } }
+    }
     return Outcome.done(if (front) "Selfie taken" else "Photo taken")
 }
 

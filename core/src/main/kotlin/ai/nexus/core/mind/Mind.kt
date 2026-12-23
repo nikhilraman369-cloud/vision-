@@ -10,13 +10,17 @@ fun interface Net {
 /** The model's scores for every word, laid out word after word: step mark, slot tag, and what to do. */
 class Marks(val seg: FloatArray, val slot: FloatArray, val intent: FloatArray)
 
-/** The words the model was trained to answer with, in its own order. */
-class Labels(val intents: List<String>, val tags: List<String>) {
+/** The words the model was trained to answer with, in its own order, and what each intent can't do without. */
+class Labels(val intents: List<String>, val tags: List<String>, needs: Map<String, String> = emptyMap()) {
     val more: Int = intents.indexOf("more")
+    /** For every intent the kind of slot it makes no sense without ("open" what?), if there is exactly one. */
+    val need: List<String?> = intents.map { needs[it] }
 
     companion object {
-        /** labels.txt: the intents on the first line, the slot tags on the second. */
-        fun parse(text: String): Labels = text.trim().lines().let { Labels(it[0].trim().split(' '), it[1].trim().split(' ')) }
+        /** labels.txt: the intents on the first line, the slot tags on the second, "intent:SLOT" pairs on the third. */
+        fun parse(text: String): Labels = text.trim().lines().map { it.trim().split(' ') }.let { l ->
+            Labels(l[0], l[1], l.getOrNull(2).orEmpty().filter { ':' in it }.associate { it.substringBefore(':') to it.substringAfter(':') })
+        }
     }
 }
 
@@ -61,7 +65,7 @@ class Mind(private val net: Net, private val pieces: Pieces, private val labels:
             var coded = pieces.encode(words.map { it.w })
             while (coded.ids.size > MAX) { from += 8; coded = pieces.encode(words.drop(from).map { it.w }) }
             val marks = net.run(coded.ids, coded.first)
-            Reading(text, words, parts(marks, words.size - from, from))
+            Reading(text, words, parts(marks, words, from))
         }
         recent[text] = r
         return r
@@ -73,14 +77,15 @@ class Mind(private val net: Net, private val pieces: Pieces, private val labels:
         return k
     }
 
-    private fun parts(m: Marks, n: Int, offset: Int): List<Part> {
+    private fun parts(m: Marks, words: List<Spoken>, offset: Int): List<Part> {
+        val n = words.size - offset
         // Words of a step can have "please" or "um" between them, so a step is a list of words, not one stretch.
         val groups = ArrayList<MutableList<Int>>()
         for (i in 0 until n) when (best(m.seg, i, 3)) {
             1 -> groups += mutableListOf(i)
             2 -> if (groups.isEmpty()) groups += mutableListOf(i) else groups.last() += i
         }
-        return groups.map { g ->
+        return groups.flatMap { g ->
             val sum = FloatArray(intents)
             for (i in g) for (k in 0 until intents) sum[k] += m.intent[i * intents + k]
             var top = Float.NEGATIVE_INFINITY
@@ -104,12 +109,52 @@ class Mind(private val net: Net, private val pieces: Pieces, private val labels:
                 if (before != null && before.slot == kind && w - before.to <= gap) slots[slots.size - 1] = before.copy(to = w + 1)
                 else slots += Span(kind, w, w + 1)
             }
-            Part(labels.intents[k], sure.toFloat(), more.toFloat(), slots, g.first() + offset, g.last() + offset + 1)
+            val need = labels.need[k]
+            if (need != null && slots.none { it.slot == need }) likeliest(m, g, need, offset)?.let { slots += it }
+            val part = Part(labels.intents[k], sure.toFloat(), more.toFloat(), slots, g.first() + offset, g.last() + offset + 1)
+            if (need != null && part.intent in each && slots.count { it.slot == need } > 1) apart(part, need, words) else listOf(part)
+        }
+    }
+
+    /** "open" has to open something: the words most likely to be it, when the model marked none for sure. */
+    private fun likeliest(m: Marks, g: List<Int>, kind: String, offset: Int): Span? {
+        val b = labels.tags.indexOf("B-$kind")
+        val i = labels.tags.indexOf("I-$kind")
+        fun chance(w: Int): Float {
+            var top = Float.NEGATIVE_INFINITY
+            for (t in 0 until tags) top = maxOf(top, m.slot[w * tags + t])
+            var all = 0f
+            for (t in 0 until tags) all += exp(m.slot[w * tags + t] - top)
+            return (exp(m.slot[w * tags + b] - top) + exp(m.slot[w * tags + i] - top)) / all
+        }
+        val at = g.maxBy { chance(it) }
+        if (chance(at) < HINT) return null
+        var from = g.indexOf(at)
+        var to = from + 1
+        while (from > 0 && g[from - 1] == g[from] - 1 && chance(g[from - 1]) >= HINT) from--
+        while (to < g.size && g[to] == g[to - 1] + 1 && chance(g[to]) >= HINT) to++
+        return Span(kind, g[from] + offset, g[to - 1] + offset + 1)
+    }
+
+    /** "open WhatsApp open YouTube open Play Store" said in one breath: one step for each. */
+    private fun apart(p: Part, kind: String, words: List<Spoken>): List<Part> {
+        val things = p.slots.filter { it.slot == kind }
+        // "open Facebook in Chrome" is one thing in a place.
+        if (things.drop(1).any { words[it.from - 1].w in places }) return listOf(p)
+        return things.mapIndexed { i, t ->
+            val from = if (i == 0) p.from else things[i - 1].to
+            val to = if (i == things.size - 1) p.to else t.to
+            p.copy(more = if (i == things.size - 1) p.more else 0f, slots = p.slots.filter { it.from >= from && it.to <= to }, from = from, to = to)
         }
     }
 
     companion object {
         const val MAX = 120
+        /** How likely a word must be to stand in for a slot the model left out. */
+        private const val HINT = 0.12f
+        private val places = setOf("in", "on", "from", "inside", "using", "with", "via", "through", "of")
+        /** Steps that come in rows without their verb: "open WhatsApp, YouTube, Play Store". */
+        private val each = setOf("open", "close", "install", "update", "uninstall", "on", "off", "toggle")
         private val long = setOf("TEXT", "QUERY", "WHEN", "DUR")
     }
 }

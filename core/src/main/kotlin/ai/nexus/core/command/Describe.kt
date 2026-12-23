@@ -9,19 +9,9 @@ import java.util.Locale
  * and as follow-up suggestions after a result. It only describes; the executor still does exactly what was understood.
  */
 object Describe {
-    private val byTemplate: Map<String, Entry> by lazy { Phrasebook.entries.flatMap { e -> e.templates.map { it.source to e } }.toMap() }
-
-    fun entry(c: Command): Entry? = c.template?.let { byTemplate[it] } ?: Phrasebook.entries.firstOrNull { it.act == c.act }
-
-    /** The commands in [p] that are real matches (not a guess at "tap / open / search whatever that was"). */
-    fun real(p: Plan): List<Command> = p.commands.filter { !it.fallback && it.act != Act.ANYTHING }
-
-    /** What the whole plan will do, or null while nothing in it is a real command yet. */
-    fun plan(p: Plan, now: LocalDateTime = LocalDateTime.now()): String? =
-        real(p).takeIf { it.isNotEmpty() }?.joinToString("  →  ") { line(it, now) }
-
-    /** The group of the plan's first real command, for its icon. */
-    fun cat(p: Plan): Cat? = real(p).firstOrNull()?.let { entry(it)?.cat ?: it.act.cat }
+    /** What these commands will do, or null when there is nothing to do. */
+    fun plan(commands: List<Command>, now: LocalDateTime = LocalDateTime.now()): String? =
+        commands.filter { it.act != Act.NOTHING }.takeIf { it.isNotEmpty() }?.joinToString("  →  ") { line(it, now) }
 
     fun line(c: Command, now: LocalDateTime = LocalDateTime.now()): String {
         val text = quote(c.text("text"))
@@ -58,7 +48,7 @@ object Describe {
             Act.REFUSE -> "Never: money, banking and passwords"
             Act.GOOGLE -> "Search " + (quote(c.text("query")) ?: "the web")
             Act.SEARCH, Act.SITE_SEARCH -> join("Search " + (quote(c.text("query")) ?: ""), c.text("site")?.let { "on ${nice(it)}" } ?: app(c)?.let { "in $it" })
-            Act.TAP, Act.LONG_PRESS, Act.DOUBLE_TAP -> join(title(c).substringBefore(" anything"), quote(c.text("label") ?: c.text("text")))
+            Act.TAP, Act.LONG_PRESS, Act.DOUBLE_TAP -> join(title(c), quote(c.text("label") ?: c.text("text")))
             Act.TYPE -> join("Type", text)
             Act.SCROLL, Act.SWIPE -> join(title(c), c.key("dir") ?: c.text("dir"))
             else -> join(title(c), main(c))
@@ -85,8 +75,7 @@ object Describe {
 
     // ---------------------------------------------------------------- pieces
 
-    private fun title(c: Command): String = entry(c)?.title?.substringBefore(" (")?.substringBefore(" / ")?.trim()?.removeSuffix("?")
-        ?: nice(c.act.name.lowercase().replace('_', ' '))
+    private fun title(c: Command): String = TITLES[c.act] ?: nice(c.act.name.lowercase().replace('_', ' '))
 
     private fun main(c: Command): String? = who(c) ?: app(c) ?: quote(c.text("song") ?: c.text("query") ?: c.text("text") ?: c.text("label"))
         ?: c.text("place")?.trim()
@@ -101,6 +90,78 @@ object Describe {
         Act.SCREEN_TIMEOUT, Act.CONNECT_BT, Act.CONNECT_WIFI, Act.SHOW_ALARMS, Act.SHOW_TIMERS, Act.APP_INFO, Act.SHOW_MESSAGES,
         Act.OPEN_NOTICE, Act.LAST_PHOTO, Act.TRANSLATE, Act.DEFINE, Act.ASK_AI, Act.NOW_PLAYING, Act.SHUFFLE, Act.REPEAT,
         Act.POWER_MENU, Act.LOCK, Act.ROTATE, Act.SCAN, Act.PHOTOS, Act.DOWNLOADS, Act.WHERE_AM_I, Act.DATE, Act.TIME,
+    )
+
+    /** Short names for actions whose own words wouldn't say it well. */
+    private val TITLES = mapOf(
+        Act.CLOSE_CURRENT to "Close this app",
+        Act.CLOSE_ALL to "Close all apps",
+        Act.HOME to "Go home",
+        Act.BACK to "Go back",
+        Act.RECENTS to "Recent apps",
+        Act.LAST_APP to "Switch to the last app",
+        Act.NOTIFICATIONS to "Show notifications",
+        Act.QUICK_SETTINGS to "Quick settings",
+        Act.CLOSE_PANEL to "Close the panel",
+        Act.CLEAR_NOTIFICATIONS to "Clear notifications",
+        Act.SCREENSHOT to "Take a screenshot",
+        Act.SPLIT_SCREEN to "Split screen",
+        Act.SWIPE to "Swipe",
+        Act.SCROLL to "Scroll",
+        Act.TAP to "Tap",
+        Act.TAP_NUMBER to "Tap number",
+        Act.LONG_PRESS to "Long-press",
+        Act.DOUBLE_TAP to "Double-tap",
+        Act.SHOW_NUMBERS to "Number every button",
+        Act.HIDE_NUMBERS to "Hide the numbers",
+        Act.CLEAR_TEXT to "Clear the text",
+        Act.DELETE_WORD to "Delete a word",
+        Act.SELECT_ALL to "Select all",
+        Act.ENTER to "Press enter",
+        Act.SEND_NOW to "Press send",
+        Act.REFRESH to "Refresh",
+        Act.COMMENT to "Comment",
+        Act.REDIAL to "Redial",
+        Act.CALL_BACK to "Call back",
+        Act.ANSWER to "Answer the call",
+        Act.REJECT to "Decline the call",
+        Act.HANG_UP to "Hang up",
+        Act.DIALER to "Dial pad",
+        Act.CALL_LOG to "Call history",
+        Act.SEND_PHOTO to "Send your last photo",
+        Act.SEND_LOCATION to "Send your location",
+        Act.RESUME to "Play",
+        Act.NEXT_TRACK to "Next song",
+        Act.PREV_TRACK to "Previous song",
+        Act.RESTART_TRACK to "Play from the start",
+        Act.PHOTO to "Take a photo",
+        Act.SELFIE to "Take a selfie",
+        Act.VIDEO to "Record a video",
+        Act.SCREEN_RECORD to "Record the screen",
+        Act.ALARM to "Alarm",
+        Act.MAP_SEARCH to "Find on the map",
+        Act.NEARBY to "Find nearby",
+        Act.CAB to "Book a cab",
+        Act.OPEN_URL to "Open",
+        Act.CALC to "Calculate",
+        Act.BATTERY to "Battery level",
+        Act.STORAGE to "Storage left",
+        Act.HELP to "What can you do",
+        Act.AGAIN to "Do it again",
+        Act.UNDO to "Undo",
+        Act.CANCEL to "Cancel",
+        Act.TOGGLE to "Switch",
+        Act.SEARCH to "Search",
+        Act.SITE_SEARCH to "Search",
+        Act.STOP to "Stop",
+        Act.PAUSE to "Pause",
+        Act.NEXT to "Next",
+        Act.PREVIOUS to "Previous",
+        Act.MUTE to "Mute",
+        Act.UNMUTE to "Unmute",
+        Act.COPY to "Copy",
+        Act.PASTE to "Paste",
+        Act.CUT to "Cut",
     )
 
     private fun join(vararg parts: String?): String = parts.mapNotNull { it?.trim()?.takeIf { s -> s.isNotEmpty() } }.joinToString(" · ")

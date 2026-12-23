@@ -128,6 +128,8 @@ class FakePhone(val world: FakeWorld = FakeWorld()) : Phone {
     var onClick: (UiNode) -> Unit = {}
     var onGlobal: (Global) -> Unit = {}
     var onOpen: (String) -> ScreenSnapshot? = { pkg -> Ui.screen(pkg) }
+    var whenOpened: (String) -> Unit = {}
+    var onType: (UiNode, String) -> Unit = { _, _ -> }
     var qsScreen: ScreenSnapshot? = null
 
     /** Shows [s], remembering the screen before it for BACK. */
@@ -189,6 +191,7 @@ class FakePhone(val world: FakeWorld = FakeWorld()) : Phone {
         log += "open $pkg"
         if (pkg !in installedPkgs) return false
         if (openDelay == 0L) show(onOpen(pkg)) else after(openDelay) { show(onOpen(pkg)) }
+        whenOpened(pkg)
         return true
     }
 
@@ -209,7 +212,7 @@ class FakePhone(val world: FakeWorld = FakeWorld()) : Phone {
     override fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, ms: Long): Boolean { log += "swipe $x1,$y1>$x2,$y2"; return true }
     override fun pinch(zoomIn: Boolean): Boolean { log += "pinch ${if (zoomIn) "in" else "out"}"; return true }
     override fun scroll(node: UiNode, forward: Boolean): Boolean { log += "scroll ${if (forward) "down" else "up"}"; return true }
-    override fun setText(node: UiNode, text: String): Boolean { log += "settext $text"; edit(node.id) { it.copy(text = text) }; return true }
+    override fun setText(node: UiNode, text: String): Boolean { log += "settext $text"; edit(node.id) { it.copy(text = text) }; onType(node, text); return true }
     override fun textOp(node: UiNode, op: TextOp): Boolean { log += "textop $op"; return true }
     override fun customAction(node: UiNode, label: String): Boolean { log += "action $label ${node.label}"; return true }
     override fun setProgress(node: UiNode, fraction: Float): Boolean { log += "progress $fraction"; return true }

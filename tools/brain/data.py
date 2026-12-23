@@ -317,7 +317,7 @@ def question():
     r = R.random()
     if r < .50: return pick(T.QUESTIONS)
     if r < .62: return pick(T.PROMPTS[:47])
-    if r < .72 and HUMANQ: return pick(HUMANQ)
+    if r < .82 and HUMANQ: return pick(HUMANQ)
     p, c, w = pick(N.PEOPLE), pick(N.COUNTRIES), pick(N.PLACES)
     return W(f"who is {p}", f"how old is {p}", f"how tall is {p}", f"what is the net worth of {p}", f"where was {p} born", f"when was {p} born", f"when is {p}'s birthday", f"is {p} married",
              f"what is the capital of {c}", f"what is the population of {c}", f"what is the currency of {c}", f"what language do they speak in {c}", f"who is the president of {c}",
@@ -372,9 +372,9 @@ def money():
 
 FILL = {
     "app": ("APP", app), "game": ("APP", lambda: pick(GAMES)), "msgapp": ("APP", lambda: pick(N.MSGAPPS)), "callapp": ("APP", lambda: pick(N.CALLAPPS)),
-    "musicapp": ("APP", lambda: pick(N.MUSICAPPS)), "sapp": ("APP", lambda: pick(N.SEARCHAPPS)), "ai": ("APP", lambda: pick(N.AIS)), "cabapp": ("APP", lambda: pick(N.CABS)),
-    "tvapp": ("APP", lambda: pick(TVAPPS)), "url": ("APP", lambda: W(pick(N.APPS).replace(" ", ""), fake(), "wikipedia", "github") + W(".com", ".com", ".in", ".org", ".co.in", ".net", ".io")),
-    "who": ("CONTACT", who), "num": ("CONTACT", number),
+    "musicapp": ("APP", lambda: pick(N.MUSICAPPS)), "sapp": ("APP", lambda: pick(N.SEARCHAPPS) if R.random() < .85 else W("settings", "gallery", "files", "contacts", "chrome", "gmail", pick(N.APPS))), "ai": ("APP", lambda: pick(N.AIS)), "cabapp": ("APP", lambda: pick(N.CABS)),
+    "tvapp": ("APP", lambda: pick(TVAPPS)), "mapsapp": ("APP", lambda: W("maps", "maps", "google maps")), "setapp": ("APP", lambda: "settings"), "gal": ("APP", lambda: W("photos", "gallery", "gallery", "photos", "photo gallery", "albums")), "url": ("APP", lambda: W(pick(N.APPS).replace(" ", ""), fake(), "wikipedia", "github") + W(".com", ".com", ".in", ".org", ".co.in", ".net", ".io")),
+    "who": ("CONTACT", who), "num": ("CONTACT", number), "addr": ("CONTACT", lambda: pick(N.FIRST) + W(".", "", "_") + W(pick(N.LAST), str(R.randint(1, 99))) + "@" + W("gmail.com", "gmail.com", "outlook.com", "yahoo.com", "yahoo.co.in")),
     "msg": ("TEXT", msg), "hmsg": ("TEXT", lambda: pick(SHORT_H) if R.random() < .14 else pick(MSG_H) if R.random() < .8 else pick(MSG_E)), "typed": ("TEXT", typed), "ask": ("TEXT", lambda: pick(ASK)), "wish": ("TEXT", lambda: pick(WISH)),
     "comment": ("TEXT", lambda: pick(COMMENTS)), "subject": ("TEXT", lambda: pick(SUBJECTS)), "aname": ("TEXT", lambda: pick(ANAMES)), "tname": ("TEXT", lambda: pick(TNAMES)),
     "todo": ("TEXT", todo), "todo2": ("TEXT", lambda: pick(TODO_N) if R.random() < .7 else pick(TODO_S)), "htodo": ("TEXT", lambda: pick(TODO_H)), "note": ("TEXT", lambda: pick(T.NOTES)),
@@ -477,7 +477,8 @@ FIRSTLY = N.lines("first, first of all, firstly, okay first, pehle, to start, st
 
 LIGHTW = {  # how often an intent turns up, on top of 1
     "open": 17, "message": 9, "play": 9, "google": 7, "search": 7, "type": 8, "send": 5, "call": 6, "on": 7, "off": 7, "alarm": 5, "remind": 6, "timer": 3, "play_video": 4, "tap": 5, "navigate": 4,
-    "close": 3, "home": 2, "back": 3, "volume_up": 2, "volume_down": 2, "volume_set": 3, "reply": 4, "open_chat": 4, "ask_ai": 5, "scroll_down": 2, "next": 2, "none": 6, "weather": 3, "event": 3, "nearby": 3,
+    "close": 3, "home": 2, "back": 3, "volume_up": 2, "volume_down": 2, "volume_set": 3, "reply": 4, "open_chat": 6, "ask_ai": 5, "scroll_down": 2, "next": 2, "none": 6, "weather": 3, "event": 3, "nearby": 3,
+    "time": 3, "status": 3, "battery": 2, "date": 1, "share": 2, "disconnect": 1, "previous": 2, "call_back": 1, "scroll_bottom": 1, "scroll_top": 1, "reject": 1, "answer": 1, "photos": 1,
     "tap_nth": 3, "note": 3, "translate": 3, "refuse": 3, "video_call": 2, "settings_page": 3, "calendar": 2, "screenshot": 1, "email": 2, "calc": 2, "define": 1, "news": 1, "show_messages": 2, "cab": 1,
     "brightness_set": 1, "resume": 1, "pause": 1, "install": 2, "enter": 1, "connect": 1, "map_search": 1, "list_add": 1, "seek_fwd": 1, "seek_back": 1, "send_photo": 1,
 }
@@ -634,7 +635,7 @@ def label(steps, joins, cut=False):
                 free = steps[i - 1].words[-1][1].endswith(("TEXT", "QUERY"))
                 j = "" if R.random() < ((.45 if breathless else .06) if free else (1 if breathless else .16)) else pick(JOIN)
             glue(j)
-            if R.random() < .02: glue(W("um", "uh", "no wait", "sorry", "i mean", "like", "umm", "okay", "and uh"))
+            if R.random() < .02: glue(W("um", "uh", "no wait", "sorry", "i mean", "umm", "okay", "and uh", "uh then"))
         words_ = s.words
         intent = s.intent
         if cut and i == len(steps) - 1 and len(words_) > 1:
@@ -643,6 +644,9 @@ def label(steps, joins, cut=False):
             ok = k > s.lead and complete(intent, words_[s.lead:k], words_[k:], s.need_end - s.lead)
             words_ = words_[:k]
             if not ok: intent = "more"
+            else:
+                whole = WHOLE.get(" ".join(norm(w) for w, _ in words_[s.lead:]))
+                if whole and whole != intent and intent in ("google", "define", "ask_ai", "search", "translate"): intent = whole; words_ = [(w, "O") for w, _ in words_]
         a, b = 0, len(words_)
         if intent != "more" or b > s.lead: a = min(s.lead, b - 1)
         edge = lambda p: p[1] == "O" and norm(p[0]) in EDGEW

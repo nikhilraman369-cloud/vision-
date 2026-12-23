@@ -22,6 +22,23 @@ class MindTest {
         assertTrue(ok >= qs.size * 0.80, "only $ok of ${qs.size}")
     }
 
+    /** Every example the old phrasebook understood, with what it did (phrases.txt): the model has to manage without any list. */
+    @Test fun `still understands everything the old phrasebook did`() {
+        assumeTrue(Bench.ready)
+        val log = StringBuilder()
+        val lines = javaClass.getResource("/phrases.txt")!!.readText().lines().filter { " => " in it }
+        val ok = lines.count { line ->
+            val (said, want) = line.split(" => ", limit = 2)
+            val got = Bench.plainly(Bench.effect(Bench.meaning.steps(Bench.mind.read(said), Scene(null)).map { it.command }))
+            val was = Bench.plainly(want.split(" | "))
+            // A question is googled as it was said, however much of it the old matcher called the query.
+            (got == was || was == listOf("GOOGLE[]") && got.size == 1 && got[0].startsWith("GOOGLE[")).also { if (!it) log.append("$said\n    got  ${got.joinToString(" | ")}\n    was  ${was.joinToString(" | ")}\n") }
+        }
+        File("build/phrases.txt").writeText("$ok of ${lines.size}\n$log")
+        println("old phrases: $ok of ${lines.size}")
+        assertTrue(ok >= lines.size * 0.80, "only $ok of ${lines.size}")
+    }
+
     /** Speakers: a word at a time, fast in bunches, slow without loudness from the phone. */
     private class Speaker(val name: String, val wordMs: Long, val lag: Long, val bunch: Int, val hush: Boolean)
     private val speakers = listOf(Speaker("steady", 330, 200, 1, true), Speaker("fast", 240, 300, 3, true), Speaker("slow, no loudness", 430, 150, 2, false))

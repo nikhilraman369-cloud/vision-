@@ -74,6 +74,9 @@ class Meaning(private val world: World, val directory: Directory) {
         var exact = true
         var canGrow = false
 
+        /** The step's own words, without the names and texts in it. */
+        val loose by lazy { (p.from until p.to).filter { i -> p.slots.none { i >= it.from && i < it.to } }.map { r.words[it].w } }
+
         fun said(vararg w: String) = w.any { low.contains(" $it ") }
         fun raw(slot: String): String? = p.slot(slot)?.let { r.said(it.from, it.to) }?.takeIf { it.isNotBlank() }
         fun words(slot: String): List<String> = raw(slot)?.let { plain(it) } ?: emptyList()
@@ -83,6 +86,7 @@ class Meaning(private val world: World, val directory: Directory) {
         fun free(name: String, slot: String, kind: Kind): Boolean {
             var s = raw(slot) ?: return false
             if (kind == Kind.PLACE) s = s.replace(article, "").ifEmpty { s }
+            if (kind == Kind.LABEL) s = s.replace(owned, "").ifEmpty { s }
             slots[name] = Value(kind, s, plain(s), 1.0)
             return true
         }
@@ -130,7 +134,7 @@ class Meaning(private val world: World, val directory: Directory) {
             "hide_numbers" -> done(Act.HIDE_NUMBERS)
             "type" -> { free("text", "TEXT", Kind.TEXT); done(Act.TYPE, Haste.PAUSE) }
             "clear_text" -> done(Act.CLEAR_TEXT, Haste.WORD)
-            "delete_word" -> { count("n"); set("unit", if (said("letter", "letters", "character", "characters", "digit", "akshar")) "char" else "word"); done(Act.DELETE_WORD) }
+            "delete_word" -> { count("n"); set("unit", if (said("letter", "letters", "character", "characters", "digit", "akshar", "backspace")) "char" else "word"); done(Act.DELETE_WORD) }
             "select_all" -> done(Act.SELECT_ALL)
             "copy" -> done(Act.COPY)
             "paste" -> done(Act.PASTE)
@@ -148,7 +152,7 @@ class Meaning(private val world: World, val directory: Directory) {
             "comment" -> { free("text", "TEXT", Kind.TEXT); done(Act.COMMENT, Haste.END) }
 
             // ------------------------------------------------ calls
-            "call" -> { person(); val wa = appKey(Kind.MSGAPP) ?: chatApp(); done(if (wa == "whatsapp" || wa == "w4b") Act.WA_CALL else Act.CALL, Haste.PAUSE) }
+            "call" -> { person(); val wa = messenger(); done(if (wa == "whatsapp" || wa == "w4b") Act.WA_CALL else Act.CALL, Haste.PAUSE) }
             "call_speaker" -> { person(); done(Act.CALL_SPEAKER, Haste.PAUSE) }
             "video_call" -> { person(); done(Act.VIDEO_CALL, Haste.PAUSE) }
             "redial" -> done(Act.REDIAL, Haste.PAUSE)
@@ -164,11 +168,11 @@ class Meaning(private val world: World, val directory: Directory) {
             "call_log" -> done(Act.CALL_LOG)
 
             // ------------------------------------------------ messages
-            "message" -> { person(); set("msgapp", appKey(Kind.MSGAPP) ?: chatApp()); done(Act.MESSAGE, if (free("text", "TEXT", Kind.TEXT)) Haste.END else Haste.PAUSE) }
-            "open_chat" -> { person(); set("msgapp", appKey(Kind.MSGAPP) ?: chatApp()); done(Act.OPEN_CHAT, if (exact && p.slot("CONTACT") != null) Haste.WORD else Haste.PAUSE) }
+            "message" -> { person(); set("msgapp", messenger()); done(Act.MESSAGE, if (free("text", "TEXT", Kind.TEXT)) Haste.END else Haste.PAUSE) }
+            "open_chat" -> { person(); set("msgapp", messenger()); done(Act.OPEN_CHAT, if (exact && p.slot("CONTACT") != null) Haste.WORD else Haste.PAUSE) }
             "reply" -> { free("text", "TEXT", Kind.TEXT); if (p.slot("CONTACT") != null) { person(); set("msgapp", appKey(Kind.MSGAPP)); done(Act.REPLY_TO, Haste.END) } else done(Act.REPLY, Haste.END) }
-            "send_photo" -> { person(); set("msgapp", appKey(Kind.MSGAPP)); set("media", media()); done(Act.SEND_PHOTO, Haste.LONG) }
-            "send_location" -> { person(); set("msgapp", appKey(Kind.MSGAPP)); done(Act.SEND_LOCATION, Haste.LONG) }
+            "send_photo" -> { person(); set("msgapp", messenger()); set("media", media()); done(Act.SEND_PHOTO, Haste.LONG) }
+            "send_location" -> { person(); set("msgapp", messenger()); done(Act.SEND_LOCATION, Haste.LONG) }
             "email" -> {
                 person(); free("text", "TEXT", Kind.TEXT)
                 p.slot("TEXT")?.let { t -> if (t.from > 0 && r.words[t.from - 1].w in setOf("about", "regarding", "re", "subject", "titled")) set("field", "subject") }
@@ -242,6 +246,7 @@ class Meaning(private val world: World, val directory: Directory) {
             "navigate" -> {
                 free("place", "PLACE", Kind.PLACE)
                 words("OPT").takeIf { it.isNotEmpty() }?.let { ws -> (Vocab.lookup(Kind.TRAVEL, ws) ?: ws.firstNotNullOfOrNull { Vocab.lookup(Kind.TRAVEL, listOf(it)) })?.let { set("travel", it) } }
+                if ("travel" !in fixed) set("travel", loose.firstNotNullOfOrNull { moving[it] })
                 if (said("far", "long", "distance", "door", "kitna", "kitni") || low.contains(" time will it take ") || low.contains(" time to reach ")) set("preview", "1")
                 done(Act.NAVIGATE, Haste.PAUSE)
             }
@@ -288,7 +293,10 @@ class Meaning(private val world: World, val directory: Directory) {
             "date" -> done(Act.DATE)
             "battery" -> done(Act.BATTERY)
             "status" -> status()
-            "storage" -> { if (said("ram", "memory")) set("what", "ram"); done(Act.STORAGE) }
+            "storage" -> {
+                if (said("ram", "memory")) set("what", "ram")
+                if (loose.firstOrNull() == "open") { fixed.clear(); set("page", "storage"); done(Act.SETTINGS_PAGE, Haste.WORD) } else done(Act.STORAGE)
+            }
 
             // ------------------------------------------------ Jarvis itself
             "cancel" -> done(Act.CANCEL)
@@ -296,6 +304,8 @@ class Meaning(private val world: World, val directory: Directory) {
             "again" -> done(Act.AGAIN)
             "undo" -> done(Act.UNDO)
             "refuse" -> done(Act.REFUSE, Haste.END)
+            // "Switch to the front camera" also has to work when the camera isn't open yet.
+            "btn_flipcam" -> if (said("front", "selfie")) { set("shoot", "0"); done(Act.SELFIE, Haste.WORD) } else { set("btn", "flipcam"); done(Act.BUTTON) }
             else -> if (i.startsWith("btn_")) { set("btn", i.removePrefix("btn_")); done(Act.BUTTON) } else done(Act.NOTHING, Haste.END)
         }
     }
@@ -311,6 +321,7 @@ class Meaning(private val world: World, val directory: Directory) {
         val ws = names(words("APP"))
         directory.findContacts(ws).firstOrNull()?.takeIf { it.second >= 0.95 }?.let { (c, conf) ->
             slots["contact"] = Value(Kind.CONTACT, said, ws, 1.0, contact = c, contactConf = conf, key = c.name)
+            set("msgapp", p.slots.filter { it.slot == "APP" }.getOrNull(1)?.let { a -> names(plain(r.said(a.from, a.to))) }?.let { a -> Vocab.lookup(Kind.MSGAPP, a) } ?: named())
             return done(Act.OPEN_CHAT, Haste.PAUSE)
         }
         exact = false
@@ -351,6 +362,11 @@ class Meaning(private val world: World, val directory: Directory) {
     /** A chat app the speaker just opened: "open Telegram and message Rahul …". */
     private fun Ctx.chatApp(): String? = scene.app?.takeIf { scene.opened }?.let { keyOf(Kind.MSGAPP, it) }
 
+    /** "WhatsApp Amit", "the Telegram chat with Neha": the app is in the words themselves. */
+    private fun Ctx.named(): String? = loose.firstNotNullOfOrNull { chatNames[it] }
+
+    private fun Ctx.messenger(): String? = appKey(Kind.MSGAPP) ?: named() ?: chatApp()
+
     private fun aiKey(app: AppInfo?): String? = app?.let { a -> ai.nexus.core.exec.Intents.aiApps.entries.firstOrNull { it.value.first == a.pkg }?.key }
 
     /** Which AI to ask: the one named, the one open, else the first one installed. */
@@ -376,6 +392,8 @@ class Meaning(private val world: World, val directory: Directory) {
     private fun Ctx.search(): Step {
         val q = free("query", "QUERY", Kind.QUERY)
         val ws = names(words("APP"))
+        // "Search on YouTube" and nothing more yet: get there, the words will come.
+        if (!q) app()?.let { put("app", it); return done(Act.OPEN_APP, Haste.PAUSE) }
         if (ws.isNotEmpty()) {
             val a = directory.findApp(ws)
             val site = Vocab.lookup(Kind.SITE, ws)
@@ -464,7 +482,10 @@ class Meaning(private val world: World, val directory: Directory) {
     private fun Ctx.level(act: Act, op: String): Step {
         set("op", op)
         val ws = words("NUM")
-        percent(ws)?.let { put("pct", Value(Kind.PERCENT, raw("NUM")!!, ws, 1.0, num = it)) } ?: count("n")
+        val pct = percent(ws)
+        if (pct != null) put("pct", Value(Kind.PERCENT, raw("NUM")!!, ws, 1.0, num = pct))
+        else if (ws.isNotEmpty()) count("n")
+        else loose.firstNotNullOfOrNull { w -> w.removeSuffix("%").toDoubleOrNull()?.takeIf { it in 0.0..100.0 } }?.let { put("pct", Value(Kind.PERCENT, "$it", loose, 1.0, num = it)) }
         if (act == Act.VOLUME) words("OPT").takeIf { it.isNotEmpty() }?.let { o -> Vocab.lookup(Kind.STREAM, o)?.let { set("stream", it) } }
         return done(act, if (op == "set") Haste.WORD else Haste.NOW)
     }
@@ -478,17 +499,22 @@ class Meaning(private val world: World, val directory: Directory) {
 
     private fun Ctx.setting(onoff: String): Step {
         val ws = words("OPT")
+        // "Light mode" is the dark one switched off, not the torch.
+        if (names(ws) in light) { slots["setting"] = Value(Kind.SETTING, raw("OPT")!!, ws, 1.0, key = "dark", keys = listOf("dark")); set("onoff", if (onoff == "off") "on" else "off"); return done(Act.TOGGLE) }
         val keys = settings(ws)
         set("onoff", onoff)
         if (keys == null) {
             // Not a phone setting: a switch on the screen with that name ("turn on backup").
             Vocab.lookup(Kind.RINGER, ws)?.takeIf { it != "normal" }?.let { fixed.clear(); set("ringer", if (onoff == "off") "normal" else it); return done(Act.RINGER) }
+            Vocab.lookup(Kind.BUTTON, names(ws))?.takeIf { it == "captions" || it == "fullscreen" }?.let { set("btn", it); return done(Act.BUTTON, Haste.WORD) }
             exact = false
             if (raw("OPT") == null) return done(Act.NOTHING, Haste.END)
             free("label", "OPT", Kind.LABEL)
             return done(Act.TOGGLE_LABEL, Haste.PAUSE)
         }
         slots["setting"] = Value(Kind.SETTING, raw("OPT")!!, ws, 1.0, key = keys.first(), keys = keys)
+        // "Turn on Wi-Fi" could still become "Wi-Fi hotspot", "data" "data saver".
+        canGrow = p.slot("OPT")!!.to == p.to && Vocab.setting.any { (k, ways) -> k !in keys && ways.any { it.startsWith(ws.joinToString(" ") + " ") } }
         return done(Act.TOGGLE)
     }
 
@@ -525,7 +551,13 @@ class Meaning(private val world: World, val directory: Directory) {
         fun plain(s: String): List<String> = Words.merged(s).map { it.w }
 
         private val article = Regex("^(the|a|an) ", RegexOption.IGNORE_CASE)
-        private val asking = Regex("^(to|that) ", RegexOption.IGNORE_CASE)
+        private val asking = Regex("^(to|that|for) ", RegexOption.IGNORE_CASE)
+        private val owned = Regex("^((the|my|a|an) )+", RegexOption.IGNORE_CASE)
+        private val light = setOf(listOf("light", "mode"), listOf("light", "theme"), listOf("day", "mode"), listOf("bright", "mode"))
+        private val moving = mapOf("walk" to "w", "walking" to "w", "drive" to "d", "driving" to "d", "ride" to "l", "riding" to "l", "cycle" to "b", "cycling" to "b")
+        private val chatNames = mapOf(
+            "whatsapp" to "whatsapp", "telegram" to "telegram", "instagram" to "instagram", "insta" to "instagram", "snapchat" to "snapchat", "messenger" to "messenger",
+        )
 
         private val hindi = mapOf(
             "ek" to "1", "do" to "2", "teen" to "3", "char" to "4", "chaar" to "4", "paanch" to "5", "panch" to "5", "chhe" to "6", "che" to "6", "chay" to "6",

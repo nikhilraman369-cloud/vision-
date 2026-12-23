@@ -13,7 +13,7 @@ class DescribeTest {
     private val world = FakeWorld()
     private val brain = Brain(world)
 
-    private fun line(said: String): String? = Describe.plan(brain.understand(said), world.clock)
+    private fun line(said: String): String? = Describe.plan(brain.understand(said).commands.filter { !it.fallback }, world.clock)
 
     @Test
     fun linesReadNaturally() {
@@ -56,7 +56,7 @@ class DescribeTest {
                 val p = brain.understand(f)
                 val c = p.commands.firstOrNull()
                 assertNotNull(c, "follow-up \"$f\" (after \"$s\") isn't understood")
-                assertTrue(!c.fallback && Describe.real(p).isNotEmpty(), "follow-up \"$f\" (after \"$s\") is only a guess: $c")
+                assertTrue(!c.fallback, "follow-up \"$f\" (after \"$s\") is only a guess: $c")
             }
         }
         assertEquals(listOf("call Priya"), Describe.followUps(brain.understand("message priya saying hi").commands.first()))

@@ -6,6 +6,8 @@ import ai.nexus.core.command.AppInfo
 import ai.nexus.core.command.Command
 import ai.nexus.core.command.ContactInfo
 import ai.nexus.core.command.Directory
+import ai.nexus.core.command.Kind
+import ai.nexus.core.command.Vocab
 import ai.nexus.core.exec.Intents
 import java.io.File
 import java.io.RandomAccessFile
@@ -133,6 +135,36 @@ object Bench {
             out += c
         }
         return out.map { c -> if (c.act == Act.PHOTOS) "OPEN_APP[app=${world.defaultApp("gallery")}]{}" else Live.sign(c) }
+    }
+
+    /**
+     * [effect] in the words of phrases.txt, without the ways two readings can be written differently and still do the
+     * same: which list a value sits in, a leading "the", an alarm "in 30 minutes" or "at 3", two switches in one step.
+     */
+    fun plainly(effects: List<String>): List<String> = effects.flatMap { e ->
+        val m = Regex("""^(\w+)\[(.*)]\{(.*)}$""").find(e) ?: return@flatMap listOf(e)
+        var act = m.groupValues[1]
+        val v = (m.groupValues[2].split(", ") + m.groupValues[3].split(", ")).filter { '=' in it }.associate { it.substringBefore('=') to it.substringAfter('=') }.toMutableMap()
+        for (k in listOf("place", "text", "label", "query", "song", "item")) v[k]?.let { t -> v[k] = tidy("", t) }
+        fun app(site: String) = Intents.sitePackages[site]?.takeIf { directory.installed(it) }
+        when (act) {
+            "SITE_SEARCH" -> v["site"]?.let { app(it) }?.let { a -> act = "SEARCH"; v.remove("site"); v["app"] = a }
+            "GOOGLE" -> if (v.containsKey("whole")) { v.remove("whole"); v.remove("query") }
+            "REFUSE" -> v.clear()
+            "ALARM" -> v.remove("dur")?.let { d -> v["when"] = world.now().plusSeconds(d.toLong()).toString() }
+            "SCROLL" -> v.putIfAbsent("dir", "down")
+            "SEEK_FWD" -> v.putIfAbsent("dur", "30"); "SEEK_BACK" -> v.putIfAbsent("dur", "10")
+            "REPEAT" -> if (v["onoff"] == "off") v.remove("mode") else v["onoff"] = "on"
+            "CALENDAR" -> v.remove("when")
+            "CONNECT_BT" -> v.putIfAbsent("onoff", "on")
+            "TAP" -> { v.remove("soft"); v["label"] = v["label"]?.lowercase() ?: ""; if (Vocab.lookup(Kind.BUTTON, v["label"]!!.split(' ')) != null) { act = "BUTTON"; v["btn"] = Vocab.lookup(Kind.BUTTON, v.remove("label")!!.split(' '))!! } }
+            "OPEN_CHAT", "MESSAGE" -> if (v["msgapp"] == "whatsapp") v.remove("msgapp")
+            "NAVIGATE" -> if (v["place"] == "home") v.remove("place")
+            "BACK" -> v["n"] = (v["n"]?.toDouble()?.toInt() ?: 1).toString()
+            "PLAY" -> v["song"]?.let { v["song"] = it.removeSuffix(" songs").removeSuffix(" music") }
+        }
+        val each = v["setting"]?.takeIf { act == "TOGGLE" }?.split('+') ?: listOf(null)
+        each.map { x -> if (x != null) v["setting"] = x; act + v.toSortedMap().entries.joinToString(", ", "[", "]") }
     }
 
     /** The app a command ends up in by itself. */

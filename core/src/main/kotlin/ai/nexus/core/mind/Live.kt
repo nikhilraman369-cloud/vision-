@@ -223,6 +223,8 @@ class Live(
         val quiet = when (s.haste) {
             Haste.NOW -> when {
                 over && !unsure || begun -> Quiet.NONE
+                // Even if the sentence goes on ("open WhatsApp … and find Mom"), this is never wrong to have done already.
+                s.exact && !s.canGrow && s.part.sure >= 0.9f && s.part.to - s.part.from > 1 && (s.command.act in named || s.command.act in head && !unsure) -> Quiet.NONE
                 unsure -> Quiet.PAUSE
                 s.canGrow || s.part.more > 0.06f || s.part.sure < 0.8f || s.part.to - s.part.from == 1 -> Quiet.BREATH
                 else -> Quiet.NONE
@@ -230,7 +232,13 @@ class Live(
             Haste.WORD -> if (over && !unsure || begun) Quiet.NONE else if (unsure) Quiet.PAUSE else Quiet.BREATH
             Haste.PAUSE -> if (begun || linked) Quiet.NONE else if (unsure) Quiet.LONG else if (over) Quiet.BREATH else Quiet.PAUSE
             Haste.LONG -> if (begun || linked) Quiet.NONE else if (unsure) Quiet.END else Quiet.LONG
-            Haste.END -> if (begun && next!!.exact && next.part.sure >= 0.8f) Quiet.NONE else Quiet.END
+            Haste.END -> when {
+                next == null || !next.exact || next.command.act == Act.NOTHING -> Quiet.END
+                begun && next.part.sure >= 0.8f -> Quiet.NONE
+                // The next command isn't complete yet, but it is one: "… home by nine and open Maps".
+                next.part.sure >= 0.9f -> Quiet.PAUSE
+                else -> Quiet.END
+            }
         }
         if (quiet == Quiet.NONE) return Long.MIN_VALUE
         if (quiet == Quiet.END) return changedAt + pauseMs
@@ -320,6 +328,12 @@ class Live(
         private val repeats = setOf(Act.SCROLL, Act.SWIPE, Act.BACK, Act.NEXT, Act.PREVIOUS, Act.NEXT_ITEM, Act.PREV_ITEM, Act.NEXT_TRACK, Act.PREV_TRACK, Act.TAP, Act.TAP_NTH, Act.TAP_NUMBER, Act.ENTER, Act.DELETE_WORD, Act.SEEK_FWD, Act.SEEK_BACK, Act.ZOOM, Act.TYPE)
 
         private val regret = setOf("no", "wait", "sorry", "actually", "nahi", "nahin", "ruko", "oops", "instead", "scratch")
+
+        /** Done the moment the thing they name is heard. */
+        private val named = setOf(Act.OPEN_APP, Act.TOGGLE)
+
+        /** More words only add to these ("volume up … by 20"), and [redo] does the rest. */
+        private val head = setOf(Act.VOLUME, Act.BRIGHTNESS, Act.SCROLL, Act.RINGER, Act.HOME)
 
         /** Doing one of these again with the corrected words is what the speaker wants. */
         private val harmless = setOf(

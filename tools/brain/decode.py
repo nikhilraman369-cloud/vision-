@@ -1,9 +1,29 @@
 """Reads the model's output back into steps, and scores it against the exam."""
 import re
+import numpy as np
 from grammar import INTENTS, SLOTS, NEED
 from data import TAGS, norm
 
 MORE = INTENTS.index("more")
+# What an intent makes no sense without, where that is exactly one thing ("open" what?).
+ONE = {k: v[0] for k, v in NEED.items() if len(v) == 1}
+HINT = .12
+PLACES = {"in", "on", "from", "inside", "using", "with", "via", "through", "of"}
+EACH = {"open", "close", "install", "update", "uninstall", "on", "off", "toggle"}  # said in rows without their verb
+
+
+def likeliest(slot, ix, kind):
+    """"open" has to open something: the words most likely to be it, when none was marked for sure. The same as Mind.kt."""
+    b, i = TAGS.index("B-" + kind), TAGS.index("I-" + kind)
+    def chance(w):
+        e = np.exp(slot[w] - slot[w].max()); return (e[b] + e[i]) / e.sum()
+    c = [chance(w) for w in ix]
+    a = int(np.argmax(c))
+    if c[a] < HINT: return None
+    z = a + 1
+    while a > 0 and ix[a - 1] == ix[a] - 1 and c[a - 1] >= HINT: a -= 1
+    while z < len(ix) and ix[z] == ix[z - 1] + 1 and c[z] >= HINT: z += 1
+    return ix[a], ix[z - 1]
 
 
 def steps(words, seg, slot, intent, final=True):
@@ -27,7 +47,18 @@ def steps(words, seg, slot, intent, final=True):
             else: found.append([kind, [words[i]], i])
         order = (-logits).argsort().tolist()
         if final: order = [k for k in order if k != MORE]
-        out.append((INTENTS[order[0]], [(k, " ".join(w)) for k, w, _ in found], logits))
+        intent_ = INTENTS[order[0]]
+        need = ONE.get(intent_)
+        if need and all(f[0] != need for f in found):
+            hit = likeliest(slot, ix, need)
+            if hit: found.append([need, words[hit[0]:hit[1] + 1], hit[1]])
+        things = [f for f in found if f[0] == need]
+        if len(things) > 1 and intent_ in EACH and not any(words[t[2] - len(t[1])] in PLACES for t in things[1:]):
+            # "open WhatsApp open YouTube open Play Store" in one breath: one step for each
+            for n, t in enumerate(things):
+                lo = things[n - 1][2] if n else -1; hi = t[2] if n < len(things) - 1 else 10 ** 6
+                out.append((intent_, [(k, " ".join(w)) for k, w, e in found if lo < e <= hi], logits))
+        else: out.append((intent_, [(k, " ".join(w)) for k, w, _ in found], logits))
     return out
 
 

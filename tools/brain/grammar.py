@@ -286,6 +286,7 @@ swipe down {n} times
 (tap|click|press|select|choose) [on] [the] {btn} (in|on|inside) [the] {app}
 (open|go to|show|check|see|view) [the|my] {btn} (in|on|inside|from) [the] {app}
 (open|go to|show me|show|check) [the|my] {tab} [tab|section|page|menu|option]
+(open|go to|show me|show|check|see) [the|my] {app} {tab}
 (go for|use) the {btn} (button|option|icon)
 ={btn} (pe|par) (click karo|tap karo|click kar do|dabao|jao|press karo|click karna)
 ={btn} (dabao|daba do|select karo|wala button dabao|button dabao|choose karo)
@@ -412,6 +413,8 @@ pull (down to refresh|to refresh)
 "previous": """
 (play|go to|go back to|switch to|show|show me|open|skip back to|return to|put on) [the] (previous|last|prev|earlier) (song|track|one|video|reel|photo|picture|story|short|episode|post|slide)
 (go|skip|jump) back [a|one] (song|track|video|photo|reel|story)
+play the (last|previous) (song|track|one) [again|once more]
+play (that|the) last (song|one) again
 (play|bring back) (the song before this|the last one again|the one before|the song that just played|what was playing before)
 =(previous|prev|last) (song|track|one|video|photo|reel|gaana|story)
 =previous
@@ -571,6 +574,8 @@ delete (this|it|that) [one]
 call (them|him|her|that person|that number|the person|whoever that was) back
 (return|call back) [the|my|that|the last] [missed] call [back]
 (call|ring|phone) [back] [the] (last caller|missed call|last missed call|person who called|person who just called|person who called me|one who called me)
+(call|ring|phone) [back] [the] last (person|number|one) (who|that) (called|rang|phoned|tried to call) [me]
+(call|ring|phone) [back] whoever (called|rang|just called) [me]
 =call back [now|please]
 =(jisne call kiya tha|missed call|last caller) (usko|ko|use) (call karo|call back karo|phone karo|call lagao)
 """,
@@ -587,6 +592,8 @@ call (them|him|her|that person|that number|the person|whoever that was) back
 (don't|do not|dont) (answer|pick up|take|receive|attend) [it|this|that|the call|this call|the phone]
 (send) (them|him|her|it|this call) to voicemail
 (reject|decline) (it|the call|this call) and (tell|text|message) (them|him|her) {msg}
+(reject|decline|cut|refuse) (it|the call|this call) and (send|write) [them|him|her] [a|an] (message|text|sms|reply) [saying {msg}]
+(reject|decline|cut) (it|the call|this call) (with|by sending) a (message|text)
 (decline|reject) (with|saying|and say) {msg}
 =(reject|decline)
 =call (reject karo|mat uthao|kaat do|cut karo|reject kar do|cut kar do|mat uthana)
@@ -683,7 +690,12 @@ hold (the|this) (call|line)
 (open|show|go to|check|see|take me to) [me] [my|the] (chat|conversation|messages|dm) (with) {who} (on|in) {msgapp}
 (open|show|go to|check|bring up|pull up) {who} (chat|conversation|dm|messages|whatsapp chat|inbox)
 (open|go to|find) {who} (on|in) {msgapp}
-(message|text|msg|ping|dm|whatsapp|write to|chat with|talk to) {who} [on whatsapp|on telegram|on insta]
+(open|open up|show|check|see|go to|bring up|pull up) {who} (on|in) {msgapp}
+(open|show|check|go to|bring up) {who} (chat|messages|dm|conversation) (on|in) {msgapp}
+(open|check|go to|show me) [the|my] {msgapp} (chat|chats|messages|conversation) (with|of|from) {who}
+{msgapp} {who}
+(message|text|msg|ping|dm|write to|chat with|talk to) {who}
+(message|text|msg|ping|dm|write to|chat with|talk to) {who} (on|in|over) {msgapp}
 (send|write|drop) [a|an] (message|msg|text|dm) to {who}
 (send|write|drop) {who} [a|an] (message|msg|text|dm)
 (start|open) a (chat|conversation) with {who}
@@ -720,6 +732,8 @@ hold (the|this) (call|line)
 "email": """
 (email|mail) {who} [saying|that|and say] {msg}
 (email|mail) {who} (about|regarding) {subject}
+(email|mail|write to|send an email to|send a mail to) {addr} [saying|that] {msg}
+(email|mail|write to|send an email to) {addr} (about|regarding) {subject}
 (send|write|compose|draft|shoot) [an|a] (email|mail|e mail) to {who} [saying|that|that says|and say] {msg}
 (send|write|compose|draft) [an|a] (email|mail) to {who} (about|regarding) {subject}
 (compose|write|start|draft|send|create) [an|a] [new] (email|mail)
@@ -884,6 +898,7 @@ keep playing this [song|over and over|again and again]
 """,
 "volume_up": """
 (increase|raise|turn up|boost|pump up|crank up|bump up|up|jack up) [the] [{stream}] (volume|sound|audio) [by {pct}|a bit|a little|a lot|more|please|slightly]
+(increase|raise|turn up|bump up|boost) [the] [{stream}] (volume|sound) by {pct}
 (turn|bring|put|take|crank|pump) [the] [{stream}] (volume|sound|music|audio|tv|song|it) up [a bit|a little|a lot|slightly|more|a notch|by {pct}|for me]
 (make) (it|the music|the song|the sound|this|the volume) (louder|a bit louder|a little louder|much louder|higher)
 [{stream}] volume up [by {pct}|{times}|a bit|a little|more|please]
@@ -897,6 +912,7 @@ keep playing this [song|over and over|again and again]
 """,
 "volume_down": """
 (decrease|lower|reduce|turn down|drop|cut|bring down|dial down|tone down) [the] [{stream}] (volume|sound|audio|noise) [by {pct}|a bit|a little|a lot|please|slightly]
+(decrease|lower|reduce|turn down|drop) [the] [{stream}] (volume|sound) by {pct}
 (turn|bring|put|take|dial) [the] [{stream}] (volume|sound|music|audio|tv|song|it) down [a bit|a little|a lot|slightly|more|a notch|by {pct}|for me]
 (make) (it|the music|the song|the sound|this|the volume) (quieter|softer|a bit quieter|a little softer|lower|less loud)
 [{stream}] volume down [by {pct}|{times}|a bit|a little|more|please]
@@ -999,8 +1015,9 @@ scan [a|the|this|that] (qr|qr code|barcode|code|document|bill|text|receipt|menu)
 =qr [code] (scan karo|scan kar do|scan karna hai)
 """,
 "photos": """
-(show|open|view|see|go to|check|browse|look at) [me] [my|the|all my] (photos|gallery|pictures|pics|images|albums|camera roll|videos|photo gallery|photo album)
-=(photos|gallery|pictures|meri photos|meri photo) (dikhao|kholo|dikha do|khol do)
+(show|open|view|see|go to|check|browse|look at) [me] [my|the|all my] {gal}
+(show|open|view|see|look at) [me] [my|all my] (pictures|pics|images|albums|camera roll|videos|photo album)
+=[meri] {gal} (dikhao|kholo|dikha do|khol do)
 (show|let me see|see|look at) [me] [the|all the|my] (photos|pictures|pics|images) (i took|i have taken|i clicked|on my phone|from my phone|i have|from yesterday|from last week)
 =i want to (see|look at|check|go through) [my|the] (photos|pictures|pics|gallery)
 """,
@@ -1081,6 +1098,7 @@ toggle [the|my] {set}
 """,
 "brightness_up": """
 (increase|raise|turn up|boost|bump up|crank up|up) [the|my] [screen] brightness [by {pct}|a bit|a little|a lot|more|please|slightly]
+(increase|raise|turn up|bump up) [the|my] [screen] brightness by {pct}
 (turn|bring|put|crank) [the|my] [screen] brightness up [a bit|a little|a lot|slightly|more|by {pct}]
 (make|get) [the|my] (screen|display|it) (brighter|a bit brighter|a little brighter|more bright)
 (brighten|brighten up|light up) [the|my] (screen|display|it)
@@ -1137,7 +1155,7 @@ brightness (to|at) {pct}
 (open|show|go to|take me to|launch|bring up|pull up|get to|check) [the|my] {page} (settings|setting|options|page|menu|section|preferences|screen in settings)
 (open|show|go to|take me to) [the] settings (for|of) [the] {page}
 (go to|open|find|show me) {page} (in|inside|under|from) [the] settings
-(go to|open|head to) settings and (open|go to|find) {page}
+(go to|open|head to) {setapp} and (open|go to|find) {page}
 (change|edit|adjust|modify|customize|configure|manage|set up) [the|my] {page} [settings]
 ={page} (settings|setting) [kholo|dikhao|khol do|please|mein jao|open karo]
 =settings mein {page} (kholo|dikhao|pe jao|khol do)
@@ -1154,7 +1172,9 @@ brightness (to|at) {pct}
 """,
 "disconnect": """
 (disconnect|unpair|unlink) [from] {device} [now|please]
-=disconnect [the|my] (earbuds|headphones|speaker|bluetooth device)
+=disconnect [the] (bluetooth device|device|bluetooth devices)
+(disconnect|unpair|unlink|drop) [from] {device}
+(disconnect|unpair) [my phone] from {device}
 ={device} (disconnect karo|disconnect kar do|hatao|se disconnect karo)
 """,
 "connect_wifi": """
@@ -1301,7 +1321,7 @@ remind me (about|of|that) {todo2}
 (navigate|navigation|directions|get directions|drive|drive me|take me|guide me|show me the way|show the way|show me directions|show directions|give me directions|lead me|find a route|find the way|start navigation|get me|bring me|show me the route|start directions|set a course|plot a route) (to|towards|till) {place}
 (navigate|take me|directions|drive|get directions|start navigation) (to) {place} (by|on|in|via|using) [a|my] {way}
 (take me|drive me|get me|navigate|bring me|directions) home [by {way}]
-(open|start|use) [google] maps (to|and go to|and navigate to|and take me to|for) {place}
+(open|start|use) {mapsapp} (to|and go to|and navigate to|and take me to|for) {place}
 (find|show|get) [me] (the fastest|the shortest|the best|a|the) (route|way|road) to {place}
 (walk|walking directions|cycle|cycling directions|walking route) to {place}
 =how (do i|can i|to|should i|do we|can we|would i|will i) (get|go|reach|travel|drive|get back) [to] {place} [by {way}|from here]
@@ -1487,6 +1507,7 @@ ask {ai} {prompt}
 share (this|it|that|the screen|this page|this link|the link|this post|this video|this photo|this reel|this song|the location of this place) [with {who}|to {who}|on {msgapp}|via {msgapp}|with everyone]
 share (this|it|that) (with|to) {who} on {msgapp}
 (forward|send) (this message|the message|this link|the link|this post|this reel|this video|this page|this song|this article) to {who} [on {msgapp}|via {msgapp}]
+(forward|share) (this|it|that|this one) (to|with) {who} [on {msgapp}|via {msgapp}]
 (open|tap|press) [the] share (menu|sheet|button)
 =share [please|karo|kar do]
 =(isko|ise|ye) [{who} ko|{msgapp} pe] (share karo|share kar do|bhejo|forward karo)
@@ -1496,6 +1517,8 @@ share (this|it|that) (with|to) {who} on {msgapp}
 (tell|show) me what time it is
 (check|read) the time
 =what (time is it|is the time|time it is|'s the time) [now|right now|please|exactly]
+=what time is it
+=what time is it (now|right now|please)
 =(what's|what is) the (time|current time) [now|right now|please]
 =(do you know|do you have|have you got) (the time|what time it is)
 =(is it late|how late is it|time|time please|current time)
@@ -1523,6 +1546,8 @@ share (this|it|that) (with|to) {who} on {msgapp}
 (check|tell me|see) (if|whether) [the|my] {set} is (on|off|enabled|working|connected|running)
 (check) [the|my] {set} (status|state)
 =is [the|my] {set} (on|off|enabled|disabled|working|connected|active|running|turned on|switched on) [right now|now]
+=is [the|my] {set} (on|off)
+=is [the|my] {set} (on|off|turned on|turned off) [right now|now|or not]
 =(did i|have i) (turn off|turn on|turned off|turned on|leave on|left on|switch off) [the|my] {set}
 ={set} (on hai|chalu hai|band hai|off hai|on hai kya|chalu hai kya|band hai kya)
 =(am i|is my phone|is it) (connected to|on) {set}

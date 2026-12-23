@@ -196,11 +196,12 @@ internal fun Executor.askAi(ai: String, q: String, send: Boolean = true): Outcom
     val (pkg, web) = Intents.aiApps[ai] ?: ("" to "https://www.google.com/search?q=")
     val name = when (ai) { "chatgpt" -> "ChatGPT"; "meta" -> "Meta AI"; else -> cap(ai) }
     if (pkg.isNotEmpty() && phone.installed(pkg)) {
-        if (here() != pkg && !phone.openApp(pkg)) return Outcome.fail("Couldn't open $name")
+        val opens = here() != pkg
+        if (opens && !phone.openApp(pkg)) return Outcome.fail("Couldn't open $name")
         needScreen()?.let { return it }
         val s = waitApp(pkg, 8000) { Find.input(it) != null } ?: return Outcome.done("Opened $name", "Ask: $q")
         val box = Find.input(s)!!
-        val w = writing.getOrPut(step) { Writing(shown(box)) }
+        val w = writing.getOrPut(step) { Writing(shown(box), opened = opens) }
         if (shown(box) != q && !fill(box, q)) return Outcome.fail("Couldn't type in $name")
         w.now = q
         if (!send) return Outcome.done("Typing in $name")

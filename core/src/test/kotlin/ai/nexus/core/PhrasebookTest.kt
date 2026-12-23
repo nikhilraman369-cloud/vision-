@@ -34,7 +34,7 @@ class PhrasebookTest {
         val missing = Phrasebook.entries.filter { it.examples.isEmpty() }.map { it.act }
         assertTrue(missing.isEmpty(), "no examples: $missing")
         val acts = Phrasebook.entries.map { it.act }.toSet()
-        val notInBook = Act.entries.filter { it !in acts && it != Act.ANYTHING }
+        val notInBook = Act.entries.filter { it !in acts && it != Act.ANYTHING && it != Act.NOTHING }
         assertTrue(notInBook.isEmpty(), "acts missing from the phrasebook: $notInBook")
     }
 }

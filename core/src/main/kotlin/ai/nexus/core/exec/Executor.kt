@@ -123,7 +123,7 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
         val out = try {
             if (lost && cmd.act == Act.SEARCH && !cmd.has("app")) google(cmd.text("query") ?: "") else execute(cmd)
         } catch (e: Exception) { Outcome.fail("Couldn't finish that", e.message?.take(120)) }
-        if (cmd.act in onTheSpot || cmd.act in goesSomewhere) lost = !out.ok
+        if (cmd.act in leads) lost = !out.ok
         writing.remove(id)?.let { if (cmd.act == Act.TYPE) writing[id] = it }
         if (out.undo != null) lastUndo = out.undo
         if (cmd.act !in notRepeated) doing[id] = cmd
@@ -533,9 +533,11 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
             Act.CLEAR_TEXT, Act.DELETE_WORD, Act.SELECT_ALL, Act.COPY, Act.PASTE, Act.CUT, Act.COMMENT, Act.BUTTON, Act.NEXT_ITEM, Act.PREV_ITEM,
             Act.TOGGLE_LABEL, Act.SHARE, Act.REFRESH, Act.ZOOM,
         )
-        private val goesSomewhere = setOf(
+        /** These decide where the next step lands. When a scroll or a "like" fails, the owner is still in the right place. */
+        private val leads = setOf(
             Act.OPEN_APP, Act.OPEN_CHAT, Act.OPEN_URL, Act.OPEN_NOTICE, Act.SEARCH, Act.SITE_SEARCH, Act.GOOGLE, Act.ASK_AI, Act.STORE, Act.SETTINGS_PAGE,
-            Act.HOME, Act.LAST_APP, Act.PHOTOS, Act.LAST_PHOTO, Act.MESSAGE, Act.PLAY,
+            Act.HOME, Act.LAST_APP, Act.PHOTOS, Act.LAST_PHOTO, Act.PLAY,
+            Act.TYPE, Act.TAP, Act.TAP_NTH, Act.TAP_NUMBER, Act.LONG_PRESS,
         )
     }
 }
