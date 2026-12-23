@@ -48,6 +48,21 @@ data class Step(
  */
 class Meaning(private val world: World, val directory: Directory) {
 
+    /** "text Rahul and Priya I'm coming": a name the model took for the start of the message is one more person to send it to. */
+    fun people(r: Reading): Reading {
+        fun split(p: Part): List<Part> {
+            val to = p.slots.lastOrNull { it.slot == "CONTACT" } ?: return listOf(p)
+            val said = p.slot("TEXT") ?: return listOf(p)
+            if (p.intent != "message" || said.from - to.to != 1 || r.words[to.to].w !in setOf("and", "aur")) return listOf(p)
+            val n = (2 downTo 1).firstOrNull { n -> said.to - said.from > n && (directory.findContacts((0 until n).map { r.words[said.from + it].w }).firstOrNull()?.second ?: 0.0) >= 0.95 } ?: return listOf(p)
+            val text = said.copy(from = said.from + n)
+            return listOf(p.copy(slots = p.slots.map { if (it === said) text else it }, to = to.to)) +
+                split(p.copy(slots = listOf(Span("CONTACT", said.from, text.from)) + p.slots.filter { it.slot != "CONTACT" && it !== said } + text, from = said.from))
+        }
+        val parts = r.parts.flatMap(::split)
+        return if (parts.size == r.parts.size) r else Reading(r.text, r.words, parts)
+    }
+
     fun steps(r: Reading, scene: Scene): List<Step> {
         var here = scene
         return r.parts.map { p -> step(r, p, here).also { here = after(here, it.command) } }
@@ -138,9 +153,10 @@ class Meaning(private val world: World, val directory: Directory) {
             "select_all" -> done(Act.SELECT_ALL)
             "copy" -> done(Act.COPY)
             "paste" -> done(Act.PASTE)
-            "cut" -> done(Act.CUT, Haste.WORD)
+            // "Cut …" may be on its way to "cut the call", and "send …" to "send Neha a message".
+            "cut" -> done(Act.CUT, if (p.to - p.from == 1) Haste.PAUSE else Haste.WORD)
             "enter" -> done(Act.ENTER, Haste.WORD)
-            "send" -> done(Act.SEND_NOW, Haste.WORD)
+            "send" -> done(Act.SEND_NOW, if (p.to - p.from == 1) Haste.PAUSE else Haste.WORD)
             "zoom_in", "zoom_out" -> { set("dir", i.substringAfter('_')); done(Act.ZOOM) }
             "refresh" -> done(Act.REFRESH)
             "next", "previous" -> {
@@ -249,7 +265,7 @@ class Meaning(private val world: World, val directory: Directory) {
                 words("OPT").takeIf { it.isNotEmpty() }?.let { ws -> (Vocab.lookup(Kind.TRAVEL, ws) ?: ws.firstNotNullOfOrNull { Vocab.lookup(Kind.TRAVEL, listOf(it)) })?.let { set("travel", it) } }
                 if ("travel" !in fixed) set("travel", loose.firstNotNullOfOrNull { moving[it] })
                 if (said("far", "long", "distance", "door", "kitna", "kitni") || low.contains(" time will it take ") || low.contains(" time to reach ")) set("preview", "1")
-                done(Act.NAVIGATE, Haste.PAUSE)
+                done(Act.NAVIGATE, if (words("PLACE").joinToString(" ") in ownPlaces) Haste.WORD else Haste.PAUSE)
             }
             "map_search" -> { free("place", "PLACE", Kind.PLACE); done(Act.MAP_SEARCH, Haste.PAUSE) }
             "nearby" -> { free("place", "PLACE", Kind.PLACE); done(Act.NEARBY, Haste.PAUSE) }
@@ -561,6 +577,8 @@ class Meaning(private val world: World, val directory: Directory) {
         private val asking = Regex("^(to|that|for) ", RegexOption.IGNORE_CASE)
         private val owned = Regex("^((the|my|a|an) )+", RegexOption.IGNORE_CASE)
         private val light = setOf(listOf("light", "mode"), listOf("light", "theme"), listOf("day", "mode"), listOf("bright", "mode"))
+        /** Places whose names have an end, unlike "the station in …". */
+        private val ownPlaces = setOf("home", "my home", "my house", "ghar", "work", "office", "my office")
         private val moving = mapOf("walk" to "w", "walking" to "w", "drive" to "d", "driving" to "d", "ride" to "l", "riding" to "l", "cycle" to "b", "cycling" to "b")
         private val chatNames = mapOf(
             "whatsapp" to "whatsapp", "telegram" to "telegram", "instagram" to "instagram", "insta" to "instagram", "snapchat" to "snapchat", "messenger" to "messenger",

@@ -59,16 +59,18 @@ class Mind(private val net: Net, private val pieces: Pieces, private val labels:
     fun read(text: String): Reading {
         recent[text]?.let { return it }
         val words = Speech.words(text)
-        val r = if (words.isEmpty()) Reading(text, words, emptyList()) else {
-            // The model takes about 120 pieces at once. Very long talk keeps its end, where the news is.
-            var from = 0
-            var coded = pieces.encode(words.map { it.w })
-            while (coded.ids.size > MAX) { from += 8; coded = pieces.encode(words.drop(from).map { it.w }) }
-            val marks = net.run(coded.ids, coded.first)
-            Reading(text, words, parts(marks, words, from))
-        }
+        val r = Reading(text, words, if (words.isEmpty()) emptyList() else calledOff(tillThen(secondLook(steps(words), words), words), words))
         recent[text] = r
         return r
+    }
+
+    /** The steps in [words] as the model marks them. */
+    private fun steps(words: List<Spoken>): List<Part> {
+        // The model takes about 120 pieces at once. Very long talk keeps its end, where the news is.
+        var from = 0
+        var coded = pieces.encode(words.map { it.w })
+        while (coded.ids.size > MAX) { from += 8; coded = pieces.encode(words.drop(from).map { it.w }) }
+        return parts(net.run(coded.ids, coded.first), words, from)
     }
 
     private fun best(a: FloatArray, row: Int, n: Int): Int {
@@ -85,6 +87,8 @@ class Mind(private val net: Net, private val pieces: Pieces, private val labels:
             1 -> groups += mutableListOf(i)
             2 -> if (groups.isEmpty()) groups += mutableListOf(i) else groups.last() += i
         }
+        // An "and" at the end leads to what comes next and has no say in what this step is. "See you then" keeps its "then".
+        for (g in groups) while (g.size > 1 && words[g.last() + offset].w.let { it in ands || it in joins && labels.tags[best(m.slot, g.last(), tags)] == "O" }) g.removeAt(g.size - 1)
         return groups.flatMap { g ->
             val sum = FloatArray(intents)
             for (i in g) for (k in 0 until intents) sum[k] += m.intent[i * intents + k]
@@ -114,6 +118,52 @@ class Mind(private val net: Net, private val pieces: Pieces, private val labels:
             val part = Part(labels.intents[k], sure.toFloat(), more.toFloat(), slots, g.first() + offset, g.last() + offset + 1)
             if (need != null && part.intent in each && slots.count { it.slot == need } > 1) apart(part, need, words) else mended(part, words).flatMap { perPerson(it, words) }
         }
+    }
+
+    /**
+     * Where the whole sentence leaves a doubt, the words are read once more by themselves: a step the model wasn't sure
+     * of, and a step with an "and" in the middle ("go home and open Settings"), which is two if both halves are commands.
+     */
+    private fun secondLook(found: List<Part>, words: List<Spoken>): List<Part> = found.flatMap { p ->
+        val and = (p.from + 1 until p.to - 1).firstOrNull { i -> words[i].w in joins && p.slots.none { i >= it.from && i < it.to } }
+        val listed = and != null && p.slots.any { a -> a.to <= and && p.slots.any { b -> b.from > and && b.slot == a.slot } }
+        if (and != null && !listed) {
+            var next = and
+            while (next < p.to - 1 && words[next].w in joins) next++
+            val a = alone(words, p.from, and)
+            val b = alone(words, next, p.to)
+            if (a != null && b != null) return@flatMap a + b
+        }
+        // "take a screenshot and …": whatever comes now, the screenshot is a whole command.
+        val linked = p.more > 0.5f && p.to < words.size && words[p.to].w in joins
+        val doubt = found.size > 1 && p.sure < 0.8f && p.more < 0.5f
+        if (linked || doubt) alone(words, p.from, p.to)?.takeIf { it.minOf { s -> s.sure } >= 0.9f } ?: listOf(p) else listOf(p)
+    }
+
+    /** The words from [from] to [to] read by themselves, if they are complete commands beyond doubt. The last one spoken may still grow. */
+    private fun alone(words: List<Spoken>, from: Int, to: Int): List<Part>? = steps(words.subList(from, to))
+        .takeIf { ps -> ps.isNotEmpty() && ps.all { it.intent != "none" && it.sure >= 0.75f && (it.more <= 0.5f || to == words.size && it === ps.last()) && whole(it) } }
+        ?.map { p -> p.copy(slots = p.slots.map { it.copy(from = it.from + from, to = it.to + from) }, from = p.from + from, to = p.to + from) }
+
+    private fun whole(p: Part): Boolean = labels.need[labels.intents.indexOf(p.intent)].let { n -> n == null || p.slots.any { it.slot == n } }
+
+    /** "tell Mom I'll be back then": as long as nothing follows, the "then" is part of the message. */
+    private fun tillThen(found: List<Part>, words: List<Spoken>): List<Part> {
+        val p = found.lastOrNull() ?: return found
+        val end = words.size - 1
+        if (p.to != end || end < 1 || words[end].w != "then" || words[end - 1].w in joins) return found
+        val said = p.slots.lastOrNull()?.takeIf { it.slot == "TEXT" && it.to == end } ?: return found
+        return found.dropLast(1) + p.copy(slots = p.slots.dropLast(1) + said.copy(to = words.size), to = words.size)
+    }
+
+    /** "text Rahul I'll be late … no, cancel": the end calls the rest off, however much it sounds like part of the message. */
+    private fun calledOff(found: List<Part>, words: List<Spoken>): List<Part> {
+        val (at, sorry) = callOff(words) ?: return found
+        // "tell Rahul never mind" is a message.
+        if (!sorry && found.any { p -> p.slots.any { it.slot == "TEXT" && it.from >= at } }) return found
+        return found.filter { it.from < at }.map { p ->
+            if (p.to <= at) p else p.copy(more = 0f, slots = p.slots.filter { it.from < at }.map { it.copy(to = minOf(it.to, at)) }, to = at)
+        } + Part("cancel", 1f, 0f, emptyList(), at, words.size)
     }
 
     /** "open" has to open something: the words most likely to be it, when the model marked none for sure. */
@@ -165,6 +215,11 @@ class Mind(private val net: Net, private val pieces: Pieces, private val labels:
     /** "tell Neha I'll call later and tell Rahul the meeting moved": another person and another text make another message. */
     private fun perPerson(p: Part, words: List<Spoken>): List<Part> {
         val said = p.slots.firstOrNull { it.slot == "TEXT" } ?: return listOf(p)
+        // "text Rahul and Priya I'm on my way": the same text to each of them.
+        val people = p.slots.filter { it.slot == "CONTACT" && it.to <= said.from }
+        if (people.size > 1 && people.zipWithNext().all { (a, b) -> (a.to until b.from).all { words[it].w in joins } }) return people.mapIndexed { i, c ->
+            p.copy(slots = p.slots.filter { it.slot != "CONTACT" || it == c }, from = if (i == 0) p.from else c.from, to = if (i == people.size - 1) p.to else c.to)
+        }
         val next = p.slots.firstOrNull { it.slot == "CONTACT" && it.from >= said.to } ?: return listOf(p)
         if (p.slots.none { it.slot == "CONTACT" && it.to <= said.from } || p.slots.none { it.slot == "TEXT" && it.from >= next.to }) return listOf(p)
         var from = said.to
@@ -179,6 +234,44 @@ class Mind(private val net: Net, private val pieces: Pieces, private val labels:
 
         /** Words that take back what was just said. */
         internal val regret = setOf("no", "wait", "sorry", "actually", "nahi", "nahin", "ruko", "oops", "instead", "scratch")
+
+        private val ands = setOf("and", "aur")
+
+        /** Words that only join two steps. */
+        internal val joins = ands + setOf("then", "phir", "fir")
+
+        /** Second thoughts at the very end of a message: "… no wait". Nothing goes out after these. */
+        private val doubts = setOf("no wait", "wait no", "oh wait", "actually wait", "actually no", "sorry wait", "wait wait", "no no wait", "hold on", "nahi ruko", "ruko ruko", "no ruko")
+
+        internal fun doubtful(words: List<String>): Boolean = (2..3).any { words.size > it && words.takeLast(it).joinToString(" ") in doubts }
+
+        /** Ways to call everything off that can't be mistaken for the end of a message. */
+        private val off = setOf(
+            "never mind", "nevermind", "scratch that", "cancel that", "cancel the message", "cancel this message", "cancel that message", "cancel message",
+            "don't send it", "don't send that", "don't send this", "dont send it", "do not send it", "do not send that", "mat bhejo", "mat bhejna", "cancel everything",
+        )
+
+        /** Ways that count after a "no" or "wait". */
+        private val offAfter = off + setOf(
+            "cancel", "cancel it", "cancel this", "forget it", "forget that", "leave it", "leave that", "don't", "don't send", "dont send", "do not send", "don't do that", "don't do it",
+            "delete it", "delete that", "delete this", "rehne do", "rehne de", "jaane do", "jane do", "chhodo", "chodo", "cancel karo", "cancel kar do", "cancel kardo", "mat bhej", "mat karo",
+        )
+
+        /** Words on the way to calling it off. */
+        private val hesitant = regret + setOf("uh", "um", "hmm", "oh", "please", "just", "ok", "okay", "no", "arre", "yaar", "hold", "on")
+
+        /** Where the words that call everything off begin, if the sentence ends in such words, and whether a "no" or "wait" leads to them. */
+        internal fun callOff(words: List<Spoken>): Pair<Int, Boolean>? {
+            for (k in minOf(4, words.size) downTo 1) {
+                val said = words.subList(words.size - k, words.size).joinToString(" ") { it.w }
+                if (said !in offAfter) continue
+                var from = words.size - k
+                while (from > 0 && words[from - 1].w in hesitant) from--
+                val sorry = (from until words.size - k).any { words[it].w in regret }
+                if (sorry || said in off || from == 0) return from to sorry
+            }
+            return null
+        }
 
         const val MAX = 120
         /** How likely a word must be to stand in for a slot the model left out. */

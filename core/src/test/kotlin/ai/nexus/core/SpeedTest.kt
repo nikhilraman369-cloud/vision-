@@ -119,6 +119,34 @@ class SpeedTest {
         assertTrue(p.t - ready <= 30, "${p.t - ready} ms after the last word")
     }
 
+    /** Android's picture of the screen follows a moment behind. What a box holds is asked from the box itself. */
+    @Test fun `a corrected word is written even when the screen still shows the old one`() {
+        val old = ArrayList<ScreenSnapshot?>()
+        val p = object : FakePhone(FakeWorld().apply { appList += AppInfo("Claude", CLAUDE) }) {
+            /** The screen as it was before the last word was written. */
+            override fun screen(): ScreenSnapshot? = old.lastOrNull() ?: screenNow
+            override fun setText(node: ai.nexus.core.screen.UiNode, text: String): Boolean { val was = screenNow; return super.setText(node, text).also { old += was } }
+            override fun fresh(node: ai.nexus.core.screen.UiNode) = screenNow!!.nodes.first { it.id == node.id }
+        }
+        p.screenNow = Ui.screen(CLAUDE, Ui.node(hint = "Chat with Claude", edit = true, focused = true, b = Bounds(40, 2100, 900, 2250)))
+        val rig = Rig(p)
+        rig.x.begin()
+        for (t in listOf("how to make", "how to make cake", "how to make cake and")) rig.x.draft(1, rig.commands("type $t").single())
+        assertTrue(rig.x.run(1, rig.commands("type how to make cake").single()).ok)
+        assertEquals("how to make cake", p.screenNow!!.nodes.first { it.editable }.text)
+    }
+
+    /** "type hello and send it and type how are you": the second text doesn't go behind the first while the box is being emptied. */
+    @Test fun `the next message starts in an empty box`() {
+        val p = phone { chatApp(splash = 0, ready = 0, button = 0) }
+        val empties = p.onClick
+        p.onClick = { n -> if (n.label == "Send message") p.after(120) { empties(n) } else empties(n) }
+        val r = Rig(p).run("open Claude and type hello and then send it and then type how are you and then send it")
+        p.awaitChange(1000)
+        assertTrue(r.ok, r.steps.map { it.outcome }.toString())
+        assertEquals(listOf("hello", "how are you"), p.sent)
+    }
+
     /** When an app never opens, nothing may be typed or sent into whatever is in front instead. */
     @Test fun `a chain stops at the step that failed`() {
         val p = phone { installedPkgs -= CLAUDE; screenNow = Ui.waChat("Priya", "half a message") }

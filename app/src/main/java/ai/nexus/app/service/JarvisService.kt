@@ -22,6 +22,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import ai.nexus.app.JarvisApp
 import ai.nexus.app.R
 import ai.nexus.app.listen.Source
@@ -92,6 +93,7 @@ class JarvisService : Service() {
 
     private var keys: MediaSession? = null
     private var pressed = 0
+    private var pressedAt = 0L
     private var talking = false
     private val startTalking = Runnable { talking = true; JarvisApp.get(this).session.press(Source.VOLUME) }
 
@@ -125,14 +127,16 @@ class JarvisService : Service() {
         val audio = sys<AudioManager>()
         if (direction == 0) {
             main.removeCallbacks(startTalking)
-            if (talking) { talking = false; JarvisApp.get(this).session.release() }
-            else if (pressed > 0) runCatching { audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, 0) }
+            val volume = !talking || SystemClock.uptimeMillis() - pressedAt < JarvisAccessibility.BRIEF_MS
+            if (talking) { talking = false; JarvisApp.get(this).session.run { if (volume) cancel() else release() } }
+            if (pressed > 0 && volume) runCatching { audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, 0) }
             pressed = 0
             return
         }
         if (direction < 0) { pressed = -1; runCatching { audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, 0) }; return }
         if (pressed > 0) return
         pressed = 1
+        pressedAt = SystemClock.uptimeMillis()
         if (audio.mode != AudioManager.MODE_NORMAL) return
         // The phone may be about to fall asleep again.
         runCatching { sys<PowerManager>().newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jarvis:key").acquire(3_000) }

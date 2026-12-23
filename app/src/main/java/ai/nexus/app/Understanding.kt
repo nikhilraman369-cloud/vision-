@@ -1,6 +1,7 @@
 package ai.nexus.app
 
 import android.os.SystemClock
+import android.system.Os
 import ai.nexus.core.command.Directory
 import ai.nexus.core.mind.Labels
 import ai.nexus.core.mind.Live
@@ -31,6 +32,8 @@ class Understanding(private val app: JarvisApp, directory: Directory) {
     /** Loads the model. Takes a moment; never on the main thread. */
     fun load() {
         try {
+            // Asked twice, because it matters: the engine must not report anything to anyone.
+            runCatching { Os.setenv("ORT_DISABLE_TELEMETRY", "1", true) }
             val vocab = app.assets.open("vocab.txt").bufferedReader().use { it.readLines() }
             val labels = Labels.parse(app.assets.open("labels.txt").bufferedReader().use { it.readText() })
             val m = Mind(OrtNet(model(), threads = 1), Pieces(vocab), labels)
@@ -63,7 +66,8 @@ class Understanding(private val app: JarvisApp, directory: Directory) {
     /** How long one reading takes on this phone, in milliseconds: the middle one of a few. */
     fun speed(): Double? {
         val m = mind() ?: return null
-        val times = (0 until 9).map { val t = SystemClock.elapsedRealtimeNanos(); m.read("open claude and type how to make cake and then send it and then open youtube"); SystemClock.elapsedRealtimeNanos() - t }.sorted()
+        // A sentence it has just read costs nothing, so each one is a little different.
+        val times = (1..15).map { n -> val t = SystemClock.elapsedRealtimeNanos(); m.read("open claude and type how to make $n cakes and then send it and then open youtube"); SystemClock.elapsedRealtimeNanos() - t }.sorted()
         return times[times.size / 2] / 1e6
     }
 

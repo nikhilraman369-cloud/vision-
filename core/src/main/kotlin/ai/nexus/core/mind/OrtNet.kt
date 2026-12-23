@@ -8,7 +8,8 @@ import java.nio.LongBuffer
 
 /** Runs brain.onnx on the processor. One sentence takes a few milliseconds. */
 class OrtNet(model: ByteBuffer, threads: Int = 2) : Net, AutoCloseable {
-    private val env = OrtEnvironment.getEnvironment()
+    // Its usage reports stay off, whatever the build of the engine.
+    private val env = OrtEnvironment.getEnvironment().also { e -> runCatching { e.setTelemetry(false) } }
     private val session: OrtSession = OrtSession.SessionOptions().use { o ->
         o.setIntraOpNumThreads(threads)
         o.setInterOpNumThreads(1)

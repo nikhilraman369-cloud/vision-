@@ -96,8 +96,8 @@ object Bench {
      * Says [text] at [wordMs] a word. Each word shows up [lag] ms after it was spoken, in bunches of up to [bunch] words
      * the way a recogniser delivers them. With [hush] the phone also reports when the voice goes silent.
      */
-    fun say(text: String, wordMs: Long = 330, lag: Long = 200, pauseMs: Long = 3000, scene: Scene = Scene(null), bunch: Int = 1, hush: Boolean = true, dice: Random = Random(text.hashCode().toLong())): Talk {
-        val live = Live(mind, meaning, scene, pauseMs)
+    fun say(text: String, wordMs: Long = 330, lag: Long = 200, pauseMs: Long = 3000, scene: Scene = Scene(null), bunch: Int = 1, hush: Boolean = true, dice: Random = Random(text.hashCode().toLong()), learned: Lag = Lag()): Talk {
+        val live = Live(mind, meaning, scene, pauseMs, lag = learned)
         val ws = text.trim().split(Regex("\\s+"))
         val out = ArrayList<Fired>()
         var drafts = 0
@@ -108,6 +108,7 @@ object Bench {
             while (true) { val w = live.wakeAt ?: break; if (w >= until) break; take(live.tick(w), w, heard) }
         }
         val spoken = ws.size * wordMs
+        if (hush) live.voice(null, 0)
         var n = 0
         while (n < ws.size) {
             val k = minOf(ws.size, n + 1 + dice.nextInt(bunch))

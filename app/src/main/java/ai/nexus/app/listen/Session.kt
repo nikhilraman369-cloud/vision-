@@ -26,6 +26,7 @@ import ai.nexus.core.command.Describe
 import ai.nexus.core.exec.Outcome
 import ai.nexus.core.exec.Runner
 import ai.nexus.core.mind.Choice
+import ai.nexus.core.mind.Lag
 import ai.nexus.core.mind.Live
 import ai.nexus.core.mind.Loudness
 import ai.nexus.core.mind.Order
@@ -111,7 +112,8 @@ class Session(private val app: JarvisApp) : Ears.Listener, Runner.Out {
     private val loud = Loudness()
     @Volatile private var quietSince: Long? = null
     @Volatile private var speaking = false
-    @Volatile private var voiced = false
+    /** Whether a voice was heard; null while nobody can tell. */
+    @Volatile private var voiced: Boolean? = null
     @Volatile private var words = ""
     @Volatile private var wordsAt = 0L
     private val wake by lazy { app.sys<PowerManager>().newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jarvis:talk").apply { setReferenceCounted(false) } }
@@ -155,7 +157,7 @@ class Session(private val app: JarvisApp) : Ears.Listener, Runner.Out {
 
     private fun openEars(buds: Boolean, src: Source) {
         open = true
-        loud.reset(); quietSince = null; speaking = false; voiced = false; words = ""
+        loud.reset(); quietSince = null; speaking = false; voiced = null; words = ""
         runCatching { wake.acquire(120_000) }
         ears.start(buds, app.prefs.language, names, headsetVr = src == Source.HEADSET && buds)
     }
@@ -172,12 +174,11 @@ class Session(private val app: JarvisApp) : Ears.Listener, Runner.Out {
         val t = current ?: return@post
         if (t.closing != 0L) return@post
         val now = SystemClock.uptimeMillis()
-        // The key was only tapped: go on listening like after a tap on the bubble.
-        if (t.held && t.live.heardAt == null) { t.held = false; t.live.pauseMs = t.pause; t.began = now; publish(); schedule(); return@post }
-        val silent = quietSince?.let { now - it } ?: if (voiced) 0 else 400
-        if (silent >= 400 && (t.live.heardAt != null || !voiced) || t.live.heardAt.let { it != null && now - it >= 900 }) { over(t); return@post }
+        val heard = t.live.heardAt
+        val done = if (heard == null) voiced == false || now - t.began < 700 else quietSince.let { it != null && now - it >= 400 } || now - heard >= 900
+        if (done) { over(t, "that's all"); return@post }
         // The last word may still be on its way.
-        t.closing = now + LAST_WORDS
+        t.closing = now + if (heard == null) FIRST_WORDS else LAST_WORDS
         main.post { ears.stop() }
         schedule()
     } }
@@ -188,10 +189,12 @@ class Session(private val app: JarvisApp) : Ears.Listener, Runner.Out {
     /** Connects to the recogniser before it is needed. */
     fun warm() { main.post { if (!open) ears.warm() } }
 
-    /** A touch anywhere but on Jarvis. When all you asked for has started, it means you're done talking. */
-    fun touchedElsewhere() { mind.post {
+    /** You touched something other than Jarvis, at [at]. When all you asked for has started and you have stopped talking, you're done. */
+    fun touchedElsewhere(at: Long) { mind.post {
         val t = current ?: return@post
-        if (!t.held && ask == null && t.live.ran > 0 && t.live.settled) over(t)
+        if (t.held || ask != null || t.live.ran == 0 || !t.live.settled || t.live.hanging) return@post
+        if (speaking || at - (t.live.heardAt ?: at) < 700) return@post
+        over(t, "touched elsewhere")
     } }
 
     /** Stop everything: the microphone, what is running and what is waiting. */
@@ -208,10 +211,10 @@ class Session(private val app: JarvisApp) : Ears.Listener, Runner.Out {
         words = text; wordsAt = SystemClock.uptimeMillis()
         if (app.prefs.background && !screenInFront) overlay?.readyCover()
         mind.post {
-            current?.let { over(it) }
+            current?.let { over(it, "typed instead") }
             val t = talk(src, false, false, SystemClock.uptimeMillis()) ?: return@post
             follow(t, t.live.finish(SystemClock.uptimeMillis(), text))
-            over(t)
+            over(t, "typed")
         }
     }
 
@@ -241,18 +244,18 @@ class Session(private val app: JarvisApp) : Ears.Listener, Runner.Out {
     override fun onLevel(db: Float) {
         val now = SystemClock.uptimeMillis()
         loud.level(db, now)
-        speaking = loud.speaking
         voiced = loud.heard
         val q = loud.quietSince
-        if (q != quietSince) {
+        if (q != quietSince || loud.speaking != speaking) {
             quietSince = q
+            speaking = loud.speaking
             mind.post { current?.let { t -> follow(t, t.live.voice(q, now)); schedule() } }
         }
         val v = ((db + 2f) / 12f).coerceIn(0f, 1f)
         levelWatchers.forEach { it(v) }
     }
 
-    override fun onEnd() { mind.post { current?.let { over(it) } } }
+    override fun onEnd() { mind.post { current?.let { over(it, "no more words") } } }
 
     override fun onNeedForeground() {
         runCatching {
@@ -264,7 +267,7 @@ class Session(private val app: JarvisApp) : Ears.Listener, Runner.Out {
         val t = current
         if (t == null) { main.post { closeEars() }; return@post }
         // What was heard before it broke still counts.
-        if (t.live.heardAt != null) { over(t); return@post }
+        if (t.live.heardAt != null) { over(t, "the recogniser stopped"); return@post }
         callOff()
         show(Outcome.fail(text, detail), "")
     } }
@@ -295,6 +298,7 @@ class Session(private val app: JarvisApp) : Ears.Listener, Runner.Out {
         }
     }
 
+    private val lag = Lag(app.prefs.lag)
     private var current: Talk? = null
     /** Talks that are over but whose steps aren't all done, oldest first. */
     private val waiting = ArrayDeque<Talk>()
@@ -315,12 +319,12 @@ class Session(private val app: JarvisApp) : Ears.Listener, Runner.Out {
         }
         val front = app.phone.foreground()?.let { f -> app.world.apps().firstOrNull { it.pkg == f } }
         val pause = app.prefs.pauseSeconds * 1000L
-        val live = Live(m, app.understanding.meaning, Scene(front), if (held) HELD else pause, ids)
+        val live = Live(m, app.understanding.meaning, Scene(front), if (held) HELD else pause, ids, lag)
         return Talk(live, at, pause, held, buds).also { current = it }
     }
 
     private fun start(src: Source, held: Boolean, buds: Boolean, at: Long) {
-        current?.let { over(it) }
+        current?.let { over(it, "talking anew") }
         talk(src, held, buds, at) ?: return
         schedule()
         app.understanding.warm()
@@ -399,15 +403,17 @@ class Session(private val app: JarvisApp) : Ears.Listener, Runner.Out {
         if (now < end) { follow(t, t.live.tick(now)); schedule(); return }
         // The voice is still going though no new word came: wait for it, but not forever.
         if (t.closing == 0L && speaking && now < end + 1500) { mind.postDelayed(tick, 100); return }
-        over(t)
+        over(t, "a pause")
     }
 
     /** Listening is over. What is left to do runs now. */
-    private fun over(t: Talk) {
+    private fun over(t: Talk, why: String) {
+        Log.i(TIMING, "listening ends: $why")
         follow(t, t.live.finish(SystemClock.uptimeMillis()))
         val busy = !runner.free
         runner.end()
         current = null
+        app.prefs.lag = lag.ms
         ids = t.live.nextId
         mind.removeCallbacks(tick)
         waiting.addLast(t)
@@ -694,6 +700,8 @@ class Session(private val app: JarvisApp) : Ears.Listener, Runner.Out {
         private const val NOTHING_SAID = 7_000L
         /** How long the last word may take to arrive after you stop. */
         private const val LAST_WORDS = 800L
+        /** The same when a voice was heard but no word has arrived yet. */
+        private const val FIRST_WORDS = 2_500L
         /** The silence behind a sentence the recogniser calls finished. */
         private const val SENTENCE_GAP = 600L
         private const val CHOICE_WAIT = 9_000L

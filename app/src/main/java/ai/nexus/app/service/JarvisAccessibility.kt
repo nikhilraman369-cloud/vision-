@@ -283,6 +283,12 @@ class JarvisAccessibility : AccessibilityService() {
         return done(true)
     }
 
+    /** The box as it is right now, asked from the app itself: Android's picture of the screen follows a little later. */
+    fun fresh(node: UiNode): UiNode {
+        val n = liveNode(node) ?: return node
+        return if (n.isPassword) node.copy(text = null) else node.copy(text = n.text?.toString(), hintText = n.hintText?.toString())
+    }
+
     fun textAction(node: UiNode, action: Int, selectAll: Boolean = false): Boolean {
         val n = liveNode(node) ?: return false
         if (n.isPassword) return false
@@ -415,8 +421,9 @@ class JarvisAccessibility : AccessibilityService() {
         if (!pressed) return false
         pressed = false
         main.removeCallbacks(startTalking)
-        if (talking) { talking = false; JarvisApp.get(this).session.release() }
-        else runCatching { audio.adjustSuggestedStreamVolume(AudioManager.ADJUST_RAISE, AudioManager.USE_DEFAULT_STREAM_TYPE, AudioManager.FLAG_SHOW_UI) }
+        val volume = !talking || event.eventTime - event.downTime < BRIEF_MS
+        if (talking) { talking = false; JarvisApp.get(this).session.run { if (volume) cancel() else release() } }
+        if (volume) runCatching { audio.adjustSuggestedStreamVolume(AudioManager.ADJUST_RAISE, AudioManager.USE_DEFAULT_STREAM_TYPE, AudioManager.FLAG_SHOW_UI) }
         return true
     }
 
@@ -424,6 +431,8 @@ class JarvisAccessibility : AccessibilityService() {
         const val SYSTEMUI = "com.android.systemui"
         /** How long a press has to last to mean "talk". */
         const val HOLD_MS = 240L
+        /** Nobody says anything in less than this, so the volume was meant after all. */
+        const val BRIEF_MS = 450L
         @Volatile var instance: JarvisAccessibility? = null; private set
 
         fun component(c: Context) = ComponentName(c, JarvisAccessibility::class.java)

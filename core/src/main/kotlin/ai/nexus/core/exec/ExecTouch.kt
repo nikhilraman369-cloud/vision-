@@ -199,8 +199,17 @@ internal fun Executor.field(openSearch: Boolean = false): UiNode? {
 /** A box one step writes in: what it held before, what it holds now, and whose chat it is. */
 internal class Writing(val before: String, var now: String = before, val to: String? = null, val opened: Boolean = false)
 
-/** What a box really holds, without its hint. */
-internal fun shown(f: UiNode): String = f.text?.takeIf { it != f.hintText }.orEmpty()
+/** What a box really holds right now, without its hint. */
+internal fun Executor.shown(f: UiNode): String = phone.fresh(f).let { n -> n.text?.takeIf { it != n.hintText } }.orEmpty()
+
+/** What a box holds before a step writes in it. Right after Send it takes a moment until the box is empty. */
+private fun Executor.heldBefore(f: UiNode): String {
+    val t = shown(f)
+    val (sent, at) = justSent ?: return t
+    if (t.isBlank() || t != sent || phone.clock() - at > 1500) return t
+    until(800) { shown(f) != t }
+    return shown(f)
+}
 
 /** Puts [text] into [f]. Most boxes take it as they are; some want to be tapped first. */
 internal fun Executor.fill(f: UiNode, text: String): Boolean = phone.setText(f, text) || phone.click(f) && phone.setText(f, text)
@@ -214,7 +223,7 @@ internal fun Executor.write(text: String): Outcome? {
     safeHere()?.let { return it }
     val f = field(openSearch = true) ?: return Outcome.fail("No text box on screen", "Tap a box first, or say \"search for …\".")
     if (f.password) return Outcome.fail("Not in password boxes", "Jarvis never types passwords or codes.")
-    val w = writing.getOrPut(step) { Writing(shown(f)) }
+    val w = writing.getOrPut(step) { Writing(heldBefore(f)) }
     val add = dictation(text)
     val full = if (w.before.isBlank()) add else w.before + (if (w.before.endsWith(" ") || w.before.endsWith("\n")) "" else " ") + add
     if (shown(f) == full) return null
@@ -316,6 +325,7 @@ internal fun Executor.sendNow(): Outcome {
     safeHere()?.let { return it }
     // Send buttons often appear, or wake up, only once there is text in the box.
     val s = look { sendable(it) != null }
+    justSent = s?.let { Find.input(it) }?.let { shown(it) to phone.clock() }
     if (s != null && press(s, sendable(s)!!)) return Outcome.done("Sent")
     field()?.let { f -> if (phone.textOp(f, TextOp.ENTER)) return Outcome.done("Sent") }
     return Outcome.fail("No send button here")

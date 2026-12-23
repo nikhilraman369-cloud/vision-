@@ -37,6 +37,8 @@ class Live(
     var pauseMs: Long = 3000,
     /** The number of the first step, so steps of two sentences never share one. */
     firstId: Int = 1,
+    /** How far the words lag behind the voice on this phone. */
+    private val lag: Lag = Lag(),
 ) {
     /** A step that ran (or is being prepared): which words of the transcript it is, and whether more words could belong to it. */
     private class Did(val id: Int, var command: Command, var at: Set<Int>, var words: List<String>, var open: Boolean) {
@@ -57,7 +59,12 @@ class Live(
         private set
 
     /** Since when the voice has been silent, when the phone reports loudness. */
-    private var quietSince: Long? = null
+    private var silent: Long? = null
+    /** The voice can be heard right now, so more words are on their way. */
+    private var talking = false
+    /** Since when, when the recogniser said that a sentence was over. The next word ends it. */
+    private var paused: Long? = null
+    private val quietSince: Long? get() = listOfNotNull(silent, paused).minOrNull()
 
     /** When [tick] should be called next if nothing new is heard; null when nothing is waiting. */
     var wakeAt: Long? = null
@@ -73,27 +80,31 @@ class Live(
     /** Nothing said is left undone. */
     val settled: Boolean get() = steps.indices.all { i -> steps[i].command.act == Act.NOTHING || match(i) != null }
     val ran: Int get() = did.size
-    /** The sentence hangs in the air: "… and", "… then". */
-    val hanging: Boolean get() = words.lastOrNull() in links
+    /** The sentence hangs in the air: "… and", "… then open". */
+    val hanging: Boolean get() = words.lastOrNull() in links || steps.lastOrNull()?.let { it.command.act == Act.NOTHING && it.part.more > 0.5f } == true
 
     /** A new transcript (everything said so far). [pausedMs]: silence already behind it, when the recogniser says a sentence ended. */
     fun heard(text: String, now: Long, pausedMs: Long = 0): List<Order> {
-        val r = mind.read(text)
+        val r = read(text)
         val w = r.words.map { it.w }
         if (w != words) {
+            if (w.size > words.size) silent?.let { lag.late(now - it) }
+            paused = null
             val map = align(words, w)
             for (d in did) d.at = d.at.mapNotNullTo(HashSet()) { map.getOrNull(it)?.takeIf { j -> j >= 0 } }
             draft?.let { d -> d.at = d.at.mapNotNullTo(HashSet()) { map.getOrNull(it)?.takeIf { j -> j >= 0 } } }
             words = w
             changedAt = now
         }
-        if (pausedMs > 0) quietSince = minOf(quietSince ?: now, now - pausedMs)
+        if (pausedMs > 0) paused = now - pausedMs
         val rest = rest(r)
         reading = rest
         val before = if (rest === r) emptyList() else did.filter { it.at.isNotEmpty() && it.to <= settledTo }
         steps = meaning.steps(rest, before.fold(scene) { sc, d -> meaning.after(sc, d.command) })
         return advance(now)
     }
+
+    private fun read(text: String): Reading = meaning.people(mind.read(text))
 
     /** Words before this one belong to steps that ran and are read no more. */
     private var settledTo = 0
@@ -112,12 +123,12 @@ class Live(
         val next = r.words[end].w
         if (d.open && next !in links) return r
         if (meaning.goesOn(d.command, next)) return r
-        // "shut Spotify … down": more words, same thing.
+        // "shut Spotify … down": more words, same thing. After an "and" they would be something else.
         val merged = r.parts.indexOfFirst { it.from < end && it.to > end }
-        if (sign(meaning.steps(r, scene)[merged].command) == sign(d.command)) return r
-        val tail = mind.read(r.text.substring(r.words[end].start))
+        if (next !in links && sign(meaning.steps(r, scene)[merged].command) == sign(d.command)) return r
+        val tail = read(r.text.substring(r.words[end].start))
         val first = tail.parts.firstOrNull() ?: return r
-        if (first.intent == "none" || first.sure < 0.75f || first.more > 0.5f) return r
+        if (first.intent == "none" || first.sure < 0.75f || first.more > 0.5f && next !in links) return r
         settledTo = end
         return Reading(r.text, r.words, tail.parts.map { p ->
             p.copy(slots = p.slots.map { it.copy(from = it.from + end, to = it.to + end) }, from = p.from + end, to = p.to + end)
@@ -132,10 +143,10 @@ class Live(
     fun best(guesses: List<String>, from: Int): String {
         val top = guesses.first()
         if (guesses.size == 1 || view().any { it.ran && it.end > from }) return top
-        fun read(t: String) = meaning.steps(mind.read(t), scene)
-        val a = read(top)
+        fun steps(t: String) = meaning.steps(read(t), scene)
+        val a = steps(top)
         if (a.all { it.exact }) return top
-        return guesses.drop(1).take(4).firstOrNull { g -> read(g).let { b -> b.all { it.exact } && b.map { it.part.intent } == a.map { it.part.intent } } } ?: top
+        return guesses.drop(1).take(4).firstOrNull { g -> steps(g).let { b -> b.all { it.exact } && b.map { it.part.intent } == a.map { it.part.intent } } } ?: top
     }
 
     /** Time has passed and nothing new was heard. */
@@ -143,14 +154,18 @@ class Live(
 
     /** The voice went silent at [since], or is speaking (null). */
     fun voice(since: Long?, now: Long): List<Order> {
-        if (since == quietSince) return emptyList()
-        quietSince = since
+        if (since == silent && talking == (since == null)) return emptyList()
+        talking = since == null
+        silent?.let { lag.over(now - it) }
+        silent = since
+        if (since == null) paused = null
         return if (since == null) emptyList() else advance(now)
     }
 
     /** Listening is over: everything that is left runs, in order. */
     fun finish(now: Long, text: String? = null): List<Order> {
         ended = true
+        silent?.let { lag.over(now - it) }
         return if (text != null) heard(text, now) else advance(now)
     }
 
@@ -195,7 +210,7 @@ class Live(
             if (d != null) { redo(d, i, s, now)?.let { out += it }; continue }
             if (s.command.act == Act.NOTHING) continue
             // "… no, cancel": whatever was still waiting is forgotten, and what it had written disappears.
-            if (i < callOff || takenBack(r, i)) {
+            if (i < callOff || takenBack(r, i) || ended && i == steps.size - 1 && s.haste == Haste.END && Mind.doubtful(words)) {
                 draft?.let { out += Order.Drop(it.id); draft = null }
                 remember(nextId++, i, s)
                 continue
@@ -249,17 +264,21 @@ class Live(
     /** The moment this step may run if nothing more is said. */
     private fun readyAt(i: Int, s: Step): Long {
         if (ended) return Long.MIN_VALUE
-        val next = steps.getOrNull(i + 1)
+        // "text Rahul and Priya …" is two steps with one text: what follows them counts.
+        val said = s.part.slot("TEXT")
+        val next = steps.drop(i + 1).firstOrNull { said == null || it.part.slot("TEXT") != said }
         // Something that isn't part of it was said after it: "open WhatsApp and".
         val over = s.part.to < words.size
         val begun = next != null && next.part.more < 0.4f && next.part.sure >= 0.6f
         val linked = next != null && (s.part.to until next.part.from).any { words[it] in links }
-        val unsure = s.part.more > 0.5f || s.part.sure < 0.5f
+        // "Open YouTube" often goes on, but it is a whole command, and "… Music" can still change it.
+        val named = s.exact && s.part.sure >= 0.9f && s.command.act in named && s.part.to - s.part.from > 1
+        val unsure = s.part.more > 0.5f && !named || s.part.sure < 0.5f
         val quiet = when (s.haste) {
             Haste.NOW -> when {
                 over && !unsure || begun -> Quiet.NONE
                 // Even if the sentence goes on ("open WhatsApp … and find Mom"), this is never wrong to have done already.
-                s.exact && !s.canGrow && s.part.sure >= 0.9f && s.part.to - s.part.from > 1 && (s.command.act in named || s.command.act in head && !unsure) -> Quiet.NONE
+                !s.canGrow && (named || s.exact && s.command.act in head && !unsure && s.part.sure >= 0.9f && s.part.to - s.part.from > 1) -> Quiet.NONE
                 unsure -> Quiet.PAUSE
                 s.canGrow || s.part.more > 0.06f || s.part.sure < 0.8f || s.part.to - s.part.from == 1 -> Quiet.BREATH
                 else -> Quiet.NONE
@@ -277,8 +296,10 @@ class Live(
         }
         if (quiet == Quiet.NONE) return Long.MIN_VALUE
         if (quiet == Quiet.END) return changedAt + pauseMs
-        val byWords = changedAt + minOf(quiet.words, pauseMs)
-        val byVoice = quietSince?.let { maxOf(changedAt, it + minOf(quiet.voice, pauseMs)) } ?: return byWords
+        // The voice goes on but no words come: the recogniser is catching its breath, not the speaker.
+        val byWords = changedAt + minOf(if (talking) quiet.words * 8 / 5 else quiet.words, pauseMs)
+        // The voice may be silent while its last word is still on the way.
+        val byVoice = quietSince?.let { maxOf(changedAt, it + minOf(maxOf(quiet.voice, lag.ms + 60), pauseMs)) } ?: return byWords
         return minOf(byWords, byVoice)
     }
 
@@ -327,16 +348,24 @@ class Live(
         val d = draft
         val same = d != null && d.command.act == s.command.act && d.at.any { it in range(s) }
         if (!draftable(s)) { if (d != null && !same) { out += Order.Drop(d.id); draft = null }; return }
+        val c = soFar(s.command)
         if (d != null && same) {
-            if (sign(d.command) == sign(s.command)) return
-            d.command = s.command; d.at = range(s).toHashSet()
-            out += Order.Draft(d.id, s.command)
+            if (sign(d.command) == sign(c)) return
+            d.command = c; d.at = range(s).toHashSet()
+            out += Order.Draft(d.id, c)
             return
         }
         if (d != null) out += Order.Drop(d.id)
         val id = nextId++
-        draft = Did(id, s.command, range(steps[i]).toHashSet(), emptyList(), open = true)
-        out += Order.Draft(id, s.command)
+        draft = Did(id, c, range(steps[i]).toHashSet(), emptyList(), open = true)
+        out += Order.Draft(id, c)
+    }
+
+    /** "how to make cake and …": the "and" most likely leads to the next command, so it isn't written yet. */
+    private fun soFar(c: Command): Command {
+        val v = c.value("text") ?: return c
+        val short = v.raw.replace(dangling, "")
+        return if (short.isEmpty() || short == v.raw) c else c.copy(slots = c.slots + ("text" to v.copy(raw = short, words = v.words.dropLast(v.raw.substring(short.length).trim().split(' ').size))))
     }
 
     private fun draftable(s: Step): Boolean {
@@ -355,6 +384,7 @@ class Live(
 
     companion object {
         private val links = Mind.links
+        private val dangling = Regex("(\\s+(and|then|aur|phir))+$", RegexOption.IGNORE_CASE)
 
         private val again = setOf("again", "more", "once", "another", "aur", "phir", "next")
 

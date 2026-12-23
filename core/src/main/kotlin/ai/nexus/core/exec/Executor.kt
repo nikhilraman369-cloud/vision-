@@ -70,6 +70,9 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
     /** What steps are writing right now, so a longer version replaces the shorter one. */
     internal val writing = HashMap<Int, Writing>()
 
+    /** The words that were in the box when Send was pressed, and when that was. */
+    internal var justSent: Pair<String, Long>? = null
+
     /** Another step is already waiting behind this one. */
     @Volatile var waiting: () -> Boolean = { false }
 
@@ -85,6 +88,7 @@ class Executor(real: Phone, val world: World, val directory: Directory, @Volatil
         if (doing.isNotEmpty()) before = doing.values.toList()
         doing = LinkedHashMap()
         writing.clear()
+        justSent = null
         later.clear()
         lost = false
         phone.landed(false)

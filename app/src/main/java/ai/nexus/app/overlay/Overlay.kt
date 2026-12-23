@@ -85,7 +85,7 @@ class Overlay(private val service: JarvisAccessibility) {
         sizeAura()
         runCatching { wm.addView(coverView, coverLp); coverAdded = true }
         runCatching { wm.addView(aura, auraLp); auraAdded = true }
-        card.setOnTouchListener { _, e -> if (e.actionMasked == MotionEvent.ACTION_OUTSIDE) { touchedOutside(); true } else false }
+        card.setOnTouchListener { _, e -> if (e.actionMasked == MotionEvent.ACTION_OUTSIDE) { touchedOutside(e.eventTime); true } else false }
         unsubscribe += app.session.observe { render(it) }
         unsubscribe += app.session.observeLevel { v -> main.post { bubble.level(v); card.level(v); aura.level(v) } }
         unsubscribe += app.prefs.onChange { main.post { refreshBubble() } }
@@ -293,13 +293,14 @@ class Overlay(private val service: JarvisAccessibility) {
     }
 
     private var bubbleTouched = 0L
-    @Volatile private var gestureAt = 0L
+    /** When Jarvis last touched the screen itself: from, and until (not over yet: the end of time). */
+    @Volatile private var gestureFrom = 0L
+    @Volatile private var gestureTo = 0L
 
-    /** You touched the app under Jarvis (Jarvis's own taps and the bubble don't count). */
-    private fun touchedOutside() {
+    /** You touched the app under Jarvis at [at]. Jarvis's own taps and the bubble don't count, however late the news of them comes. */
+    private fun touchedOutside(at: Long) {
         main.postDelayed({
-            val now = SystemClock.uptimeMillis()
-            if (now - bubbleTouched > 400 && now - gestureAt > 500) app.session.touchedElsewhere()
+            if (at - bubbleTouched > 400 && (at < gestureFrom - 50 || at > gestureTo + 150)) app.session.touchedElsewhere(at)
         }, 40)
     }
 
@@ -317,13 +318,14 @@ class Overlay(private val service: JarvisAccessibility) {
 
     /** Runs a gesture (off the main thread) that begins at [starts]. Only if Jarvis's own windows lie there do they have to give way first. */
     fun <T> touchThrough(starts: List<FloatArray>, block: () -> T): T {
-        gestureAt = SystemClock.uptimeMillis()
+        gestureFrom = SystemClock.uptimeMillis()
+        gestureTo = Long.MAX_VALUE - 1000
         try {
             if (starts.none { inTheWay(it) }) return block()
             onMain { through++; refreshTouch() }
             Thread.sleep(34)
             try { return block() } finally { onMain { through--; refreshTouch() } }
-        } finally { gestureAt = SystemClock.uptimeMillis() }
+        } finally { gestureTo = SystemClock.uptimeMillis() }
     }
 
     /** Hides everything for a moment, so it isn't in a screenshot. Waits two frames when called off the main thread. */

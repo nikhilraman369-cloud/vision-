@@ -256,6 +256,7 @@ class AndroidPhone(private val app: JarvisApp) : Phone {
     override fun pinch(zoomIn: Boolean): Boolean = a11y?.pinch(zoomIn) ?: false
     override fun scroll(node: UiNode, forward: Boolean): Boolean = a11y?.scroll(node, forward) ?: false
     override fun setText(node: UiNode, text: String): Boolean = a11y?.setText(node, text) ?: false
+    override fun fresh(node: UiNode): UiNode = a11y?.fresh(node) ?: node
     override fun customAction(node: UiNode, label: String): Boolean = a11y?.customAction(node, label) ?: false
     override fun setProgress(node: UiNode, fraction: Float): Boolean = a11y?.setProgress(node, fraction) ?: false
     override fun showNumbers(nodes: List<UiNode>) { a11y?.overlay?.showNumbers(nodes.map { it.bounds }) }

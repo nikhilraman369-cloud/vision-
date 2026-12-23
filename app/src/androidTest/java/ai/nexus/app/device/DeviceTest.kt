@@ -15,6 +15,7 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
@@ -86,6 +87,8 @@ class DeviceTest : Instrumentation() {
         say("apps: " + app.world.apps().joinToString { it.label })
         say("contacts: " + app.world.contacts().joinToString { it.name })
         check(until(5_000) { JarvisService.running }, "the ready service runs in the background")
+        val providers = targetContext.packageManager.getPackageInfo("ai.nexus.app", PackageManager.GET_PROVIDERS).providers.orEmpty().map { it.name }
+        check(providers.none { "onnxruntime" in it }, "the engine's usage reporting is not in the app ($providers)")
         say(sh("dumpsys activity services ai.nexus.app").lines().filter { "isForeground" in it || "ServiceRecord" in it }.joinToString("\n"))
         part("the app itself") { itself() }
         part("app after app") { manyApps() }
@@ -97,6 +100,7 @@ class DeviceTest : Instrumentation() {
         part("volume key") { volumeKey() }
         part("power button") { powerButton() }
         part("screen off") { screenOff() }
+        say("usage reports in the log: " + sh("logcat -d").lines().filter { "elemetry" in it && "JarvisTest" !in it }.take(5).joinToString("\n"))
     }
 
     private fun part(name: String, f: () -> Unit) {
@@ -190,8 +194,14 @@ class DeviceTest : Instrumentation() {
         Thread.sleep(3_000)
         shoot("youtube")
         check(front() == "com.google.android.youtube", "YouTube is in front at the end (${front()})")
+        check(sent() == listOf("how to make cake"), "exactly the right words were sent (${sent()})")
+        talk("open claude and type hello and send it and then type how are you and send it")
+        check(sent().drop(1) == listOf("hello", "how are you"), "two messages one after the other (${sent().drop(1)})")
         say(sh("dumpsys activity activities").lines().filter { "ResumedActivity" in it }.joinToString("\n"))
     }
+
+    /** What the pretend chat app was given to send, oldest first. */
+    private fun sent() = sh("logcat -d -v raw -s FakeChat:I").lines().filter { it.startsWith("sent: ") }.map { it.removePrefix("sent: ") }
 
     private fun settings() {
         sh("input keyevent KEYCODE_HOME"); Thread.sleep(1_000)
@@ -245,10 +255,23 @@ class DeviceTest : Instrumentation() {
 
     private fun volumeKey() {
         val audio = targetContext.sys<AudioManager>()
-        sh("input keyevent KEYCODE_HOME"); Thread.sleep(1_000)
-        val before = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
-        hold(115, 60); Thread.sleep(700)
-        check(audio.getStreamVolume(AudioManager.STREAM_MUSIC) == before + 1, "a short press still turns the volume up ($before to ${audio.getStreamVolume(AudioManager.STREAM_MUSIC)})")
+        // Short presses, first handled by Android alone and then by Jarvis: nobody may notice a difference.
+        fun presses(ms: Long): Int {
+            sh("input keyevent KEYCODE_HOME"); Thread.sleep(4_500)
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, 4, 0)
+            repeat(3) { hold(115, ms); Thread.sleep(450) }
+            Thread.sleep(400)
+            return audio.getStreamVolume(AudioManager.STREAM_MUSIC) - 4
+        }
+        app.prefs.holdVolume = false
+        val plain = presses(50)
+        app.prefs.holdVolume = true
+        val mine = presses(50)
+        check(mine == plain && plain > 0, "short presses change the volume as always ($mine steps, without Jarvis $plain)")
+        // Held a moment too long for a tap, too short to say anything.
+        val slow = presses(220)
+        check(slow == plain, "slow presses change the volume too ($slow steps)")
+        check(until(3_000) { session.state.stage == Stage.IDLE && !session.state.listening }, "and leave nothing behind (${session.state.stage})")
         talk("open settings", begin = { Thread { hold(115, 1_600); say("key let go") }.start() })
         check(session.source == Source.VOLUME, "came from the volume key")
         check(until(4_000) { front() == "com.android.settings" }, "Settings is in front (${front()})")

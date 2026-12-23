@@ -159,6 +159,12 @@
             android:name=".service.NoRecognition"
             android:exported="true" />
 
+        <!-- The language model's engine comes with Microsoft's usage reporting. Jarvis leaves it out: nothing you do is reported to anyone. -->
+        <provider
+            android:name="ai.onnxruntime.TelemetryInitializer"
+            android:authorities="${applicationId}.onnxruntime_telemetry_initializer"
+            tools:node="remove" />
+
         <receiver
             android:name=".phone.Reminders"
             android:exported="false">

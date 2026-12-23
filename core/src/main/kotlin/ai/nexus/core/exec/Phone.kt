@@ -119,6 +119,8 @@ interface Phone {
     fun pinch(zoomIn: Boolean): Boolean
     fun scroll(node: UiNode, forward: Boolean): Boolean
     fun setText(node: UiNode, text: String): Boolean
+    /** The same box as it is this very moment. A screen lags a little behind what was just written on it. */
+    fun fresh(node: UiNode): UiNode = node
     fun textOp(node: UiNode, op: TextOp): Boolean
     /** Runs an accessibility action the app names itself ("Dismiss", "Remove", "Close"). */
     fun customAction(node: UiNode, label: String): Boolean
