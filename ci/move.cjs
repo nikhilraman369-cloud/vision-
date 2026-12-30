@@ -11,6 +11,7 @@ main(async () => {
   ];
   await seed({ version: 1, onboarded: true, dictMode: true, settings: { name: "Nikhil", openingCash: 4500, openingOnline: 8800, ai: { provider: "none" }, goal: { label: "Earn ₹1 Lakh", target: 100000, start: ago(25), end: "2027-08-03" } }, people: [{ id: "r", name: "Rahul", roommate: true, color: "#c6ff3d", phone: "9876543210" }], txns, dictionary: { items: { sabji: "groceries" }, fixes: [{ heard: "rahool", meant: "Rahul" }] } });
   await wait(6000);
+  await until(() => /kharcha-backup-/.test(sh("ls /sdcard/Documents/Kharcha")), 40000); // it writes a little after opening
   const files = sh("ls /sdcard/Documents/Kharcha");
   ok("old version left a backup", /kharcha-backup-.*\.json/.test(files), files);
   await shot("m1-old");
