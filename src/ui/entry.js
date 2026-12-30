@@ -213,7 +213,7 @@ export function openEntry(opts = {}) {
     if (!d.amount) { toast("Enter an amount", "err"); return haptic("medium"); }
     if (PERSON_TYPES.includes(d.type) && !d.person) return toast("Pick a person", "err");
     if (d.repeat?.every === "once" && !d.repeat.date) return toast("Pick the date", "err");
-    delete d.unsure; // I've looked at it now
+    delete d.unsure; delete d.alt; // I've looked at it now
     const clean = sanitizeDraft(d);
     if (clean.split && clean.split.with !== "roommates" && !clean.split.with.length && !(clean.paidBy && clean.split.includeMe)) clean.split = null;
     haptic("medium");

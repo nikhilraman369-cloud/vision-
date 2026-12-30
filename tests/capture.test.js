@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { parseMessage, parseShared, parsePicture } from "../src/capture.js";
 
 const ctx = { today: "2026-12-30", defaultMode: "online", items: { "sharma store": "groceries" }, people: [{ name: "Rahul", roommate: true, balance: 300 }, { name: "Karan", roommate: true, balance: -200 }] };
@@ -51,4 +52,14 @@ test("shop bills", () => {
   const b = parsePicture([L("ANNAPURNA BHAVAN", 20, 40), L("GST Invoice 1182", 70), L("Masala dosa", 140), L("90.00", 141, 30, 600), L("Coffee", 180), L("40.00", 181, 30, 600), L("Sub Total", 260), L("130.00", 261, 30, 600), L("CGST", 300), L("3.25", 301, 30, 600), L("Grand Total", 380, 36), L("137.00", 381, 36, 600)], ctx);
   assert.deepEqual([b.draft.type, b.draft.amount, b.draft.note, b.draft.category, b.sure], ["expense", 137, "Annapurna Bhavan", "food", true]);
   assert.equal(parsePicture([L("a photo of a cat", 10)], ctx), null);
+});
+
+test("pictures as Android's own reader sees them", () => {
+  // read by the real app on an Android 15 emulator from ci/fixtures/*.png
+  const ocr = JSON.parse(readFileSync(new URL("./fixtures/ocr.json", import.meta.url), "utf8"));
+  const see = (k) => { const r = parsePicture(ocr[k], { ...ctx, today: "2026-12-30" }); return [r.draft.amount, r.draft.note, r.draft.date, r.draft.mode, r.sure, r.alt || 0]; };
+  assert.deepEqual(see("pay1"), [250, "Swiggy", "2026-12-28", "online", false, 7250]); // ₹ came out as a 7
+  assert.deepEqual(see("pay2"), [480, "Sharma General Store", "2026-12-28", "online", true, 0]);
+  assert.deepEqual(see("pay3"), [1250, "Blinkit", "2026-12-29", "online", true, 0]); // 09:40 is not the year 2009
+  assert.deepEqual(see("bill"), [231, "Annapurna Bhavan", "2026-12-27", "cash", true, 0]);
 });

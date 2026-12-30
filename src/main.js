@@ -13,7 +13,7 @@ import { openSettings, openBalances, openGoal, openOnboarding } from "./ui/setti
 import { openEntry } from "./ui/entry.js";
 import { openVoice, openSharedText, openSharedPicture } from "./ui/voice.js";
 import { openDictionary } from "./ui/dictionary.js";
-import { initLock, whenUnlocked } from "./lock.js";
+import { initLock, lockNow, whenUnlocked } from "./lock.js";
 import { initBackup, recover } from "./backup.js";
 import { initNative, isNative, shareFile } from "./native.js";
 
@@ -177,11 +177,12 @@ async function open(action, data) {
   }
 }
 
-recover().then(() => {
+let begun = false;
+function begin() {
+  if (begun) return;
+  begun = true;
   show("home");
-  if (!getState().onboarded) openOnboarding(refresh);
-  initBackup();
-  initLock();
+  performance.mark("home");
   initNative({
     onBack: () => {
       if (closeTopSheet()) return true;
@@ -190,6 +191,15 @@ recover().then(() => {
     },
     open,
   });
+}
+
+initLock();                            // first, so nothing shows before the fingerprint
+if (getState().onboarded) begin();     // draw straight away; the safety check below runs alongside
+recover(getState().onboarded ? 10000 : 1500).then((found) => {
+  if (found && !begun) lockNow();      // the page had lost everything, and the copy says to lock
+  begin();
+  if (!getState().onboarded) openOnboarding(refresh);
+  initBackup();                        // only now: it writes over the copy that recover() reads
 });
 
 window.addEventListener("error", (e) => toast("Something went wrong: " + (e.message || "error"), "err"));

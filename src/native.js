@@ -81,6 +81,9 @@ export async function askNotifications() {
   return p.display === "granted";
 }
 
+// Asking for to-the-second timing makes Android open its "Alarms & reminders" settings page. A few minutes either way is fine.
+const SOFT = { isExactNotification: false };
+
 /** (Re)build every notification from what's saved now. Safe to call often. */
 export async function syncNotifications() {
   if (!isNative()) return;
@@ -93,14 +96,14 @@ export async function syncNotifications() {
   const r = getState().settings.reminder;
   if (r.on) {
     const [hour, minute] = r.time.split(":").map(Number);
-    list.push({ id: DAILY_ID, title: "Close the day", body: "One minute: say what's missing, check your cash, done.", schedule: { on: { hour, minute }, allowWhileIdle: true }, extra: { action: "close" } });
+    list.push({ ...SOFT, id: DAILY_ID, title: "Close the day", body: "One minute: say what's missing, check your cash, done.", schedule: { on: { hour, minute }, allowWhileIdle: true }, extra: { action: "close" } });
   }
   const now = new Date();
   upcoming(35).slice(0, 40).forEach((u, i) => {
     const at = new Date(u.date + "T09:30:00");
     if (at <= now) return;
     const d = u.rule.draft;
-    list.push({ id: DUE_ID + i, title: `${d.note || (d.type === "income" ? "Money coming" : "Bill")} · ${money(d.amount)}`, body: d.type === "income" || d.type === "got_back" ? "Expected today. Tap to mark it received." : "Due today. Tap to log it.", schedule: { at, allowWhileIdle: true }, extra: { action: "home" } });
+    list.push({ ...SOFT, id: DUE_ID + i, title: `${d.note || (d.type === "income" ? "Money coming" : "Bill")} · ${money(d.amount)}`, body: d.type === "income" || d.type === "got_back" ? "Expected today. Tap to mark it received." : "Due today. Tap to log it.", schedule: { at, allowWhileIdle: true }, extra: { action: "home" } });
   });
   if (list.length) await LocalNotifications.schedule({ notifications: list }).catch(() => {});
 }

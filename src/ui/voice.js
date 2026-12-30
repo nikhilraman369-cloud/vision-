@@ -254,6 +254,7 @@ export function openVoice({ typing = false, drafts: given = null, from = "", uns
       <button class="draft-main" data-edit="${i}">${glyph(d)}
         <span class="grow min0"><span class="t1">${esc(titleOf(d))}</span><span class="t2"><span class="badge t-${d.type}">${esc(label)}</span>${esc(detailsOf(d).join(" · "))} ${flags.join("")}</span></span>
         <b class="amt t-${d.type}">${signOf(d)}${money(d.amount)}</b></button>
+      ${d.alt ? `<button class="chip alt" data-alt="${i}">${money(d.alt)}?</button>` : ""}
       <button class="icon-btn sm" data-del="${i}" aria-label="Remove ${esc(titleOf(d))}">${icon("x", 16)}</button>
     </div>`;
   }
@@ -310,9 +311,17 @@ export function openVoice({ typing = false, drafts: given = null, from = "", uns
   }
 
   sheet.el.addEventListener("click", (e) => {
-    const b = e.target.closest("[data-act],[data-del],[data-edit],[data-q]");
+    const b = e.target.closest("[data-act],[data-del],[data-alt],[data-edit],[data-q]");
     if (!b) return;
     if (b.dataset.q) { base = []; return understand(b.dataset.q); }
+    if (b.dataset.alt) { // the other way that amount could be read
+      const d = drafts[Number(b.dataset.alt)];
+      touched = true;
+      d.amount = d.alt;
+      delete d.alt; delete d.unsure;
+      haptic();
+      return render();
+    }
     if (b.dataset.del) { touched = true; drafts = drafts.filter((_, i) => i !== Number(b.dataset.del)); haptic(); return render(); }
     if (b.dataset.edit) {
       const i = Number(b.dataset.edit);
@@ -363,7 +372,7 @@ export async function openSharedPicture(src) {
     const { lines } = await readPicture(src);
     const r = parsePicture(lines, context());
     if (!r) return toast("Couldn't find an amount in that picture. Say it instead.", "err");
-    openVoice({ drafts: [{ ...r.draft, unsure: !r.sure }], from: "Read from your picture", unsure: !r.sure });
+    openVoice({ drafts: [{ ...r.draft, unsure: !r.sure, alt: r.alt || undefined }], from: "Read from your picture", unsure: !r.sure });
   } catch (e) {
     toast(e.message || "Couldn't read that picture", "err");
   }

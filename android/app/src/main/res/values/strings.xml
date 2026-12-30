@@ -7,7 +7,7 @@
     <string name="sc_say">Say it</string>
     <string name="sc_type">Type it</string>
     <string name="sc_close">Close the day</string>
-    <string name="tile_say">Say it to Kharcha</string>
+    <string name="tile_say">Kharcha mic</string>
     <string name="widget_about">Your goal, and a mic that listens straight away</string>
     <string name="add_to_kharcha">Add to Kharcha</string>
 </resources>

@@ -1,0 +1,304 @@
+{
+"pay1": [
+{
+"text": "To SWIGGY",
+"left": 272,
+"top": 132,
+"height": 37
+},
+{
+"text": "7250",
+"left": 242,
+"top": 270,
+"height": 120
+},
+{
+"text": "Pay again",
+"left": 326,
+"top": 469,
+"height": 37
+},
+{
+"text": "Completed",
+"left": 317,
+"top": 555,
+"height": 37
+},
+{
+"text": "28 Dec 2026, 8:14 pm",
+"left": 217,
+"top": 642,
+"height": 34
+},
+{
+"text": "HDFC Bank 1234",
+"left": 105,
+"top": 807,
+"height": 25
+},
+{
+"text": "UPI transaction ID",
+"left": 125,
+"top": 879,
+"height": 32
+},
+{
+"text": "634512345678",
+"left": 104,
+"top": 922,
+"height": 24
+},
+{
+"text": "To: SWIGGY",
+"left": 103,
+"top": 996,
+"height": 24
+},
+{
+"text": "swiggy@axisbank",
+"left": 103,
+"top": 1030,
+"height": 37
+},
+{
+"text": "From: NIKHIL (HDFC Bank)",
+"left": 105,
+"top": 1109,
+"height": 32
+}
+],
+"pay2": [
+{
+"text": "Transaction Successful",
+"left": 61,
+"top": 68,
+"height": 33
+},
+{
+"text": "08:14 pm on 28 Dec 2026",
+"left": 61,
+"top": 119,
+"height": 31
+},
+{
+"text": "Paid to",
+"left": 55,
+"top": 240,
+"height": 26
+},
+{
+"text": "Sharma General Store",
+"left": 54,
+"top": 328,
+"height": 32
+},
+{
+"text": "sharmastore @ybl",
+"left": 53,
+"top": 421,
+"height": 35
+},
+{
+"text": "Transaction ID",
+"left": 53,
+"top": 502,
+"height": 26
+},
+{
+"text": "T2612282014345678901234",
+"left": 53,
+"top": 545,
+"height": 25
+},
+{
+"text": "Debited from",
+"left": 55,
+"top": 622,
+"height": 26
+},
+{
+"text": "XXXXXX1234",
+"left": 53,
+"top": 701,
+"height": 25
+},
+{
+"text": "UTR: 634512345678",
+"left": 83,
+"top": 777,
+"height": 32
+},
+{
+"text": "480",
+"left": 674,
+"top": 327,
+"height": 37
+},
+{
+"text": "F480",
+"left": 692,
+"top": 699,
+"height": 30
+}
+],
+"pay3": [
+{
+"text": "Paid Successfully",
+"left": 227,
+"top": 100,
+"height": 49
+},
+{
+"text": "1,250",
+"left": 198,
+"top": 233,
+"height": 131
+},
+{
+"text": "Rupees One Thousand Two Hundred Fifty",
+"left": 60,
+"top": 414,
+"height": 38
+},
+{
+"text": "Only",
+"left": 374,
+"top": 460,
+"height": 36
+},
+{
+"text": "To: Blinkit",
+"left": 346,
+"top": 560,
+"height": 36
+},
+{
+"text": "UPI ID: blinkit@paytm",
+"left": 256,
+"top": 640,
+"height": 43
+},
+{
+"text": "From: Nikhil",
+"left": 314,
+"top": 728,
+"height": 28
+},
+{
+"text": "UPI Ref No: 634512345678",
+"left": 207,
+"top": 809,
+"height": 32
+},
+{
+"text": "29 Dec, 09:40 AM",
+"left": 263,
+"top": 893,
+"height": 32
+}
+],
+"bill": [
+{
+"text": "ANNAPURNA BHAVAN",
+"left": 132,
+"top": 88,
+"height": 37
+},
+{
+"text": "GST Invoice 1182 27/12/2026",
+"left": 153,
+"top": 181,
+"height": 27
+},
+{
+"text": "Masala Dosa x1",
+"left": 71,
+"top": 262,
+"height": 29
+},
+{
+"text": "Filter Coffee x2",
+"left": 71,
+"top": 322,
+"height": 28
+},
+{
+"text": "Idli x1",
+"left": 70,
+"top": 381,
+"height": 29
+},
+{
+"text": "Sub Total",
+"left": 70,
+"top": 468,
+"height": 29
+},
+{
+"text": "CGST 2.5%",
+"left": 70,
+"top": 529,
+"height": 28
+},
+{
+"text": "SGST 2.5%",
+"left": 70,
+"top": 589,
+"height": 28
+},
+{
+"text": "Grand Total",
+"left": 70,
+"top": 683,
+"height": 36
+},
+{
+"text": "90.00",
+"left": 663,
+"top": 263,
+"height": 28
+},
+{
+"text": "Paid by cash. Thank you",
+"left": 207,
+"top": 785,
+"height": 35
+},
+{
+"text": "80.00",
+"left": 663,
+"top": 323,
+"height": 28
+},
+{
+"text": "50.00",
+"left": 662,
+"top": 381,
+"height": 29
+},
+{
+"text": "220.00",
+"left": 642,
+"top": 469,
+"height": 28
+},
+{
+"text": "5.50",
+"left": 684,
+"top": 529,
+"height": 27
+},
+{
+"text": "5.50",
+"left": 684,
+"top": 589,
+"height": 27
+},
+{
+"text": "231.00",
+"left": 611,
+"top": 685,
+"height": 34
+}
+]
+}

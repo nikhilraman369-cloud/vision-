@@ -306,7 +306,7 @@ public class PhonePlugin extends Plugin {
             StatusBarManager m = getContext().getSystemService(StatusBarManager.class);
             getActivity().runOnUiThread(() -> m.requestAddTileService(
                 new ComponentName(getContext(), VoiceTile.class),
-                "Say it to Kharcha",
+                "Kharcha mic",
                 Icon.createWithResource(getContext(), R.drawable.ic_mic),
                 getContext().getMainExecutor(),
                 code -> {

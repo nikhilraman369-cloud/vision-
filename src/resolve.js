@@ -25,6 +25,7 @@ export function sanitizeDraft(d, today = todayStr()) {
   }
   if (d.repeat && ["month", "week", "once"].includes(d.repeat.every)) out.repeat = { ...d.repeat };
   if (d.unsure) out.unsure = true;
+  if (d.unsure && Number(d.alt) > 0) out.alt = Number(d.alt);
   if (out.type === "due") out.dir = d.dir === "less" ? "less" : "add";
   if (out.type === "transfer" && !out.toMode) out.toMode = out.mode === "cash" ? "online" : "cash";
   return out;

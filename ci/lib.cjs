@@ -68,4 +68,18 @@ async function seed(state) {
 }
 const state = async () => (await page()).evaluate(() => JSON.parse(localStorage.getItem("kharcha.v1") || "{}"));
 const ago = (n) => { const d = new Date(Date.now() - n * 864e5); return d.toISOString().slice(0, 10); };
-Object.assign(module.exports, { ok, main, ui, tapText, onScreen, seed, state, ago });
+/** The emulator is slow: hide its own "isn't responding" boxes, and let it settle before we start. */
+async function calm() {
+  sh("settings put global hide_error_dialogs 1");
+  sh("svc power stayon true");
+  for (let i = 0; i < 15 && !/launcher/i.test(front()); i++) await wait(1000);
+  await wait(3000);
+}
+const front = () => sh("dumpsys activity activities | grep -m1 -iE 'topResumedActivity|mResumedActivity'");
+/** Wait until something is true in the app. */
+async function until(fn, ms = 15000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) { try { if (await fn()) return true; } catch {} await wait(500); }
+  return false;
+}
+Object.assign(module.exports, { calm, front, until, ok, main, ui, tapText, onScreen, seed, state, ago });

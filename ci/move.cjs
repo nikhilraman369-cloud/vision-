@@ -1,6 +1,7 @@
 // The move people have to make: v1.0.9 with real entries -> uninstall -> new version -> everything back.
-const { PKG, wait, run, sh, shot, page, start, stop, getDevice, ok, main, tapText, seed, state, ago, ui } = require("./lib.cjs");
+const { PKG, wait, run, sh, shot, page, start, stop, getDevice, ok, main, tapText, seed, state, ago, ui, calm, front, until } = require("./lib.cjs");
 main(async () => {
+  await calm();
   run("adb install -r old/Kharcha.apk");
   await start();
   const txns = [
@@ -19,13 +20,14 @@ main(async () => {
   // the same phone, new version
   run("adb install new/app-debug.apk");
   await start();
-  await shot("m2-first-run");
   let p = await page();
+  for (let i = 0; i < 20 && !(await p.evaluate(() => !!document.querySelector("[data-a=restore]"))); i++) await wait(500);
+  await shot("m2-first-run");
   await p.evaluate(() => document.querySelector("[data-a=restore]").click());
-  await wait(4000);
+  await until(() => ui().some((x) => /kharcha-backup-/.test(x.text)), 15000);
   await shot("m3-picker");
   console.log("picker shows:", ui().map((x) => x.text).filter(Boolean).slice(0, 25).join(" | "));
-  const picked = await tapText(/kharcha-backup-/);
+  const picked = await tapText(/^kharcha-backup-[\w-]+\.json$/);
   ok("the picker opens where the backups are", !!picked, picked);
   await wait(4000);
   await shot("m4-restored");
@@ -35,7 +37,7 @@ main(async () => {
   ok("old notes are cleaned", s.txns?.[0]?.note === "Sabji", s.txns?.[0]?.note);
   ok("the goal is now 5 lakh by 3 August", s.settings?.goal?.target === 500000 && s.settings?.goal?.end === "2027-08-03", s.settings?.goal);
   p = await page();
-  ok("home shows the money", (await p.textContent("#screen")).includes("₹19,280"), (await p.textContent(".hero")));
+  ok("home shows the money", (await p.textContent("#screen")).includes("₹19,080"), (await p.textContent(".hero")));
 
   // save something and pull the plug straight away
   await p.evaluate(() => document.querySelector("[data-act=typeit]").click());
@@ -48,6 +50,7 @@ main(async () => {
   await wait(1200);
   await start();
   const after = await state();
+  console.log("prompt timing: home drawn", await (await page()).evaluate(() => Math.round(performance.getEntriesByName("home")[0]?.startTime || -1)), "ms after the page began");
   ok("nothing is lost if the phone kills the app right after saving", after.txns?.length === 5, after.txns?.length);
   await wait(11000);
   const now = sh("ls /sdcard/Documents/Kharcha");

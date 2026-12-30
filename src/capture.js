@@ -9,7 +9,7 @@ const z = (n) => String(n).padStart(2, "0");
 
 function findDate(text, today) {
   const t = text.toLowerCase();
-  let m = /\b(\d{1,2})[-\s/.]?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[-\s/.,]*(\d{4}|\d{2})?\b/.exec(t);
+  let m = /\b(\d{1,2})[-\s/.]?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?:[-\s/.,]*(\d{4}|\d{2})\b(?!\s*(?::|\.\d\d|[ap]\.?m\b)))?/.exec(t);
   let y, mo, d;
   if (m) { d = +m[1]; mo = MON.indexOf(m[2]) + 1; y = m[3]; }
   else if ((m = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{1,2})(?:,?\s*(\d{4}))?\b/.exec(t))) { d = +m[2]; mo = MON.indexOf(m[1]) + 1; y = m[3]; }
@@ -117,7 +117,7 @@ function pricesIn(line) {
   const out = [];
   const rx = /(₹|rs\.?|inr|[^\w\s]|\b[a-z])?\s?(\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)(?!\d)/gi;
   let m;
-  while ((m = rx.exec(line))) out.push({ value: num(m[2]), signed: /₹|rs|inr/i.test(m[1] || ""), digits: m[2].replace(/\D/g, "").length });
+  while ((m = rx.exec(line))) out.push({ value: num(m[2]), raw: m[2], signed: /₹|rs|inr/i.test(m[1] || ""), digits: m[2].replace(/\D/g, "").length });
   return out;
 }
 
@@ -152,11 +152,17 @@ export function parsePicture(lines, ctx = {}) {
     cands.sort((a, b) => b.height / max + (b.signed ? 0.5 : 0) + (b.lone ? 0.3 : 0) - (a.height / max + (a.signed ? 0.5 : 0) + (a.lone ? 0.3 : 0)));
     let amount = words || cands[0].value;
     let sure = !!words || cands[0].signed;
-    // "₹250" is often read as "7250" or "2250": trust the version that appears elsewhere without the extra digit
+    // "₹250" is often read as "7250" or "2250". Trust the version that appears elsewhere without the extra digit;
+    // and payment apps write commas from 1,000 up, so four bare digits are three digits and a misread ₹.
+    let alt = 0;
     if (!words && !cands[0].signed) {
       const s = String(cands[0].value);
       const cut = Number(s.slice(1));
-      if (/^[27]/.test(s) && cut > 0 && cands.some((c, i) => i && c.value === cut)) { amount = cut; sure = true; }
+      const misread = /^[27]/.test(s) && cut > 0;
+      if (misread && cands.some((c, i) => i && c.value === cut)) { amount = cut; sure = true; }
+      else if (misread && /^\d{4,}(?:\.\d+)?$/.test(cands[0].raw)) { amount = cut; alt = cands[0].value; }
+      else if (misread && s.length > 1) alt = cut;
+      else if (!misread && cands.some((c, i) => i && c.value === amount)) sure = true; // printed twice, read the same twice
     }
     const isIn = /\breceived from\b|\bcredited to\b|\breceived\b/i.test(text) && !/\bpaid to\b|\bdebited from\b/i.test(text);
     let name = "";
@@ -166,7 +172,7 @@ export function parsePicture(lines, ctx = {}) {
       if (!k) continue;
       name = tidyName(stripPrice(k[1])) || tidyName(stripPrice(rows[i + 1]?.text || ""));
     }
-    return { draft: finish({ out: !isIn, amount, name, date, ctx }), sure };
+    return { draft: finish({ out: !isIn, amount, name, date, ctx }), sure, alt: sure ? 0 : alt };
   }
 
   // a shop bill: the total is the number on the line that says so
