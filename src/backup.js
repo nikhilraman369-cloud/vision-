@@ -8,7 +8,6 @@ import { App } from "@capacitor/app";
 import { getState, subscribe, todayStr, addDays, replaceState } from "./store.js";
 
 const DIR = "Kharcha";
-const LIVE = "kharcha-live.json";
 const KEEP_DAYS = 14;
 const META = "kharcha.backup";
 const STAMP = "kharcha.stamp";
@@ -21,40 +20,25 @@ const setMeta = (m) => { try { localStorage.setItem(META, JSON.stringify(m)); } 
 export const lastBackup = meta;
 
 // ---------- 1. the live copy ----------
-let writing = Promise.resolve(), soon = null;
+// Written by PhonePlugin's Disk, which answers only once the file is on disk. So when "Save" returns,
+// the entry is safe, even if the phone closes the app the very next moment.
+const disk = () => (Capacitor.isNativePlatform() ? window.KharchaDisk : null);
+
 function writeLive() {
   const at = Date.now();
   try { localStorage.setItem(STAMP, String(at)); } catch {}
-  clearTimeout(soon);
-  soon = setTimeout(() => {
-    const data = JSON.stringify({ at, state: getState() });
-    // one write at a time, in order
-    writing = writing.then(() => Filesystem.writeFile({ path: LIVE, data, directory: Directory.Data, encoding: Encoding.UTF8 })).catch(() => {});
-  }, 40);
+  try { disk()?.save(`{"at":${at},"state":${JSON.stringify(getState())}}`); } catch (e) { console.error("live copy failed", e); }
 }
 
-/**
- * Call before the first screen. If the live copy is newer than what the page kept, use it.
- * Gives up after `limit` ms, and then never touches the data, so it can't overwrite something newer.
- */
-export function recover(limit = 1500) {
-  let late = false;
-  return Promise.race([readLive(() => late), new Promise((r) => setTimeout(() => { late = true; r(false); }, limit))]);
-}
-
-async function readLive(isLate) {
-  if (!Capacitor.isNativePlatform()) return false;
+/** Call before the first screen. If the live copy is newer than what the page kept, use it. */
+export function recover() {
   try {
-    const { data } = await Filesystem.readFile({ path: LIVE, directory: Directory.Data, encoding: Encoding.UTF8 });
-    const copy = JSON.parse(data);
-    const mine = Number(localStorage.getItem(STAMP) || 0);
-    if (copy?.state && copy.at > mine && !isLate()) {
-      replaceState(copy.state);
-      try { localStorage.setItem(STAMP, String(copy.at)); } catch {}
-      return true;
-    }
-  } catch {} // no copy yet
-  return false;
+    const copy = JSON.parse(disk()?.load() || "null");
+    if (!copy?.state || !(copy.at > Number(localStorage.getItem(STAMP) || 0))) return false;
+    replaceState(copy.state);
+    localStorage.setItem(STAMP, String(copy.at));
+    return true;
+  } catch { return false; } // no copy yet
 }
 
 // ---------- 2. the daily file ----------

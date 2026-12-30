@@ -13,7 +13,7 @@ import { openSettings, openBalances, openGoal, openOnboarding } from "./ui/setti
 import { openEntry } from "./ui/entry.js";
 import { openVoice, openSharedText, openSharedPicture } from "./ui/voice.js";
 import { openDictionary } from "./ui/dictionary.js";
-import { initLock, lockNow, whenUnlocked } from "./lock.js";
+import { initLock, whenUnlocked } from "./lock.js";
 import { initBackup, recover } from "./backup.js";
 import { initNative, isNative, shareFile } from "./native.js";
 
@@ -177,29 +177,19 @@ async function open(action, data) {
   }
 }
 
-let begun = false;
-function begin() {
-  if (begun) return;
-  begun = true;
-  show("home");
-  performance.mark("home");
-  initNative({
-    onBack: () => {
-      if (closeTopSheet()) return true;
-      if (current !== "home") { show("home"); return true; }
-      return false;
-    },
-    open,
-  });
-}
-
-initLock();                            // first, so nothing shows before the fingerprint
-if (getState().onboarded) begin();     // draw straight away; the safety check below runs alongside
-recover(getState().onboarded ? 10000 : 1500).then((found) => {
-  if (found && !begun) lockNow();      // the page had lost everything, and the copy says to lock
-  begin();
-  if (!getState().onboarded) openOnboarding(refresh);
-  initBackup();                        // only now: it writes over the copy that recover() reads
+recover();    // anything saved a moment before the phone closed the app
+initLock();   // before the first screen, so nothing shows without the fingerprint
+show("home");
+performance.mark("home");
+if (!getState().onboarded) openOnboarding(refresh);
+initBackup();
+initNative({
+  onBack: () => {
+    if (closeTopSheet()) return true;
+    if (current !== "home") { show("home"); return true; }
+    return false;
+  },
+  open,
 });
 
 window.addEventListener("error", (e) => toast("Something went wrong: " + (e.message || "error"), "err"));

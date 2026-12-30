@@ -14,6 +14,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.ContactsContract;
 import android.util.Log;
+import android.webkit.JavascriptInterface;
 import android.provider.DocumentsContract;
 import android.speech.tts.TextToSpeech;
 
@@ -34,8 +35,10 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
 /**
@@ -59,6 +62,7 @@ public class PhonePlugin extends Plugin {
     // ---------- how the app was opened ----------
     @Override
     public void load() {
+        getBridge().getWebView().addJavascriptInterface(new Disk(new File(getContext().getFilesDir(), "kharcha-live.json")), "KharchaDisk");
         Intent i = getActivity().getIntent();
         // reopening from the recent-apps screen replays the old intent: ignore it
         if (i != null && (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) pendingLaunch = read(i);
@@ -112,6 +116,45 @@ public class PhonePlugin extends Plugin {
         JSObject o = pendingLaunch == null ? new JSObject() : pendingLaunch;
         pendingLaunch = null;
         call.resolve(o);
+    }
+
+    /**
+     * The safety copy of everything. Called straight from the page, which waits for the answer, so a save has
+     * reached the disk before anything else happens. Written beside the old copy and then swapped in, so a
+     * half-written file can never replace a good one.
+     */
+    static class Disk {
+        private final File file;
+
+        Disk(File file) {
+            this.file = file;
+        }
+
+        @JavascriptInterface
+        public synchronized boolean save(String text) {
+            File next = new File(file.getPath() + ".new");
+            try (FileOutputStream out = new FileOutputStream(next)) {
+                out.write(text.getBytes(StandardCharsets.UTF_8));
+            } catch (Exception e) {
+                Log.w("Kharcha", "live copy: " + e);
+                return false;
+            }
+            return next.renameTo(file);
+        }
+
+        @JavascriptInterface
+        public synchronized String load() {
+            if (!file.exists()) return "";
+            try (InputStream in = new FileInputStream(file); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                return out.toString("UTF-8");
+            } catch (Exception e) {
+                Log.w("Kharcha", "live copy: " + e);
+                return "";
+            }
+        }
     }
 
     // ---------- reading a picture ----------

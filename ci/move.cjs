@@ -40,19 +40,22 @@ main(async () => {
   p = await page();
   ok("home shows the money", (await p.textContent("#screen")).includes("₹19,080"), (await p.textContent(".hero")));
 
-  // save something and pull the plug straight away
-  await p.evaluate(() => document.querySelector("[data-act=typeit]").click());
-  await wait(900);
-  await p.evaluate(() => { const t = document.querySelector("#typed"); t.value = "purchased dosa 80 cash given 500 to Rahul for petrol"; document.querySelector("[data-act=readTyped]").click(); });
-  await wait(500);
-  await p.evaluate(() => document.querySelector("[data-act=save]").click());
-  await wait(450);
-  stop();
-  await wait(1200);
-  await start();
-  const after = await state();
+  // save something and pull the plug straight away, three times over
+  for (const [n, ms] of [[1, 450], [2, 100], [3, 0]]) {
+    p = await page();
+    await p.evaluate(() => document.querySelector("[data-act=typeit]").click());
+    await wait(900);
+    await p.evaluate(() => { const t = document.querySelector("#typed"); t.value = "purchased dosa 80 cash given 500 to Rahul for petrol"; document.querySelector("[data-act=readTyped]").click(); });
+    await wait(700);
+    const took = await p.evaluate(() => { const t0 = performance.now(); document.querySelector("[data-act=save]").click(); return Math.round(performance.now() - t0); });
+    if (ms) await wait(ms);
+    stop();
+    await wait(1200);
+    await start();
+    const after = await state();
+    ok(`nothing is lost when the phone kills the app ${ms} ms after saving (saving took ${took} ms)`, after.txns?.length === 3 + n * 2, after.txns?.length);
+  }
   console.log("prompt timing: home drawn", await (await page()).evaluate(() => Math.round(performance.getEntriesByName("home")[0]?.startTime || -1)), "ms after the page began");
-  ok("nothing is lost if the phone kills the app right after saving", after.txns?.length === 5, after.txns?.length);
   await wait(11000);
   const now = sh("ls /sdcard/Documents/Kharcha");
   ok("the new version writes its own backup next to the old one", now.split("\n").filter((x) => /json/.test(x)).length === 2, now);
