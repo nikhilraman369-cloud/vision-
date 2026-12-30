@@ -44,7 +44,7 @@ function chart() {
       <line x1="${x(r.startDate).toFixed(1)}" y1="${y(r.base).toFixed(1)}" x2="${x(r.end).toFixed(1)}" y2="${y(r.target).toFixed(1)}" class="path"/>
       ${pts.length > 1 ? `<path d="${line}L${lx.toFixed(1)} ${y(low).toFixed(1)}L${pts[0][0].toFixed(1)} ${y(low).toFixed(1)}Z" class="wash"/><path d="${line}" class="mine"/>` : ""}
       <circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="4.5" class="dot"/>
-      <g class="cross" hidden><line y1="${T}" y2="${H - B}"/><circle r="4.5"/></g></svg>`,
+      <g class="cross"><line y1="${T}" y2="${H - B}"/><circle r="4.5"/></g></svg>`,
   };
 }
 
@@ -123,12 +123,12 @@ export function openPlan() {
       const px = ((cx - b.left) / b.width) * c.W;
       let near = c.r.points[0];
       for (const p of c.r.points) if (Math.abs(c.x(p.d) - px) < Math.abs(c.x(near.d) - px)) near = p;
-      cross.removeAttribute("hidden");
+      cross.classList.add("on");
       cross.querySelector("line").setAttribute("transform", `translate(${c.x(near.d)} 0)`);
       cross.querySelector("circle").setAttribute("transform", `translate(${c.x(near.d)} ${c.y(near.v)})`);
       tip.innerHTML = `<span>${dm(near.d)}</span><b>${money(Math.round(near.v))}</b>`;
     };
-    const end = () => { cross.setAttribute("hidden", ""); tip.innerHTML = rest; };
+    const end = () => { cross.classList.remove("on"); tip.innerHTML = rest; };
     svg.addEventListener("pointerdown", (e) => { svg.setPointerCapture?.(e.pointerId); move(e.clientX); });
     svg.addEventListener("pointermove", (e) => (e.pressure > 0 || e.pointerType === "mouse") && move(e.clientX));
     svg.addEventListener("pointerup", end);

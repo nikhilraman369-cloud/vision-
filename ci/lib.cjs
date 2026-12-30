@@ -31,3 +31,41 @@ async function page() {
 const start = async (extra = "") => { sh(`am start -W -n ${PKG}/.MainActivity ${extra}`); await wait(5000); };
 const stop = () => sh(`am force-stop ${PKG}`);
 module.exports = { PKG, OUT, wait, run, sh, shot, page, start, stop, getDevice };
+
+// ---------- checks and taps ----------
+let fails = 0;
+const ok = (name, cond, extra = "") => { if (!cond) fails++; console.log(`@@ ${cond ? "ok  " : "FAIL"} ${name}${cond ? "" : " -> " + JSON.stringify(extra)}`); return !!cond; };
+const finish = () => { console.log(fails ? `@@ ${fails} FAILED` : "@@ all passed"); process.exit(fails ? 1 : 0); };
+const main = (fn) => fn().then(finish).catch(async (e) => { console.log("@@ FAIL stopped: " + String(e.stack || e).split("\n").slice(0, 5).join(" | ")); await shot("stopped"); process.exit(1); });
+
+/** Everything on screen right now, including other apps' windows. */
+function ui() {
+  sh("uiautomator dump /sdcard/ui.xml >/dev/null 2>&1");
+  const xml = sh("cat /sdcard/ui.xml");
+  return [...xml.matchAll(/<node [^>]*>/g)].map(([n]) => {
+    const g = (k) => new RegExp(` ${k}="([^"]*)"`).exec(n)?.[1] || "";
+    const b = /\[(\d+),(\d+)\]\[(\d+),(\d+)\]/.exec(g("bounds")) || [0, 0, 0, 0, 0];
+    return { text: g("text") || g("content-desc"), id: g("resource-id"), cls: g("class"), x: (+b[1] + +b[3]) >> 1, y: (+b[2] + +b[4]) >> 1 };
+  });
+}
+async function tapText(rx, ms = 12000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    const n = ui().find((x) => rx.test(x.text));
+    if (n) { sh(`input tap ${n.x} ${n.y}`); return n.text; }
+    await wait(600);
+  }
+  return null;
+}
+const onScreen = (rx) => ui().some((x) => rx.test(x.text));
+/** Put entries in the app the way the app itself stores them. */
+async function seed(state) {
+  const p = await page();
+  await p.evaluate((s) => localStorage.setItem("kharcha.v1", JSON.stringify(s)), state);
+  await wait(9000);
+  stop();
+  await start();
+}
+const state = async () => (await page()).evaluate(() => JSON.parse(localStorage.getItem("kharcha.v1") || "{}"));
+const ago = (n) => { const d = new Date(Date.now() - n * 864e5); return d.toISOString().slice(0, 10); };
+Object.assign(module.exports, { ok, main, ui, tapText, onScreen, seed, state, ago });

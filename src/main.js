@@ -2,7 +2,7 @@ import "@fontsource-variable/inter";
 import "@fontsource-variable/space-grotesk";
 import "./styles.css";
 import { getState, subscribe, todayStr } from "./store.js";
-import { icon, closeTopSheet, closeAllSheets, haptic, toast, sheetsOpen, celebrate } from "./ui/kit.js";
+import { icon, closeTopSheet, closeAllSheets, haptic, toast, sheetsOpen, celebrate, dropUndo } from "./ui/kit.js";
 import { renderHome, homeClick, markFresh } from "./ui/home.js";
 import { renderHistory, historyClick, showDay, toCsv } from "./ui/history.js";
 import { renderPeople, openPerson, editPerson, editRoommates, peopleClick, peopleState } from "./ui/people.js";
@@ -69,6 +69,7 @@ function refresh() {
     window.scrollTo({ top: y });
   });
 }
+subscribe(dropUndo);
 subscribe(refresh);
 window.addEventListener("kh:sheets-closed", () => dirty && refresh());
 window.addEventListener("kh:refresh", () => { dirty = true; refresh(); });

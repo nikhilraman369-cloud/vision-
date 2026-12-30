@@ -135,7 +135,7 @@ export function openPerson(id) {
         <button class="btn ghost grow" data-a="lent">${icon("arrowOut", 16)} I gave</button>
         <button class="btn ghost grow" data-a="borrowed">${icon("arrowIn", 16)} I took</button>
       </div>
-      <div class="row between sec-h"><h2>Statement</h2>${allCount ? `<button class="link" data-a="toggleAll">${showAll ? "Pending only" : `Show all ${allCount}`}</button>` : ""}</div>
+      <div class="row between sec-h"><h2>Statement</h2>${allCount > lines.length || showAll ? `<button class="link" data-a="toggleAll">${showAll ? "Pending only" : `Show all ${allCount}`}</button>` : ""}</div>
       ${lines.length ? `<div class="list stmt">${lines.map((l) => `
         <button class="stmt-row" data-txn="${l.t.id}">
           <span class="stmt-date">${shortDate(l.date)}</span>
@@ -177,7 +177,8 @@ export function openPerson(id) {
 export function openQr(p, amount) {
   const upi = getState().settings.upiId;
   if (!upi) return toast("Add your UPI ID in Settings first", "err");
-  const why = statement(p.id, { openOnly: true }).filter((l) => l.delta > 0).slice(-3).map((l) => l.reason.replace(/\s*\(.*\)/, "")).join(", ").slice(0, 40) || "Kharcha";
+  const reasons = statement(p.id, { openOnly: true }).filter((l) => l.delta > 0).map((l) => l.reason.replace(/\s*\(.*\)/, "").replace(/^Given · /, ""));
+  const why = [...new Set(reasons)].slice(-3).join(", ").slice(0, 40) || "Kharcha";
   const link = `upi://pay?pa=${encodeURIComponent(upi)}&pn=${encodeURIComponent(getState().settings.name || "Me")}&am=${amount.toFixed(2)}&cu=INR&tn=${encodeURIComponent(why)}`;
   const q = QR(0, "M");
   q.addData(link);

@@ -118,7 +118,7 @@ export function openEntry(opts = {}) {
         <button class="chip ${d.date === yesterday ? "on" : ""}" data-date="${yesterday}">Yesterday</button>
         <label class="chip ${d.date < yesterday ? "on" : ""}">${icon("calendar", 14)} ${d.date < yesterday ? esc(new Date(d.date + "T12:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" })) : "Pick"}<input type="date" id="datePick" max="${todayStr()}" value="${d.date}"/></label></div>`}
       ${repeatBlock()}
-      <button class="btn primary big mt sticky-save" data-act="save">${icon("check", 20)} ${opts.draft ? "Done" : "Save"}</button>`);
+      <div class="save-bar"><button class="btn primary big" data-act="save">${icon("check", 20)} ${opts.draft && !opts.title ? "Done" : "Save"}</button></div>`);
     sheet.el.scrollTop = scroll;
     const np = $("#newPerson");
     if (np) { np.focus(); np.addEventListener("keydown", (e) => e.key === "Enter" && addPerson()); }

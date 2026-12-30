@@ -25,6 +25,12 @@ export function glyph(t, size = 20) {
 
 // ---------- toast ----------
 let toastTimer;
+/** Take away an "Undo" that no longer applies. */
+export function dropUndo() {
+  const el = document.getElementById("toast");
+  if (el?.classList.contains("has-action")) el.classList.remove("show");
+}
+
 /** toast("Saved", "ok", { label: "Undo", run: fn }) */
 export function toast(msg, kind = "", action = null) {
   let el = document.getElementById("toast");
