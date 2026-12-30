@@ -8,7 +8,7 @@ import { ruleLabel, nextDate } from "../plan.js";
 import { isQuestion, answer, EXAMPLES } from "../ask.js";
 import { startSTT, sttAvailable } from "../voice.js";
 import { readPicture, speak, hush } from "../native.js";
-import { esc, icon, glyph, openSheet, toast, haptic } from "./kit.js";
+import { esc, icon, glyph, openSheet, toast, hideToast, haptic } from "./kit.js";
 import { openEntry } from "./entry.js";
 import { openDictionary } from "./dictionary.js";
 
@@ -80,6 +80,7 @@ function detailsOf(d) {
  * openVoice({ drafts, from })       review things that came from somewhere else
  */
 export function openVoice({ typing = false, drafts: given = null, from = "", unsure = false } = {}) {
+  hideToast();
   let phase = "listening";
   let heard = "";          // text of finished sessions
   let session = "";        // what this session has heard so far

@@ -99,11 +99,12 @@ export async function syncNotifications() {
     list.push({ ...SOFT, id: DAILY_ID, title: "Close the day", body: "One minute: say what's missing, check your cash, done.", schedule: { on: { hour, minute }, allowWhileIdle: true }, extra: { action: "close" } });
   }
   const now = new Date();
+  const secret = !!getState().settings.lock?.on; // locked app: no amounts on the lock screen either
   upcoming(35).slice(0, 40).forEach((u, i) => {
     const at = new Date(u.date + "T09:30:00");
     if (at <= now) return;
     const d = u.rule.draft;
-    list.push({ ...SOFT, id: DUE_ID + i, title: `${d.note || (d.type === "income" ? "Money coming" : "Bill")} · ${money(d.amount)}`, body: d.type === "income" || d.type === "got_back" ? "Expected today. Tap to mark it received." : "Due today. Tap to log it.", schedule: { at, allowWhileIdle: true }, extra: { action: "home" } });
+    list.push({ ...SOFT, id: DUE_ID + i, title: `${d.note || (d.type === "income" ? "Money coming" : "Bill")}${secret ? "" : " · " + money(d.amount)}`, body: d.type === "income" || d.type === "got_back" ? "Expected today. Tap to mark it received." : "Due today. Tap to log it.", schedule: { at, allowWhileIdle: true }, extra: { action: "home" } });
   });
   if (list.length) await LocalNotifications.schedule({ notifications: list }).catch(() => {});
 }

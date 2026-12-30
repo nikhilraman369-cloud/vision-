@@ -2,11 +2,12 @@
 import { totals, byDay, txnsOn, todayStr, addDays, spentOn, money, updateWithUndo, uid, prettyDate } from "../store.js";
 import { goal, forgotten, dueItems, upcoming, streak, isClosed } from "../plan.js";
 import { draftToTxn } from "../resolve.js";
-import { esc, icon, glyph, openSheet, toast, haptic, celebrate, countUp } from "./kit.js";
+import { esc, icon, glyph, openSheet, toast, hideToast, haptic, celebrate, countUp } from "./kit.js";
 import { openVoice, titleOf } from "./voice.js";
 import { logUsual, settleRule, txnRow } from "./home.js";
 
 export function openCloseDay() {
+  hideToast();
   // just after midnight you're still closing yesterday
   const day = new Date().getHours() < 4 && !isClosed(addDays(todayStr(), -1)) ? addDays(todayStr(), -1) : todayStr();
   let step = 0;

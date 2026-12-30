@@ -31,6 +31,9 @@ export function dropUndo() {
   if (el?.classList.contains("has-action")) el.classList.remove("show");
 }
 
+/** Clear the way for something new on screen. */
+export const hideToast = () => document.getElementById("toast")?.classList.remove("show");
+
 /** toast("Saved", "ok", { label: "Undo", run: fn }) */
 export function toast(msg, kind = "", action = null) {
   let el = document.getElementById("toast");
