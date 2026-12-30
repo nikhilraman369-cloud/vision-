@@ -29,7 +29,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p old && gh release download v1.0.9 -p Kharcha.apk -D old
-          npm install --no-save --prefix /tmp/pw playwright@1.56.1
+          npm install --no-save --prefix /tmp/pw playwright@1.56.1 sharp@0.34.4
       - name: Run on Android 15
         uses: reactivecircus/android-emulator-runner@v2
         with:
