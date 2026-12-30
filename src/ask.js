@@ -3,7 +3,7 @@ import { getState, totals, byDay, ascTxns, myShare, catInfo, CATEGORIES, stateme
 import { CATEGORY_WORDS, findPeople } from "./parser.js";
 import { goal, project, usuals } from "./plan.js";
 
-const QUESTION = /^\W*(?:hey |ok |okay |so |and |tell me |show me |please )*(?:how much|how many|how far|how am i|what|what's|whats|who|which|when|am i|do i|does|did i|where|total|my total)\b/i;
+const QUESTION = /^\W*(?:hey |ok |okay |so |and |tell me |show me |please )*(?:how much|how many|how far|how am i|what|what's|whats|who|which|when|am i|do i|does|did i|where|(?:my )?(?:biggest|highest|largest|top|total)(?!.*\d))\b/i;
 export const isQuestion = (text) => QUESTION.test(text || "");
 
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
@@ -20,7 +20,7 @@ function period(t, today) {
   if (/last month|previous month/.test(t)) return month(y, m - 1, "last month");
   for (let i = 0; i < 12; i++) if (new RegExp(`\\b(?:in|for|of|during) ${MONTHS[i]}\\b`).test(t)) return month(i > m ? y - 1 : y, i, "in " + MONTHS[i][0].toUpperCase() + MONTHS[i].slice(1));
   if (/this year|\byear\b/.test(t)) return { from: `${y}-01-01`, to: today, label: "this year" };
-  if (/all time|so far|ever|till now|until now|in total|overall/.test(t)) return { from: "0000", to: today, label: "in total" };
+  if (/all time|so far|\bever\b|till now|until now|in total|overall/.test(t)) return { from: "0000", to: today, label: "in total" };
   if (/this month|\bmonth\b/.test(t)) return month(y, m, "this month");
   return null;
 }
@@ -42,7 +42,7 @@ export function answer(text, today = todayStr()) {
     const lines = statement(p.id, { openOnly: true }).slice(-6).reverse().map((l) => [l.reason, (l.delta > 0 ? "+" : "−") + money(Math.abs(l.delta))]);
     if (!bal) return done(`You and ${p.name} are settled`, money(0), [], `You and ${p.name} are settled up`, { person: p.id });
     return bal > 0
-      ? done(`${p.name} owes you`, money(bal), lines, `${p.name} owes you ${money(bal)} rupees${lines[0] ? ", latest for " + lines[0][0].replace(/\(.*\)/, "") : ""}`, { person: p.id })
+      ? done(`${p.name} owes you`, money(bal), lines, `${p.name} owes you ${money(bal)} rupees${lines[0] ? ", latest for " + lines[0][0].replace(/\(.*\)/, "").replace(/^\s*(?:given|gave|taken|took)\s*·\s*/i, "").trim() : ""}`, { person: p.id })
       : done(`You owe ${p.name}`, money(-bal), lines, `You owe ${p.name} ${money(-bal)} rupees`, { person: p.id });
   }
   if (/\bwho owes\b|\bowes me\b|\bto receive\b|\breceivable|people owe|\bget back\b|\bgiven to people/.test(t)) {
@@ -55,7 +55,7 @@ export function answer(text, today = todayStr()) {
   }
 
   // the goal
-  if (/\bgoal\b|\btarget\b|\blakhs?\b|\bbirthday\b|\bon track\b|\bper day\b|\ba day\b|\beach day\b|how far/.test(t) && !/spen[dt]/.test(t)) {
+  if (/\bgoal\b|\btarget\b|\blakhs?\b|\bbirthday\b|\bon track\b|\bper day\b|\ba day\b|\beach day\b|how far|days? (?:are )?left|days to go|birthday/.test(t) && !/spen[dt]/.test(t)) {
     const g = goal(today), p = project({}, today);
     if (g.remaining <= 0) return done("Target reached", money(g.have), [], `You did it. You have ${money(g.have)} rupees`);
     const lines = [["You have", money(g.have)], ["Days left", String(g.daysLeft)], ["Needed every day", money(Math.ceil(g.perDay))], ["This week so far", `${money(Math.round(g.weekDone), { sign: true })} of ${money(Math.round(g.weekNeed))}`], ["At today's pace you'll have", money(Math.round(p.byEnd))]];

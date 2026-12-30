@@ -131,3 +131,9 @@ test("head counts, shares and 'no' are not extra entries", () => {
   // here 3 is a quantity, not a head count
   assert.deepEqual(p("sabji 400 split between us 3 samosa 45").map((d) => [d.note, d.amount]), [["Sabji", 400], ["Samosa", 45]]);
 });
+
+test("what counts as a question", async () => {
+  const { isQuestion } = await import("../src/ask.js");
+  for (const q of ["biggest expense this month", "total on food this month", "how many days left", "am I on track"]) assert.ok(isQuestion(q), q);
+  for (const q of ["total bill 500 dinner", "purchased top 500", "dosa 80", "given 300 to Rahul"]) assert.ok(!isQuestion(q), q);
+});
