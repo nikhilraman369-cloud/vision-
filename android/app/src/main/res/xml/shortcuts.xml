@@ -1,0 +1,11 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="say" android:enabled="true" android:icon="@drawable/sc_mic" android:shortcutShortLabel="@string/sc_say" android:shortcutLongLabel="@string/sc_say">
+        <intent android:action="app.kharcha.tracker.VOICE" android:targetPackage="app.kharcha.tracker" android:targetClass="app.kharcha.tracker.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="type" android:enabled="true" android:icon="@drawable/sc_keys" android:shortcutShortLabel="@string/sc_type" android:shortcutLongLabel="@string/sc_type">
+        <intent android:action="app.kharcha.tracker.TYPE" android:targetPackage="app.kharcha.tracker" android:targetClass="app.kharcha.tracker.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="close" android:enabled="true" android:icon="@drawable/sc_night" android:shortcutShortLabel="@string/sc_close" android:shortcutLongLabel="@string/sc_close">
+        <intent android:action="app.kharcha.tracker.CLOSE_DAY" android:targetPackage="app.kharcha.tracker" android:targetClass="app.kharcha.tracker.MainActivity" />
+    </shortcut>
+</shortcuts>

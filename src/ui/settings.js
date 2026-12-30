@@ -1,17 +1,26 @@
-import { getState, update, totals, money, todayStr, resetAll, replaceState, addDays, ensurePerson } from "../store.js";
-import { esc, icon, openSheet, toast, confirmSheet, haptic } from "./kit.js";
-import { testAi, friendlyAiError } from "../ai.js";
-import { shareFile, setReminder } from "../native.js";
+import { getState, update, updateWithUndo, undo, totals, money, compact, todayStr, resetAll, replaceState, ensurePerson, uid, daysBetween, BIRTHDAY_GOAL } from "../store.js";
+import { esc, icon, glyph, openSheet, toast, confirmSheet, askSheet, haptic } from "./kit.js";
+import { shareFile, askNotifications, syncNotifications, pickBackupText, addTile, addWidget, isNative, speak } from "../native.js";
 import { toCsv } from "./history.js";
 import { editRoommates } from "./people.js";
 import { openDictionary } from "./dictionary.js";
+import { openEntry } from "./entry.js";
+import { titleOf } from "./voice.js";
+import { ruleLabel } from "../plan.js";
+import { addRule } from "./plan.js";
 import { lockSupported, lockStatus, verify } from "../lock.js";
 import { backupNow, lastBackup, BACKUP_FOLDER } from "../backup.js";
 
-/** Reads a Kharcha backup file the user picked and replaces current data. */
-export async function restoreFromFile(file) {
-  const data = JSON.parse(await file.text());
-  if (!data || !Array.isArray(data.txns) || !data.settings) throw new Error("That's not a Kharcha backup");
+const num = (v) => Number(String(v).replace(/[,₹\s]/g, ""));
+const shortDate = (d) => new Date(d + "T12:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+
+/** Lets me choose a backup and replaces what's in the app. Returns the number of entries, or null if cancelled. */
+export async function restoreBackup() {
+  const text = await pickBackupText();
+  if (!text) return null;
+  let data;
+  try { data = JSON.parse(text); } catch { throw new Error("That file isn't a Kharcha backup"); }
+  if (!data || !Array.isArray(data.txns) || !data.settings) throw new Error("That file isn't a Kharcha backup");
   const { app, savedAt, ...clean } = data;
   replaceState({ ...clean, onboarded: true });
   return data.txns.length;
@@ -20,303 +29,288 @@ export async function restoreFromFile(file) {
 export function openBalances() {
   const T = totals();
   const s = openSheet({
-    html: `<h3 class="sheet-title">Update balances</h3>
-      <p class="muted small">Type what you actually have right now. Kharcha records the difference so everything matches.</p>
-      <label class="lbl mt">${icon("cash", 16)} Cash in hand</label>
-      <div class="money-field"><span>₹</span><input id="bc" inputmode="decimal" value="${Math.round(T.cash * 100) / 100}"/></div>
-      <label class="lbl mt">${icon("bank", 16)} Online / bank (UPI)</label>
-      <div class="money-field"><span>₹</span><input id="bo" inputmode="decimal" value="${Math.round(T.online * 100) / 100}"/></div>
-      <button class="btn primary big mt" data-a="save">${icon("check", 18)} Save balances</button>`,
+    html: `<h3 class="sheet-title">What do you have now?</h3>
+      <p class="muted small">Type the real amounts. Kharcha records the difference.</p>
+      <label class="lbl mt" for="bc">${icon("cash", 16)} Cash in hand</label>
+      <div class="money-field"><span>₹</span><input id="bc" inputmode="decimal" value="${T.cash}"/></div>
+      <label class="lbl mt" for="bo">${icon("bank", 16)} Online / bank</label>
+      <div class="money-field"><span>₹</span><input id="bo" inputmode="decimal" value="${T.online}"/></div>
+      <button class="btn primary big mt" data-a="save">${icon("check", 18)} Save</button>`,
   });
   s.el.querySelectorAll("input").forEach((i) => i.addEventListener("focus", () => i.select()));
   s.el.addEventListener("click", (e) => {
     if (e.target.closest("[data-a]")?.dataset.a !== "save") return;
-    const c = Number(s.el.querySelector("#bc").value.replace(/[,₹\s]/g, ""));
-    const o = Number(s.el.querySelector("#bo").value.replace(/[,₹\s]/g, ""));
-    if (Number.isNaN(c) || Number.isNaN(o)) return toast("Enter numbers only", "err");
+    const c = num(s.el.querySelector("#bc").value), o = num(s.el.querySelector("#bo").value);
+    if (Number.isNaN(c) || Number.isNaN(o)) return toast("Use numbers only", "err");
     const now = totals();
-    update((st) => {
-      const add = (mode, delta) => { if (Math.abs(delta) >= 0.01) st.txns.push({ id: Math.random().toString(36).slice(2), created: Date.now(), type: "adjust", mode, amount: Math.round(delta * 100) / 100, date: todayStr(), note: "Balance update" }); };
-      if (!st.txns.length && !st.settings.openingCash && !st.settings.openingOnline) { st.settings.openingCash = c; st.settings.openingOnline = o; }
-      else { add("cash", c - now.cash); add("online", o - now.online); }
+    updateWithUndo((st) => {
+      if (!st.txns.length && !st.settings.openingCash && !st.settings.openingOnline) { st.settings.openingCash = c; st.settings.openingOnline = o; return; }
+      for (const [mode, d] of [["cash", c - now.cash], ["online", o - now.online]]) {
+        if (Math.abs(d) >= 0.01) st.txns.push({ id: uid() + mode, created: Date.now(), type: "adjust", mode, amount: Math.round(d * 100) / 100, date: todayStr(), note: "Balance update" });
+      }
     });
     haptic("medium");
     s.close();
-    toast("Balances updated", "ok");
+    toast("Balances updated", "ok", { label: "Undo", run: () => undo() && toast("Undone", "ok") });
   });
 }
 
 export function openGoal() {
   const g = getState().settings.goal;
-  const s = openSheet({
-    html: `<h3 class="sheet-title">${icon("target", 20)} Earning target</h3>
-      <label class="lbl mt">Name</label><input class="field" id="gl" value="${esc(g.label)}"/>
-      <label class="lbl mt">Target amount</label><div class="money-field"><span>₹</span><input id="gt" inputmode="decimal" value="${g.target}"/></div>
-      <div class="row gap mt"><div class="grow"><label class="lbl">From</label><input class="field" type="date" id="gs" value="${g.start}"/></div><div class="grow"><label class="lbl">Deadline</label><input class="field" type="date" id="ge" value="${g.end}"/></div></div>
-      <p class="muted small mt-s">All "Income" entries between these dates count toward the target.</p>
-      <button class="btn primary big mt" data-a="save">${icon("check", 18)} Save target</button>`,
-  });
+  let kind = g.kind || "have";
+  const s = openSheet({ html: "" });
+  const val = (id, d) => s.el.querySelector(id)?.value ?? d;
+  let label = g.label, target = g.target, end = g.end;
+  const render = () => {
+    s.set(`<h3 class="sheet-title">Your goal</h3>
+      <label class="lbl" for="gt">Amount</label><div class="money-field"><span>₹</span><input id="gt" inputmode="decimal" value="${esc(target)}"/></div>
+      <label class="lbl mt" for="ge">By</label><input class="field" type="date" id="ge" min="${todayStr()}" value="${end}"/>
+      <label class="lbl mt">What counts?</label>
+      <div class="seg"><button class="${kind === "have" ? "on" : ""}" data-kind="have">Money I have</button><button class="${kind === "earn" ? "on" : ""}" data-kind="earn">Money I earn</button></div>
+      <p class="hint">${kind === "have" ? "Cash + online + what people owe you − what you owe. Spending moves you back, so it's the honest one." : "Every income from today counts. Spending doesn't matter."}</p>
+      <label class="lbl mt" for="gl">Call it</label><input class="field" id="gl" value="${esc(label)}"/>
+      <button class="btn primary big mt" data-a="save">${icon("check", 18)} Save goal</button>`);
+  };
   s.el.addEventListener("click", (e) => {
-    if (e.target.closest("[data-a]")?.dataset.a !== "save") return;
-    const target = Number(s.el.querySelector("#gt").value.replace(/[,₹\s]/g, ""));
-    const start = s.el.querySelector("#gs").value, end = s.el.querySelector("#ge").value;
-    if (!target || !start || !end || end < start) return toast("Check the amount and dates", "err");
-    update((st) => { st.settings.goal = { label: s.el.querySelector("#gl").value.trim() || "Target", target, start, end }; });
+    const b = e.target.closest("button");
+    if (!b) return;
+    label = val("#gl", label); target = val("#gt", target); end = val("#ge", end);
+    if (b.dataset.kind) { kind = b.dataset.kind; return render(); }
+    if (b.dataset.a !== "save") return;
+    const t = num(target);
+    if (!t || !end || end <= todayStr()) return toast("Check the amount and the date", "err");
+    // same goal, new wording: keep the history. A different goal starts fresh today.
+    const fresh = t !== g.target || end !== g.end || kind !== g.kind;
+    update((st) => { st.settings.goal = { label: label.trim() || `${compact(t)} by ${shortDate(end)}`, target: t, end, kind, start: fresh ? todayStr() : g.start }; });
     s.close();
-    toast("Target saved", "ok");
+    toast("Goal saved", "ok");
+  });
+  render();
+}
+
+/** Every repeating or expected item in one place. */
+function openRepeats() {
+  const list = [...getState().recurring].sort((a, b) => (a.next < b.next ? -1 : 1));
+  const sheet = openSheet({ html: `<h3 class="sheet-title">Repeating and expected</h3>
+      ${list.length ? `<div class="list">${list.map((r) => `<button class="txn" data-r="${r.id}">${glyph(r.draft)}<span class="grow min0"><span class="t1">${esc(titleOf(r.draft))}</span><span class="t2">${esc(ruleLabel(r))} · next ${shortDate(r.next)}</span></span><b class="amt">${money(r.draft.amount)}</b></button>`).join("")}</div>`
+        : `<p class="muted">Say “every month rent 9000 split between us on 5th”, or add one here.</p>`}
+      <button class="btn primary big mt" data-a="add">${icon("plus", 18)} Add one</button>` });
+  sheet.el.addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    sheet.close();
+    if (b.dataset.r) openEntry({ rule: getState().recurring.find((r) => r.id === b.dataset.r) });
+    if (b.dataset.a === "add") addRule();
   });
 }
 
 export function openSettings() {
   const sheet = openSheet({ html: "", full: true });
+  const sw = (on, a, label, off = false) => `<button class="switch ${on ? "on" : ""}" data-a="${a}" role="switch" aria-checked="${!!on}" aria-label="${label}" ${off ? "disabled" : ""}><i></i></button>`;
+  const row = (a, label, value, ic) => `<button class="set-row" data-a="${a}">${icon(ic, 18)}<span>${label}</span><b>${value}</b>${icon("chevron", 16)}</button>`;
   const render = () => {
-    const st = getState().settings;
-    const ai = st.ai;
+    const s = getState(), st = s.settings, b = lastBackup(), D = s.dictionary;
+    const top = sheet.el.scrollTop;
     sheet.set(`
-      <div class="row between"><button class="icon-btn" data-a="close">${icon("back")}</button><h3 class="sheet-title m0">Settings</h3><span style="width:40px"></span></div>
+      <div class="row between"><button class="icon-btn" data-a="close" aria-label="Back">${icon("back")}</button><h3 class="sheet-title m0">Settings</h3><span class="ghost-btn"></span></div>
 
-      <div class="set-group"><div class="set-h">${icon("book", 16)} Voice dictionary</div>
-        <p class="muted small">Instant and offline. Start each entry with a command word — “purchased dosa 80 given 300 to Rahul split 400 between us”.</p>
-        <div class="row gap mt-s">
-          <button class="btn ghost grow" data-a="dict" data-tab="commands">${icon("book", 16)} Commands</button>
-          <button class="btn ghost grow" data-a="dict" data-tab="words">My words · ${Object.keys(getState().dictionary.items).length}</button>
-        </div>
-        <button class="btn ghost mt-s" data-a="dict" data-tab="fixes">${icon("swap", 16)} Word fixes · ${getState().dictionary.fixes.length}</button>
+      <div class="set-group">
+        ${row("goal", "Goal", `${compact(st.goal.target)} by ${shortDate(st.goal.end)}`, "target")}
+        ${row("balances", "Cash and online", `${compact(totals().cash)} · ${compact(totals().online)}`, "cash")}
+        ${row("repeats", "Repeating and expected", String(s.recurring.length || "Add"), "repeat")}
+        ${row("roommates", "Roommates", s.people.filter((p) => p.roommate).map((p) => esc(p.name)).join(", ") || "Add", "people")}
+        ${row("name", "Your name", esc(st.name || "Add"), "contact")}
+        ${row("upi", "Your UPI ID", esc(st.upiId || "Add"), "qr")}
       </div>
 
-      <div class="set-group"><div class="set-h">${icon("spark", 16)} AI (optional · needs internet)</div>
-        <p class="muted small">Not needed — the dictionary handles everything. Only turn this on if you want free-form talking instead of commands.</p>
-        <div class="seg mt-s three">
-          <button class="${ai.provider === "none" ? "on" : ""}" data-prov="none">Offline</button>
-          <button class="${ai.provider === "gemini" ? "on" : ""}" data-prov="gemini">Gemini</button>
-          <button class="${ai.provider === "claude" ? "on" : ""}" data-prov="claude">Claude</button>
-        </div>
-        ${ai.provider === "gemini" ? `
-          <p class="small mt-s"><b class="lime">Best for accents:</b> Gemini listens to your actual voice recording, not just the phone's text. Free key at <span class="mono">aistudio.google.com</span> → Get API key.</p>
-          <label class="lbl mt-s">${icon("key", 14)} Gemini API key</label><input class="field mono" id="gk" type="password" value="${esc(ai.geminiKey)}" placeholder="AIza…" autocomplete="off"/>
-          <label class="lbl mt-s">Model</label><input class="field mono" id="gm" value="${esc(ai.geminiModel)}"/>
-          <div class="row between mt-s"><label class="lbl">AI listens to raw audio</label><button class="switch ${ai.audioMode !== false ? "on" : ""}" data-a="audio"><i></i></button></div>` : ""}
-        ${ai.provider === "claude" ? `
-          <p class="small mt-s">Phone transcribes, Claude understands and fixes what was misheard. Key from <span class="mono">console.anthropic.com</span>.</p>
-          <label class="lbl mt-s">${icon("key", 14)} Claude API key</label><input class="field mono" id="ck" type="password" value="${esc(ai.claudeKey)}" placeholder="sk-ant-…" autocomplete="off"/>
-          <label class="lbl mt-s">Model</label>
-          <div class="seg mt-s"><button class="${ai.claudeModel === "claude-opus-5-5" ? "on" : ""}" data-cm="claude-opus-5-5">Opus 5.5 · smartest</button><button class="${ai.claudeModel === "claude-haiku-5-5" ? "on" : ""}" data-cm="claude-haiku-5-5">Haiku 5.5 · fastest</button></div>` : ""}
-        ${ai.provider !== "none" ? `<button class="btn ghost mt-s" data-a="test">${icon("wand", 16)} Save & test key</button><p class="muted tiny mt-s">Your key stays on this phone and is sent only to ${ai.provider === "claude" ? "Anthropic" : "Google"}.</p>` : ""}
+      <h4 class="set-h">Faster ways in</h4>
+      <div class="set-group">
+        ${row("widget", "Mic and goal on your home screen", "Add", "widget")}
+        ${row("tile", "Mic in the pull-down menu", "Add", "mic")}
+        <p class="tiny muted set-note">You can also hold the Kharcha icon for “Say it”, or share a payment screenshot or bank message to Kharcha.</p>
       </div>
 
-      <div class="set-group"><div class="set-h">${icon("mic", 16)} Voice</div>
-        <label class="lbl">Accent / language</label>
-        <div class="seg mt-s three"><button class="${st.voiceLang === "en-IN" ? "on" : ""}" data-lang="en-IN">English (India)</button><button class="${st.voiceLang === "en-US" ? "on" : ""}" data-lang="en-US">US</button><button class="${st.voiceLang === "en-GB" ? "on" : ""}" data-lang="en-GB">UK</button></div>
-        <label class="lbl mt">When I don't say cash or online, assume</label>
-        <div class="seg mt-s"><button class="${st.defaultMode === "online" ? "on" : ""}" data-dm="online">${icon("bank", 16)} Online</button><button class="${st.defaultMode === "cash" ? "on" : ""}" data-dm="cash">${icon("cash", 16)} Cash</button></div>
+      <h4 class="set-h">Voice</h4>
+      <div class="set-group">
+        ${row("d-commands", "Commands", "", "book")}
+        ${row("d-macros", "My shortcuts", String(D.macros.length || "Add"), "mic")}
+        ${row("d-words", "My words", String(Object.keys(D.items).length), "other")}
+        ${row("d-fixes", "Word fixes", String(D.fixes.length || "Add"), "swap")}
+        <div class="set-line"><span>If I don't say cash or online</span></div>
+        <div class="seg"><button class="${st.defaultMode === "online" ? "on" : ""}" data-dm="online">${icon("bank", 16)} Online</button><button class="${st.defaultMode === "cash" ? "on" : ""}" data-dm="cash">${icon("cash", 16)} Cash</button></div>
+        <div class="set-line"><span>Accent</span></div>
+        <div class="seg three"><button class="${st.voiceLang === "en-IN" ? "on" : ""}" data-lang="en-IN">India</button><button class="${st.voiceLang === "en-US" ? "on" : ""}" data-lang="en-US">US</button><button class="${st.voiceLang === "en-GB" ? "on" : ""}" data-lang="en-GB">UK</button></div>
+        <div class="set-line"><span>Say answers out loud</span>${sw(st.speak !== false, "speak", "Say answers out loud")}</div>
       </div>
 
-      <div class="set-group"><div class="set-h">${icon("bell", 16)} Daily reminder</div>
-        <div class="row between"><label class="lbl">Remind me to log</label><button class="switch ${st.reminder.on ? "on" : ""}" data-a="rem"><i></i></button></div>
-        ${st.reminder.on ? `<input class="field mt-s" type="time" id="rt" value="${st.reminder.time}"/>` : ""}
+      <h4 class="set-h">Every day</h4>
+      <div class="set-group">
+        <div class="set-line"><span>Remind me to close the day</span>${sw(st.reminder.on, "rem", "Daily reminder")}</div>
+        ${st.reminder.on ? `<input class="field" type="time" id="rt" value="${st.reminder.time}" aria-label="Reminder time"/>` : ""}
       </div>
 
-      <div class="set-group"><div class="set-h">${icon("people", 16)} Money setup</div>
-        <button class="set-row" data-a="name"><span>Your name</span><b>${esc(st.name || "Add")}</b></button>
-        <button class="set-row" data-a="roommates"><span>Roommates</span><b>${getState().people.filter((p) => p.roommate).map((p) => esc(p.name)).join(", ") || "Add"}</b></button>
-        <button class="set-row" data-a="upi"><span>Your UPI ID <small class="muted">(added to WhatsApp reminders)</small></span><b>${esc(st.upiId || "Add")}</b></button>
-        <button class="set-row" data-a="balances"><span>Cash & online balance</span><b>${money(totals().cash)} · ${money(totals().online)}</b></button>
-        <button class="set-row" data-a="goal"><span>Earning target</span><b>${money(st.goal.target)} by ${new Date(st.goal.end + "T12:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</b></button>
+      <h4 class="set-h">Safety</h4>
+      <div class="set-group">
+        <div class="set-line"><span>Fingerprint lock<small>Asks again after 5 minutes away. Your phone PIN works too.</small></span>${sw(st.lock?.on, "lock", "Fingerprint lock", !lockSupported())}</div>
+        <div class="set-line"><span>Backup every day<small>${b.at ? `Last one ${new Date(b.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}` : "Not run yet"}, in ${BACKUP_FOLDER}. It stays even if you uninstall.</small></span>${sw(st.backup?.on !== false, "autobackup", "Daily backup")}</div>
+        ${row("backupNow", "Back up now", "", "refresh")}
+        ${row("restore", "Restore a backup", "", "file")}
+        ${row("share", "Send a backup somewhere", "", "share")}
+        ${row("csv", "Export for Excel", "", "copy")}
+        ${row("reset", "<span class='danger-text'>Erase everything</span>", "", "trash")}
       </div>
-
-      <div class="set-group"><div class="set-h">${icon("key", 16)} Privacy & safety</div>
-        <div class="row between"><div><label class="lbl m0">Fingerprint lock</label><p class="tiny muted">Asks again after 5 minutes away. Phone PIN works too.</p></div><button class="switch ${st.lock?.on ? "on" : ""}" data-a="lock" ${lockSupported() ? "" : "disabled"}><i></i></button></div>
-        <div class="row between mt"><div><label class="lbl m0">Automatic daily backup</label><p class="tiny muted">${(() => { const b = lastBackup(); return b.at ? `Last: ${new Date(b.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })} · ${BACKUP_FOLDER}` : `Saved to ${BACKUP_FOLDER} — survives uninstall`; })()}</p></div><button class="switch ${st.backup?.on !== false ? "on" : ""}" data-a="autobackup"><i></i></button></div>
-        <button class="btn ghost mt-s" data-a="backupNow">${icon("refresh", 16)} Back up now</button>
-      </div>
-
-      <div class="set-group"><div class="set-h">${icon("share", 16)} Your data</div>
-        <p class="muted small">Everything is stored only on this phone. To move to a new install: Restore → open ${BACKUP_FOLDER} → pick the newest file.</p>
-        <div class="row gap mt-s"><button class="btn ghost grow" data-a="backup">${icon("share", 16)} Backup</button><label class="btn ghost grow">${icon("refresh", 16)} Restore<input type="file" id="restore" accept="application/json,.json" hidden/></label></div>
-        <button class="btn ghost mt-s" data-a="csv">${icon("copy", 16)} Export CSV (Excel)</button>
-        <button class="btn ghost danger-text mt-s" data-a="reset">${icon("trash", 16)} Erase everything</button>
-      </div>
-      <p class="center tiny muted">Kharcha 1.0 · made for 5-minute days</p>
-    `);
-    sheet.el.querySelector("#restore")?.addEventListener("change", restore);
-    sheet.el.querySelector("#rt")?.addEventListener("change", async (e) => {
-      update((s) => { s.settings.reminder.time = e.target.value; });
-      await setReminder(true, e.target.value).catch((err) => toast(err.message, "err"));
-      toast("Reminder set for " + e.target.value, "ok");
+      <p class="center tiny muted">Everything stays on this phone.</p>`);
+    sheet.el.scrollTop = top;
+    sheet.el.querySelector("#rt")?.addEventListener("change", (e) => {
+      if (!e.target.value) return;
+      update((x) => { x.settings.reminder.time = e.target.value; });
+      syncNotifications();
+      toast("I'll remind you at " + e.target.value, "ok");
     });
-    for (const [id, path] of [["gk", "geminiKey"], ["gm", "geminiModel"], ["ck", "claudeKey"]]) {
-      sheet.el.querySelector("#" + id)?.addEventListener("change", (e) => update((s) => { s.settings.ai[path] = e.target.value.trim(); }));
-    }
   };
 
-  async function restore(e) {
-    const f = e.target.files?.[0];
-    if (!f) return;
-    try {
-      if (!(await confirmSheet({ title: "Restore backup?", text: "This replaces what's in the app now with the backup.", ok: "Restore", danger: false }))) return;
-      const n = await restoreFromFile(f);
-      toast(`Restored ${n} entries ✓`, "ok");
-      render();
-    } catch (err) {
-      toast(err.message || "Couldn't read file", "err");
-    }
-  }
-
+  const fail = (err) => toast(err.message || "That didn't work", "err");
   sheet.el.addEventListener("click", async (e) => {
     const b = e.target.closest("button");
     if (!b) return;
     const d = b.dataset;
-    if (d.a === "dict") return openDictionary({ tab: d.tab, onClose: render });
-    if (d.prov) { update((s) => { s.settings.ai.provider = d.prov; }); return render(); }
-    if (d.cm) { update((s) => { s.settings.ai.claudeModel = d.cm; }); return render(); }
     if (d.lang) { update((s) => { s.settings.voiceLang = d.lang; }); return render(); }
     if (d.dm) { update((s) => { s.settings.defaultMode = d.dm; }); return render(); }
+    if (d.a?.startsWith("d-")) return openDictionary({ tab: d.a.slice(2), onClose: render });
     switch (d.a) {
       case "close": return sheet.close();
-      case "audio": update((s) => { s.settings.ai.audioMode = s.settings.ai.audioMode === false; }); return render();
-      case "test": {
-        for (const [id, path] of [["gk", "geminiKey"], ["gm", "geminiModel"], ["ck", "claudeKey"]]) {
-          const el = sheet.el.querySelector("#" + id);
-          if (el) update((s) => { s.settings.ai[path] = el.value.trim(); });
-        }
-        b.disabled = true;
-        b.innerHTML = `<span class="spinner"></span> Testing…`;
-        try {
-          const n = await testAi();
-          toast(n >= 2 ? "AI connected ✓ understood a test sentence" : "Connected, but the test was odd — try again", n >= 2 ? "ok" : "err");
-        } catch (err) {
-          toast(friendlyAiError(err), "err");
-        }
+      case "goal": sheet.close(); return openGoal();
+      case "balances": sheet.close(); return openBalances();
+      case "repeats": return openRepeats();
+      case "roommates": return editRoommates(render);
+      case "name": {
+        const v = await askSheet({ title: "What should I call you?", value: getState().settings.name, placeholder: "Your name" });
+        if (v !== null) update((s) => { s.settings.name = v; });
+        return render();
+      }
+      case "upi": {
+        const v = await askSheet({ title: "Your UPI ID", text: "Goes into WhatsApp messages, and makes a QR your roommates can scan to pay the exact amount.", value: getState().settings.upiId, placeholder: "name@okaxis", mode: "email" });
+        if (v === null) return;
+        if (v && !/^[\w.\-]{2,}@[\w.\-]{2,}$/.test(v)) return toast("That doesn't look like a UPI ID", "err");
+        update((s) => { s.settings.upiId = v; });
+        return render();
+      }
+      case "widget": {
+        if (!isNative()) return toast("Works in the Android app");
+        const r = await addWidget().catch(() => ({}));
+        return r.asked ? undefined : toast("Hold an empty spot on your home screen, tap Widgets, then Kharcha");
+      }
+      case "tile": {
+        if (!isNative()) return toast("Works in the Android app");
+        const r = await addTile().catch(() => ({}));
+        return r.added ? toast("Pull down from the top to find it", "ok") : r.asked ? undefined : toast("Pull down twice from the top, tap the pencil, and drag Kharcha in");
+      }
+      case "speak": {
+        const on = getState().settings.speak === false;
+        update((s) => { s.settings.speak = on; });
+        if (on) speak("Okay, I'll say answers out loud", getState().settings.voiceLang);
         return render();
       }
       case "rem": {
         const on = !getState().settings.reminder.on;
-        try {
-          await setReminder(on, getState().settings.reminder.time);
-          update((s) => { s.settings.reminder.on = on; });
-          if (on) toast("Daily reminder on at " + getState().settings.reminder.time, "ok");
-        } catch (err) { toast(err.message, "err"); }
+        if (on && isNative() && !(await askNotifications())) return toast("Allow notifications for Kharcha in your phone's settings first", "err");
+        update((s) => { s.settings.reminder.on = on; });
+        await syncNotifications();
         return render();
       }
       case "lock": {
         const on = !getState().settings.lock?.on;
         if (on) {
-          const st2 = await lockStatus();
-          if (!st2.deviceSecure) return toast("Set a screen lock on your phone first (Settings → Security)", "err");
+          const x = await lockStatus();
+          if (!x.deviceSecure) return toast("Set a screen lock on your phone first", "err");
           if (!(await verify("Confirm to turn on the lock"))) return;
         }
         update((s) => { s.settings.lock = { on }; });
-        toast(on ? "Fingerprint lock on 🔒" : "Lock off", "ok");
+        toast(on ? "Fingerprint lock is on" : "Lock is off", "ok");
         return render();
       }
-      case "autobackup":
-        update((s) => { s.settings.backup = { on: s.settings.backup?.on === false }; });
-        return render();
-      case "backupNow": {
+      case "autobackup": update((s) => { s.settings.backup = { on: s.settings.backup?.on === false }; }); return render();
+      case "backupNow":
         try {
           const name = await backupNow();
-          toast(name ? `Backed up to ${BACKUP_FOLDER}` : "Backups run in the Android app", name ? "ok" : "");
-        } catch (err) { toast("Backup failed: " + (err.message || err), "err"); }
+          toast(name ? "Backed up" : isNative() ? "Nothing to back up yet" : "Works in the Android app", name ? "ok" : "");
+        } catch (err) { fail(err); }
         return render();
-      }
-      case "upi": {
-        const v = prompt("Your UPI ID (e.g. name@okaxis)", getState().settings.upiId || "");
-        if (v != null) update((s) => { s.settings.upiId = v.trim(); });
-        return render();
-      }
-      case "name": {
-        const v = prompt("Your name", getState().settings.name || "");
-        if (v != null) update((s) => { s.settings.name = v.trim(); });
-        return render();
-      }
-      case "roommates": return editRoommates();
-      case "balances": return openBalances();
-      case "goal": return openGoal();
-      case "backup":
-        await shareFile(`kharcha-backup-${todayStr()}.json`, JSON.stringify(getState()), "application/json");
+      case "restore":
+        if (getState().txns.length && !(await confirmSheet({ title: "Replace everything?", text: "What's in the app now is replaced by the backup you pick.", ok: "Choose backup", danger: false }))) return;
+        try {
+          const n = await restoreBackup();
+          if (n !== null) { toast(`Restored ${n} entries`, "ok"); render(); }
+        } catch (err) { fail(err); }
         return;
-      case "csv":
-        await shareFile(`kharcha-${todayStr()}.csv`, toCsv(), "text/csv");
-        return;
+      case "share": return shareFile(`kharcha-backup-${todayStr()}.json`, JSON.stringify({ app: "kharcha", savedAt: new Date().toISOString(), ...getState() }), "application/json").catch(fail);
+      case "csv": return shareFile(`kharcha-${todayStr()}.csv`, toCsv(), "text/csv").catch(fail);
       case "reset":
-        if (await confirmSheet({ title: "Erase everything?", text: "All entries, people and settings will be deleted from this phone." })) {
-          resetAll();
-          sheet.close();
-          location.reload();
-        }
-        return;
+        if (await confirmSheet({ title: "Erase everything?", text: "All entries, people and settings go from this phone. Backups in Documents/Kharcha stay.", ok: "Erase" })) { resetAll(); location.reload(); }
     }
   });
   render();
 }
 
 export function openOnboarding(done) {
-  let step = 0;
+  let step = 0, finished = false;
   const data = { name: "", cash: "", online: "", rm: ["", "", ""] };
   const sheet = openSheet({ html: "", full: true, cls: "onboard", onClose: () => finish() });
-  let finished = false;
+  const $ = (q) => sheet.el.querySelector(q);
   function finish() {
     if (finished) return;
     finished = true;
     update((s) => {
       s.onboarded = true;
       s.settings.name = data.name.trim();
-      s.settings.openingCash = Number(String(data.cash).replace(/[,₹\s]/g, "")) || 0;
-      s.settings.openingOnline = Number(String(data.online).replace(/[,₹\s]/g, "")) || 0;
+      s.settings.openingCash = num(data.cash) || 0;
+      s.settings.openingOnline = num(data.online) || 0;
       s.settings.goal.start = todayStr();
       for (const n of data.rm.map((x) => x.trim()).filter(Boolean)) ensurePerson(n).roommate = true;
     });
     done?.();
   }
+  const left = daysBetween(todayStr(), BIRTHDAY_GOAL.end);
   const steps = [
-    () => `<div class="ob-art">💸</div><h1 class="ob-title">Track money<br/><span class="grad">by just talking.</span></h1>
-      <p class="muted">Say “<b class="lime">purchased</b> dosa 80 <b class="lime">given</b> 300 to Rahul <b class="lime">split</b> 400 between us” — Kharcha logs all three instantly. No internet, no API key.</p>
-      <label class="lbl mt">What should we call you?</label><input class="field" id="on" placeholder="Your name" value="${esc(data.name)}" autocomplete="off"/>
-      <label class="btn ghost mt">${icon("refresh", 16)} Reinstalled? Restore from backup<input type="file" id="obRestore" accept="application/json,.json" hidden/></label>
-      <p class="tiny muted mt-s">Pick the newest file in ${BACKUP_FOLDER}.</p>`,
-    () => `<div class="ob-art">🏦</div><h1 class="ob-title">What do you have<br/><span class="grad">right now?</span></h1>
-      <p class="muted">Rough numbers are fine — you can fix them anytime.</p>
-      <label class="lbl mt">${icon("cash", 16)} Cash in hand</label><div class="money-field"><span>₹</span><input id="oc" inputmode="decimal" placeholder="0" value="${esc(data.cash)}"/></div>
-      <label class="lbl mt">${icon("bank", 16)} Online / bank (UPI)</label><div class="money-field"><span>₹</span><input id="oo" inputmode="decimal" placeholder="0" value="${esc(data.online)}"/></div>`,
-    () => `<div class="ob-art">🏠</div><h1 class="ob-title">Who are your<br/><span class="grad">roommates?</span></h1>
-      <p class="muted">Then “rent 24000 split with roommates” just works. Skip if you want.</p>
-      ${data.rm.map((n, i) => `<input class="field mt-s" data-rm="${i}" placeholder="Roommate ${i + 1}" value="${esc(n)}" autocomplete="off"/>`).join("")}`,
-    () => `<div class="ob-art">🎯</div><h1 class="ob-title">Target:<br/><span class="grad">₹1,00,000 by 3 Aug.</span></h1>
-      <p class="muted">Every income you log counts toward it. You'll see exactly how much you need per day to make it — ${money(Math.ceil(100000 / Math.max(1, Math.round((new Date("2027-08-03T12:00:00") - new Date(todayStr() + "T12:00:00")) / 86400000) + 1)))}/day from today.</p>
-      <div class="card mt"><b>📖 Your command dictionary</b><p class="small muted">Tap the book icon on Home to see every command word. If the phone mis-hears a name, add a Word fix there once.</p></div>`,
+    () => `<h1 class="ob-title">Say your day.<br/><span class="lime">Kharcha does the rest.</span></h1>
+      <p class="muted">“<b class="lime">purchased</b> dosa 80 <b class="lime">given</b> 300 to Rahul <b class="lime">split</b> 400 sabji between us”. Three entries, saved. No internet needed.</p>
+      <button class="card nudge mt" data-a="restore">${icon("file", 22)}<span class="grow"><b>I had Kharcha before</b><small>Bring everything back. Pick the newest file in ${BACKUP_FOLDER}.</small></span>${icon("chevron", 18)}</button>
+      <label class="lbl mt" for="on">New here? What should I call you?</label><input class="field" id="on" placeholder="Your name" value="${esc(data.name)}" autocomplete="off" autocapitalize="words"/>`,
+    () => `<h1 class="ob-title">What do you have right now?</h1>
+      <p class="muted">Rough is fine. You can fix it any time.</p>
+      <label class="lbl mt" for="oc">${icon("cash", 16)} Cash in hand</label><div class="money-field"><span>₹</span><input id="oc" inputmode="decimal" placeholder="0" value="${esc(data.cash)}"/></div>
+      <label class="lbl mt" for="oo">${icon("bank", 16)} Online / bank</label><div class="money-field"><span>₹</span><input id="oo" inputmode="decimal" placeholder="0" value="${esc(data.online)}"/></div>
+      ${left > 0 ? `<p class="hint mt">The goal is ${money(BIRTHDAY_GOAL.target)} by 3 August. That's ${left} days away.</p>` : ""}`,
+    () => `<h1 class="ob-title">Who do you live with?</h1>
+      <p class="muted">Then “rent 9000 split between us” just works.</p>
+      ${data.rm.map((n, i) => `<input class="field mt-s" data-rm="${i}" placeholder="Roommate ${i + 1}" value="${esc(n)}" autocomplete="off" autocapitalize="words"/>`).join("")}`,
   ];
-  function collect() {
-    const v = (id) => sheet.el.querySelector(id)?.value;
-    if (step === 0) data.name = v("#on") ?? data.name;
-    if (step === 1) { data.cash = v("#oc") ?? data.cash; data.online = v("#oo") ?? data.online; }
+  const collect = () => {
+    if (step === 0) data.name = $("#on")?.value ?? data.name;
+    if (step === 1) { data.cash = $("#oc")?.value ?? data.cash; data.online = $("#oo")?.value ?? data.online; }
     if (step === 2) sheet.el.querySelectorAll("[data-rm]").forEach((el) => (data.rm[Number(el.dataset.rm)] = el.value));
-  }
-  function render() {
-    sheet.set(`<div class="ob-dots">${steps.map((_, i) => `<i class="${i === step ? "on" : ""}"></i>`).join("")}</div>
-      <div class="ob-body pop">${steps[step]()}</div>
-      <div class="ob-actions">${step < steps.length - 1 ? `<button class="btn ghost" data-a="skip">Skip</button>` : "<span></span>"}<button class="btn primary big grow" data-a="next">${step === steps.length - 1 ? "Let's go " + icon("check", 18) : "Next " + icon("chevron", 18)}</button></div>`);
-    sheet.el.querySelector("#obRestore")?.addEventListener("change", async (e) => {
-      const f = e.target.files?.[0];
-      if (!f) return;
-      try {
-        const n = await restoreFromFile(f);
-        finished = true; // keep the restored data as is
-        sheet.close();
-        done?.();
-        toast(`Welcome back — restored ${n} entries ✓`, "ok");
-      } catch (err) {
-        toast(err.message || "Couldn't read that file", "err");
-      }
-    });
-  }
-  sheet.el.addEventListener("click", (e) => {
+  };
+  const render = () => sheet.set(`<div class="ob-dots">${steps.map((_, i) => `<i class="${i === step ? "on" : ""}"></i>`).join("")}</div><div class="ob-body">${steps[step]()}</div>
+    <div class="ob-actions">${step ? `<button class="btn ghost" data-a="prev">Back</button>` : ""}<button class="btn primary big grow" data-a="next">${step === steps.length - 1 ? `Start ${icon("check", 18)}` : `Next ${icon("chevron", 18)}`}</button></div>`);
+  sheet.el.addEventListener("click", async (e) => {
     const a = e.target.closest("[data-a]")?.dataset.a;
     if (!a) return;
+    if (a === "restore") {
+      try {
+        const n = await restoreBackup();
+        if (n === null) return;
+        finished = true; // keep the restored data exactly as it is
+        sheet.close();
+        done?.();
+        toast(`Welcome back. ${n} entries restored.`, "ok");
+      } catch (err) { toast(err.message || "Couldn't read that file", "err"); }
+      return;
+    }
     collect();
-    if (step === steps.length - 1) { finish(); sheet.close(); return; }
+    if (a === "prev") { step--; return render(); }
+    if (step === steps.length - 1) { finish(); return sheet.close(); }
     step++;
     render();
   });
   render();
-  return { addDays };
 }

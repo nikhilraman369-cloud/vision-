@@ -92,7 +92,7 @@ public class VoiceInputPlugin extends Plugin {
         active = false;
         main.post(() -> {
             if (recognizer == null) {
-                resolveStop(call, lastPartial);
+                resolveStop(call, lastPartial, false);
                 return;
             }
             pendingStop = call;
@@ -104,10 +104,10 @@ public class VoiceInputPlugin extends Plugin {
             main.postDelayed(() -> {
                 if (pendingStop == call) {
                     pendingStop = null;
-                    resolveStop(call, lastPartial);
+                    resolveStop(call, lastPartial, false);
                     destroyRecognizer();
                 }
-            }, 1600);
+            }, lastPartial.isEmpty() ? 700 : 1600);
         });
     }
 
@@ -120,9 +120,11 @@ public class VoiceInputPlugin extends Plugin {
         });
     }
 
-    private void resolveStop(PluginCall call, String text) {
+    /** delivered = this text already went out as a "final" event */
+    private void resolveStop(PluginCall call, String text, boolean delivered) {
         JSObject r = new JSObject();
         r.put("text", text == null ? "" : text);
+        r.put("delivered", delivered);
         call.resolve(r);
     }
 
@@ -133,7 +135,8 @@ public class VoiceInputPlugin extends Plugin {
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, lang);
         i.putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", new String[] { lang });
         i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
-        i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+        // several guesses: the app keeps the one that makes sense as money entries
+        i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5);
         i.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getContext().getPackageName());
         // Ask for long pauses before the recognizer decides we're done talking.
         i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3500L);
@@ -189,6 +192,13 @@ public class VoiceInputPlugin extends Plugin {
         return list != null && !list.isEmpty() && list.get(0) != null ? list.get(0) : "";
     }
 
+    private static JSArray allResults(Bundle b) {
+        JSArray out = new JSArray();
+        ArrayList<String> list = b == null ? null : b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+        if (list != null) for (String s : list) if (s != null && !s.isEmpty()) out.put(s);
+        return out;
+    }
+
     private final RecognitionListener listener = new RecognitionListener() {
         @Override
         public void onReadyForSpeech(Bundle params) {}
@@ -218,7 +228,7 @@ public class VoiceInputPlugin extends Plugin {
             if (pendingStop != null) {
                 PluginCall c = pendingStop;
                 pendingStop = null;
-                resolveStop(c, lastPartial);
+                resolveStop(c, lastPartial, false);
                 destroyRecognizer();
                 return;
             }
@@ -277,12 +287,13 @@ public class VoiceInputPlugin extends Plugin {
             if (!text.isEmpty()) {
                 JSObject f = new JSObject();
                 f.put("text", text);
+                f.put("guesses", allResults(results));
                 notifyListeners("final", f);
             }
             if (pendingStop != null) {
                 PluginCall c = pendingStop;
                 pendingStop = null;
-                resolveStop(c, text);
+                resolveStop(c, text, !text.isEmpty());
                 destroyRecognizer();
                 return;
             }

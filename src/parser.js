@@ -295,7 +295,8 @@ export function buildNote(seg, personNames) {
   s = s.replace(/\b(split|splitting|shared|divided|equally|between|among|amongst|roommates|roommate|flatmates|everyone|all of us|with all|each|ways|me|us|it|them)\b/g, " ");
   s = s.replace(/\b(yesterday|today|day before|last night|this morning|on (sunday|monday|tuesday|wednesday|thursday|friday|saturday))\b/g, " ");
   s = s.replace(/\b(google pay|phone pe|net banking|debit card|credit card|in hand)\b/g, " ");
-  const words = s.split(/[\s,]+/).filter((w) => w && (w === "and" || !STOP.has(w)));
+  s = s.replace(/\b(litres?|liters?|kgs?|grams?|plates?|pieces?|pcs|packets?)\b/g, " ");
+  const words = s.split(/[\s,]+/).map((w) => w.replace(/^[.\-'"]+|[.\-'"]+$/g, "")).filter((w) => w && (w === "and" || !STOP.has(w)));
   let note = words.join(" ").replace(/\band( and)+\b/g, "and").replace(/^(and )+|( and)+$/g, "").replace(/^and$/, "").trim();
   if (note.length > 48) note = note.slice(0, 48).replace(/\s\S*$/, "");
   return note ? note.charAt(0).toUpperCase() + note.slice(1) : "";

@@ -1,23 +1,24 @@
 import "@fontsource-variable/inter";
 import "@fontsource-variable/space-grotesk";
 import "./styles.css";
-import { getState, subscribe } from "./store.js";
-import { icon, closeTopSheet, haptic, toast, sheetsOpen, celebrate } from "./ui/kit.js";
-import { renderHome, markFresh } from "./ui/home.js";
-import { renderHistory, historyClick, toCsv } from "./ui/history.js";
+import { getState, subscribe, todayStr } from "./store.js";
+import { icon, closeTopSheet, closeAllSheets, haptic, toast, sheetsOpen, celebrate } from "./ui/kit.js";
+import { renderHome, homeClick, markFresh } from "./ui/home.js";
+import { renderHistory, historyClick, showDay, toCsv } from "./ui/history.js";
 import { renderPeople, openPerson, editPerson, editRoommates, peopleClick, peopleState } from "./ui/people.js";
-import { openSimulator } from "./ui/simulator.js";
-import { initLock } from "./lock.js";
-import { initBackup } from "./backup.js";
 import { renderStats, statsClick } from "./ui/stats.js";
+import { openPlan } from "./ui/plan.js";
+import { openCloseDay } from "./ui/close-day.js";
 import { openSettings, openBalances, openGoal, openOnboarding } from "./ui/settings.js";
 import { openEntry } from "./ui/entry.js";
-import { openVoice } from "./ui/voice.js";
+import { openVoice, openSharedText, openSharedPicture } from "./ui/voice.js";
 import { openDictionary } from "./ui/dictionary.js";
-import { initNative, shareFile } from "./native.js";
-import { todayStr } from "./store.js";
+import { initLock, whenUnlocked } from "./lock.js";
+import { initBackup, recover } from "./backup.js";
+import { initNative, isNative, shareFile } from "./native.js";
 
 const SCREENS = { home: renderHome, history: renderHistory, people: renderPeople, stats: renderStats };
+const ORDER = ["home", "history", "people", "stats"];
 let current = "home";
 
 const app = document.getElementById("app");
@@ -27,33 +28,35 @@ app.innerHTML = `
   <nav class="tabbar">
     <button data-tab="home" class="on">${icon("home")}<span>Home</span></button>
     <button data-tab="history">${icon("history")}<span>History</span></button>
-    <button class="mic-fab" data-act="voice" aria-label="Log by voice"><span class="ring"></span>${icon("mic", 28)}</button>
+    <button class="mic-fab" data-act="voice" aria-label="Say it">${icon("mic", 28)}</button>
     <button data-tab="people">${icon("people")}<span>People</span></button>
     <button data-tab="stats">${icon("chart")}<span>Insights</span></button>
   </nav>`;
 const screen = document.getElementById("screen");
+const tabs = [...document.querySelectorAll(".tabbar [data-tab]")];
+const fab = document.querySelector(".mic-fab");
 
-const ORDER = ["home", "history", "people", "stats"];
-// drop the slide-in animation once done, so fixed buttons and taps behave normally afterwards
+// ---------- screens ----------
+// drop the slide-in once it's done, so fixed buttons and taps behave normally afterwards
 screen.addEventListener("animationend", (e) => { if (e.target === screen) screen.classList.remove("enter", "fwd", "back"); });
 
-function show(name, { scroll = true } = {}) {
-  if (name === current && screen.childElementCount) return;
+function show(name) {
+  if (name === current && screen.childElementCount) { window.scrollTo({ top: 0, behavior: "smooth" }); return; }
   const dir = ORDER.indexOf(name) >= ORDER.indexOf(current) ? "fwd" : "back";
   if (current === "people" && name !== "people") { peopleState.selecting = false; peopleState.picked.clear(); }
   current = name;
-  document.querySelectorAll(".tabbar [data-tab]").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
+  tabs.forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
   SCREENS[name](screen);
   screen.classList.remove("enter", "fwd", "back");
   void screen.offsetWidth;
   screen.classList.add("enter", dir);
-  if (scroll) window.scrollTo({ top: 0 });
+  window.scrollTo({ top: 0 });
   dirty = false;
 }
+const goToDay = (d) => { showDay(d); show("history"); };
 
-// Redraw at most once per frame, and never under an open sheet (keeps sheet animations buttery).
-let dirty = false;
-let queued = false;
+// Redraw at most once per frame, and never under an open sheet.
+let dirty = false, queued = false;
 function refresh() {
   if (sheetsOpen()) { dirty = true; return; }
   if (queued) return;
@@ -69,18 +72,26 @@ function refresh() {
 subscribe(refresh);
 window.addEventListener("kh:sheets-closed", () => dirty && refresh());
 window.addEventListener("kh:refresh", () => { dirty = true; refresh(); });
+window.addEventListener("kh:save-failed", () => toast("Your phone's storage is full. Free some space so Kharcha can save.", "err"));
 
-// "Just added" moment: fresh rows glow in, a burst pops from the mic, numbers roll.
+// "Just added": fresh rows glow in and a small burst pops from the mic.
 window.addEventListener("kh:saved", (e) => {
   const ids = e.detail.ids || [];
   markFresh(ids);
   const types = ids.map((id) => getState().txns.find((t) => t.id === id)?.type);
   const kind = types.includes("income") || types.includes("got_back") ? "income" : "expense";
-  const fire = () => { celebrate(document.querySelector(".mic-fab"), kind, 10 + Math.min(10, ids.length * 2)); };
+  const fire = () => celebrate(fab, kind, 10 + Math.min(10, ids.length * 2));
   if (sheetsOpen()) window.addEventListener("kh:sheets-closed", () => setTimeout(fire, 60), { once: true });
   else requestAnimationFrame(fire);
 });
 
+// A new day started while the app was in the background: show today, not yesterday.
+let shownDay = todayStr();
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && shownDay !== todayStr()) { shownDay = todayStr(); dirty = true; refresh(); }
+});
+
+// ---------- taps ----------
 // Swipe left/right between tabs
 let sx = 0, sy = 0, st = 0;
 screen.addEventListener("touchstart", (e) => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; st = e.timeStamp; }, { passive: true });
@@ -92,15 +103,36 @@ screen.addEventListener("touchend", (e) => {
   if (i >= 0 && i < ORDER.length) { haptic(); show(ORDER[i]); }
 }, { passive: true });
 
+// The mic: tap to speak, hold to type
+let hold = null, held = false;
+fab.addEventListener("pointerdown", () => { held = false; hold = setTimeout(() => { held = true; haptic("medium"); openVoice({ typing: true }); }, 480); });
+for (const ev of ["pointerup", "pointerleave", "pointercancel"]) fab.addEventListener(ev, () => clearTimeout(hold));
+fab.addEventListener("contextmenu", (e) => e.preventDefault());
 document.querySelector(".tabbar").addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b) return;
-  haptic();
-  if (b.dataset.tab) show(b.dataset.tab);
-  if (b.dataset.act === "voice") openVoice();
+  if (b.dataset.tab) { haptic(); return show(b.dataset.tab); }
+  if (!held) openVoice();
 });
 
-screen.addEventListener("click", async (e) => {
+/** Choose a picture of a bill or a payment screenshot from the phone. */
+function pickPicture() {
+  if (!isNative()) return toast("Reading pictures works in the Android app");
+  const i = document.createElement("input");
+  i.type = "file";
+  i.accept = "image/*";
+  i.onchange = () => {
+    const f = i.files[0];
+    if (!f) return;
+    const r = new FileReader();
+    r.onload = () => openSharedPicture({ base64: String(r.result).split(",")[1] });
+    r.readAsDataURL(f);
+  };
+  i.click();
+}
+
+screen.addEventListener("click", (e) => {
+  if (current === "home" && homeClick(e, screen, goToDay)) return;
   if (current === "history" && historyClick(e, screen)) return;
   if (current === "stats" && statsClick(e, screen)) return;
   if (current === "people" && peopleClick(e, screen)) return;
@@ -113,37 +145,51 @@ screen.addEventListener("click", async (e) => {
   if (d.person) return openPerson(d.person);
   if (d.add) return openEntry({ type: d.add });
   switch (d.act) {
-    case "voice": return openVoice();
-    case "typeit": return openVoice({ startTyping: true });
+    case "voice": case "ask": return openVoice();
+    case "typeit": return openVoice({ typing: true });
+    case "picture": return pickPicture();
     case "dictionary": return openDictionary();
     case "balances": return openBalances();
     case "goal": return openGoal();
-    case "simulate": return openSimulator();
+    case "plan": return openPlan();
+    case "close": return openCloseDay();
     case "addPerson": return editPerson(null);
     case "roommates": return editRoommates();
-    case "splitNew": return openEntry({ type: "expense" }) && setTimeout(() => document.querySelector('.entry-sheet [data-act="toggleSplit"]')?.click(), 60);
-    case "exportCsv": return shareFile(`kharcha-${todayStr()}.csv`, toCsv(), "text/csv");
+    case "splitNew": return openEntry({ type: "expense", split: true });
+    case "exportCsv": return shareFile(`kharcha-${todayStr()}.csv`, toCsv(), "text/csv").catch(() => {});
   }
 });
 
-initNative({
-  onBack: () => {
-    if (closeTopSheet()) return true;
-    if (current !== "home") { show("home"); return true; }
-    return false;
-  },
-  onOpenVoice: () => openVoice(),
+// ---------- start ----------
+/** How the app was opened: widget, tile, icon shortcut, share, or a notification. */
+async function open(action, data) {
+  await whenUnlocked();
+  if (!getState().onboarded) return;
+  closeAllSheets();
+  switch (action) {
+    case "voice": return openVoice();
+    case "type": return openVoice({ typing: true });
+    case "close": return openCloseDay();
+    case "text": return openSharedText(data.text || "");
+    case "picture": return openSharedPicture({ uri: data.uri });
+    default: return show("home");
+  }
+}
+
+recover().then(() => {
+  show("home");
+  if (!getState().onboarded) openOnboarding(refresh);
+  initBackup();
+  initLock();
+  initNative({
+    onBack: () => {
+      if (closeTopSheet()) return true;
+      if (current !== "home") { show("home"); return true; }
+      return false;
+    },
+    open,
+  });
 });
 
-show("home");
-if (!getState().onboarded) openOnboarding(() => { dirty = true; refresh(); });
-initLock();
-initBackup();
-
-// long-press mic = type instead
-let pressT;
-const fab = document.querySelector(".mic-fab");
-fab.addEventListener("touchstart", () => { pressT = setTimeout(() => { pressT = null; haptic("medium"); openVoice({ startTyping: true }); }, 550); }, { passive: true });
-fab.addEventListener("touchend", (e) => { if (pressT) clearTimeout(pressT); else e.preventDefault(); });
-
-window.addEventListener("error", (e) => toast("Oops: " + (e.message || "error"), "err"));
+window.addEventListener("error", (e) => toast("Something went wrong: " + (e.message || "error"), "err"));
+window.addEventListener("unhandledrejection", (e) => console.error(e.reason));

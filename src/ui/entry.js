@@ -1,25 +1,20 @@
-// Manual add / edit sheet with a custom keypad.
-import { getState, update, CATEGORIES, INCOME_CATEGORIES, TYPES, personById, roommates, todayStr, addDays, money, uid , learnItems } from "../store.js";
+// Add or edit one entry, with a big keypad.
+import { getState, updateWithUndo, undo, CATEGORIES, INCOME_CATEGORIES, TYPES, personById, roommates, todayStr, addDays, money, uid, learnInto } from "../store.js";
 import { draftToTxn, sanitizeDraft, announceSaved } from "../resolve.js";
-import { esc, icon, openSheet, toast, haptic, confirmSheet } from "./kit.js";
+import { makeRule, ruleLabel } from "../plan.js";
+import { esc, icon, openSheet, toast, haptic } from "./kit.js";
 
 const TYPE_ORDER = ["expense", "income", "lent", "borrowed", "got_back", "paid_back", "due", "transfer"];
+const TYPE_NAME = { lent: "Gave", borrowed: "Took", got_back: "Got back", paid_back: "Paid back" };
 const PERSON_TYPES = ["lent", "borrowed", "got_back", "paid_back", "due"];
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const undoAction = () => ({ label: "Undo", run: () => undo() && toast("Undone", "ok") });
 
 export function txnToDraft(t) {
   const name = (id) => (id && id !== "me" ? personById(id)?.name || null : null);
   const d = {
-    type: t.type === "adjust" ? "set_balance" : t.type,
-    amount: t.amount,
-    mode: t.mode,
-    toMode: t.toMode,
-    dir: t.dir,
-    category: t.category || "other",
-    note: t.note || "",
-    person: name(t.personId),
-    paidBy: name(t.paidBy),
-    split: null,
-    date: t.date,
+    type: t.type, amount: t.amount, mode: t.mode || getState().settings.defaultMode, toMode: t.toMode, dir: t.dir,
+    category: t.category || "other", note: t.note || "", person: name(t.personId), paidBy: name(t.paidBy), split: null, date: t.date,
   };
   if (t.shares && t.shares.length > 1) {
     const others = t.shares.filter((s) => s.personId !== "me" && s.personId !== t.paidBy).map((s) => name(s.personId)).filter(Boolean);
@@ -30,203 +25,252 @@ export function txnToDraft(t) {
 }
 
 /**
- * openEntry({ txn })          – edit a saved transaction
- * openEntry({ draft, onDone }) – edit a voice draft, returns via onDone(draft|null)
- * openEntry({ type })          – new manual entry
+ * openEntry({ txn })            edit something saved
+ * openEntry({ draft, onDone })  edit something from the voice list; returns via onDone(draft|null)
+ * openEntry({ rule })           edit a repeating item
+ * openEntry({ type, person, split }) new entry
  */
 export function openEntry(opts = {}) {
-  const s = getState();
-  const editingTxn = opts.txn || null;
-  let d = editingTxn
-    ? txnToDraft(editingTxn)
-    : opts.draft
-      ? JSON.parse(JSON.stringify(opts.draft))
-      : { type: opts.type || "expense", amount: 0, mode: s.settings.defaultMode, category: opts.type === "income" ? "freelance" : "food", note: "", person: opts.person || null, paidBy: null, split: null, date: todayStr() };
-  if (d.type === "set_balance") d.type = "expense";
-  let amountStr = d.amount ? String(d.amount) : "";
-  let newPersonFor = null;
+  const settings = getState().settings;
+  const saved = opts.txn || null;
+  if (saved?.type === "adjust") return openAdjust(saved);
+
+  let d = saved ? txnToDraft(saved)
+    : opts.rule ? { ...JSON.parse(JSON.stringify(opts.rule.draft)), repeat: { every: opts.rule.every, day: opts.rule.day, date: opts.rule.next } }
+    : opts.draft ? JSON.parse(JSON.stringify(opts.draft))
+    : { type: opts.type || "expense", amount: 0, mode: settings.defaultMode, category: opts.type === "income" ? "freelance" : "food", note: opts.note || "", person: opts.person || null, paidBy: null, split: opts.split ? { with: "roommates", includeMe: true } : null, date: todayStr() };
+  const isBalance = d.type === "set_balance";
+  let amount = d.amount ? String(d.amount) : "";
+  let typed = false; // first key press replaces an amount that was already there
+  let naming = null;
 
   const sheet = openSheet({ html: "", cls: "entry-sheet", onClose: () => opts.onDone?.(null) });
-  let finished = false;
+  const $ = (q) => sheet.el.querySelector(q);
+
+  const sortedPeople = () => [...getState().people].sort((a, b) => (b.roommate ? 1 : 0) - (a.roommate ? 1 : 0));
+  const same = (a, b) => (a || "").toLowerCase() === (b || "").toLowerCase();
 
   function peopleChips(field, allowMe = false) {
     const cur = d[field];
-    const list = [...getState().people].sort((a, b) => (b.roommate ? 1 : 0) - (a.roommate ? 1 : 0));
-    let h = `<div class="chips wrap">`;
-    if (allowMe) h += `<button class="chip ${!cur ? "on" : ""}" data-pick="${field}" data-name="">Me</button>`;
-    for (const p of list) h += `<button class="chip ${cur && cur.toLowerCase() === p.name.toLowerCase() ? "on" : ""}" data-pick="${field}" data-name="${esc(p.name)}"><i class="dot" style="background:${p.color}"></i>${esc(p.name)}</button>`;
-    if (cur && !list.some((p) => p.name.toLowerCase() === cur.toLowerCase())) h += `<button class="chip on" data-pick="${field}" data-name="${esc(cur)}">${esc(cur)} <small>new</small></button>`;
-    h += newPersonFor === field
-      ? `<span class="chip input"><input id="newPerson" placeholder="Name" autocomplete="off" /><button data-act="addPerson">${icon("check", 16)}</button></span>`
-      : `<button class="chip ghost" data-act="newPerson" data-field="${field}">${icon("plus", 14)} New</button>`;
-    return h + `</div>`;
+    const list = sortedPeople();
+    return `<div class="chips wrap">
+      ${allowMe ? `<button class="chip ${!cur ? "on" : ""}" data-pick="${field}" data-name="">Me</button>` : ""}
+      ${list.map((p) => `<button class="chip ${same(cur, p.name) ? "on" : ""}" data-pick="${field}" data-name="${esc(p.name)}"><i class="dot" style="background:${p.color}"></i>${esc(p.name)}</button>`).join("")}
+      ${cur && !list.some((p) => same(p.name, cur)) ? `<button class="chip on" data-pick="${field}" data-name="${esc(cur)}">${esc(cur)} <small>new</small></button>` : ""}
+      ${naming === field ? `<span class="chip input"><input id="newPerson" placeholder="Name" autocomplete="off" autocapitalize="words"/><button data-act="addPerson" aria-label="Add">${icon("check", 16)}</button></span>`
+        : `<button class="chip ghost" data-act="newPerson" data-field="${field}">${icon("plus", 14)} New</button>`}</div>`;
   }
 
+  const splitWith = () => (d.split.with === "roommates" ? roommates().map((p) => p.name) : d.split.with);
+
   function splitBlock() {
-    const on = !!d.split;
-    let h = `<div class="row between mt"><label class="lbl">${icon("split", 16)} Split this</label><button class="switch ${on ? "on" : ""}" data-act="toggleSplit" aria-label="Split"><i></i></button></div>`;
-    if (!on) return h;
-    const names = d.split.with === "roommates" ? roommates().map((p) => p.name) : d.split.with;
-    const everyone = [...getState().people].sort((a, b) => (b.roommate ? 1 : 0) - (a.roommate ? 1 : 0));
-    h += `<div class="chips wrap mt-s"><button class="chip ${d.split.includeMe ? "on" : ""}" data-act="splitMe">Me</button>`;
-    for (const p of everyone) {
-      const sel = names.some((n) => n.toLowerCase() === p.name.toLowerCase());
-      h += `<button class="chip ${sel ? "on" : ""}" data-split="${esc(p.name)}"><i class="dot" style="background:${p.color}"></i>${esc(p.name)}</button>`;
-    }
-    h += `</div>`;
-    const n = names.length + (d.split.includeMe ? 1 : 0) + (d.paidBy && !names.some((x) => x.toLowerCase() === d.paidBy.toLowerCase()) ? 1 : 0);
-    const amt = Number(amountStr) || 0;
-    if (n > 1 && amt) h += `<p class="hint">${money(amt / n)} each · ${n} people</p>`;
-    return h;
+    let h = `<div class="row between mt"><label class="lbl m0">${icon("split", 16)} Split this</label><button class="switch ${d.split ? "on" : ""}" data-act="toggleSplit" aria-label="Split this" aria-pressed="${!!d.split}"><i></i></button></div>`;
+    if (!d.split) return h;
+    const names = splitWith();
+    h += `<div class="chips wrap mt-s"><button class="chip ${d.split.includeMe ? "on" : ""}" data-act="splitMe">Me</button>
+      ${sortedPeople().map((p) => `<button class="chip ${names.some((n) => same(n, p.name)) ? "on" : ""}" data-split="${esc(p.name)}"><i class="dot" style="background:${p.color}"></i>${esc(p.name)}</button>`).join("")}</div>`;
+    return h + `<p class="hint" id="each">${eachText()}</p>`;
+  }
+  function eachText() {
+    if (!d.split) return "";
+    const names = splitWith();
+    const n = names.length + (d.split.includeMe ? 1 : 0) + (d.paidBy && !names.some((x) => same(x, d.paidBy)) ? 1 : 0);
+    const amt = Number(amount) || 0;
+    return n > 1 ? (amt ? `${money(amt / n)} each, ${n} people` : `${n} people`) : "Pick who to split with";
+  }
+
+  function repeatBlock() {
+    if (saved || isBalance || d.type === "due" || d.type === "transfer") return "";
+    const r = d.repeat;
+    const is = (k) => (k === (r?.every || "no") ? "on" : "");
+    let h = `<label class="lbl mt">${icon("repeat", 16)} Repeat</label><div class="chips wrap">
+      ${opts.rule ? "" : `<button class="chip ${is("no")}" data-rep="no">No</button>`}
+      <button class="chip ${is("month")}" data-rep="month">Every month</button>
+      <button class="chip ${is("week")}" data-rep="week">Every week</button>
+      <button class="chip ${is("once")}" data-rep="once">On a date</button></div>`;
+    if (!r) return h;
+    if (r.every === "month") h += `<div class="chips scroll mt-s days">${Array.from({ length: 31 }, (_, i) => `<button class="chip ${r.day === i + 1 ? "on" : ""}" data-day="${i + 1}">${i + 1}</button>`).join("")}</div>`;
+    if (r.every === "week") h += `<div class="chips wrap mt-s">${DAYS.map((x, i) => `<button class="chip ${r.day === i ? "on" : ""}" data-day="${i}">${x}</button>`).join("")}</div>`;
+    if (r.every === "once") h += `<input class="field mt-s" type="date" id="onDate" min="${todayStr()}" value="${r.date || ""}"/>`;
+    return h + `<p class="hint">Kharcha asks you on the day, and one tap logs it.</p>`;
   }
 
   function render() {
     const cats = d.type === "income" ? INCOME_CATEGORIES : CATEGORIES;
-    const isPersonType = PERSON_TYPES.includes(d.type);
-    const amt = amountStr || "0";
+    const yesterday = addDays(todayStr(), -1);
+    const scroll = sheet.el.scrollTop;
     sheet.set(`
-      <div class="row between">
-        <h3 class="sheet-title">${editingTxn ? "Edit entry" : opts.draft ? "Fix entry" : "New entry"}</h3>
-        ${editingTxn ? `<button class="icon-btn danger" data-act="delete" aria-label="Delete">${icon("trash", 20)}</button>` : ""}
-      </div>
-      <div class="chips scroll types">${TYPE_ORDER.map((t) => `<button class="chip type-${t} ${d.type === t ? "on" : ""}" data-type="${t}">${TYPES[t].label}</button>`).join("")}</div>
-      <div class="amount-display type-${d.type}"><span class="cur">₹</span><span class="num">${esc(formatTyping(amt))}</span><span class="caret"></span></div>
-      <div class="chips quick">${[10, 50, 100, 500].map((v) => `<button class="chip ghost" data-plus="${v}">+${v}</button>`).join("")}</div>
-      <div class="keypad">${["1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "⌫"].map((k) => `<button class="key" data-key="${k}">${k === "⌫" ? icon("backspace", 22) : k}</button>`).join("")}</div>
-
-      ${d.type === "due"
-        ? `<div class="seg mt"><button class="${d.dir !== "less" ? "on" : ""}" data-dir="add">${icon("arrowIn", 18)} Owes me more</button><button class="${d.dir === "less" ? "on" : ""}" data-dir="less">${icon("arrowOut", 18)} Owes me less</button></div><p class="hint">Only updates their due — your cash and bank don't change.</p>`
-        : d.type === "transfer"
-        ? `<div class="seg mt"><button class="${d.mode === "online" ? "on" : ""}" data-transfer="online">${icon("bank", 18)} Bank → Cash</button><button class="${d.mode === "cash" ? "on" : ""}" data-transfer="cash">${icon("cash", 18)} Cash → Bank</button></div>`
-        : d.type === "expense" && d.paidBy
-          ? ""
-          : `<div class="seg mt"><button class="${d.mode === "cash" ? "on" : ""}" data-mode="cash">${icon("cash", 18)} Cash</button><button class="${d.mode === "online" ? "on" : ""}" data-mode="online">${icon("bank", 18)} Online</button></div>`}
-
-      ${d.type === "expense" || d.type === "income" ? `<label class="lbl mt">Category</label><div class="cat-grid">${cats.map((c) => `<button class="cat ${d.category === c.id ? "on" : ""}" data-cat="${c.id}" style="--c:${c.color}"><span>${c.icon}</span>${c.label}</button>`).join("")}</div>` : ""}
-
-      ${isPersonType ? `<label class="lbl mt">${d.type === "lent" ? "Lent to" : d.type === "borrowed" ? "Borrowed from" : d.type === "got_back" ? "Who paid you back?" : d.type === "due" ? "Whose due?" : "Paid back to"}</label>${peopleChips("person")}` : ""}
-
-      ${d.type === "expense" ? `<label class="lbl mt">Paid by</label>${peopleChips("paidBy", true)}${splitBlock()}` : ""}
-
-      <label class="lbl mt">Note</label>
-      <input class="field" id="note" value="${esc(d.note)}" placeholder="${d.type === "expense" || PERSON_TYPES.includes(d.type) ? "What was it for? (shows in their statement)" : "Optional note"}" autocomplete="off" />
-
-      <div class="chips mt">
+      <div class="row between"><h3 class="sheet-title">${opts.title ? opts.title : isBalance ? "Set balance" : saved ? "Edit entry" : opts.rule ? "Repeating item" : opts.draft ? "Fix entry" : "New entry"}</h3>
+        ${saved || opts.rule ? `<button class="icon-btn danger" data-act="delete" aria-label="Delete">${icon("trash", 20)}</button>` : ""}</div>
+      ${isBalance ? "" : `<div class="chips scroll types">${TYPE_ORDER.map((t) => `<button class="chip type-${t} ${d.type === t ? "on" : ""}" data-type="${t}">${TYPE_NAME[t] || TYPES[t].label}</button>`).join("")}</div>`}
+      <div class="amount-display type-${d.type}"><span class="cur">₹</span><span class="num">${esc(typing(amount))}</span><span class="caret"></span></div>
+      <div class="keypad">${["1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "del"].map((k) => `<button class="key" data-key="${k}" ${k === "del" ? 'aria-label="Delete digit"' : ""}>${k === "del" ? icon("backspace", 22) : k}</button>`).join("")}</div>
+      ${d.type === "due" ? `<div class="seg mt"><button class="${d.dir !== "less" ? "on" : ""}" data-dir="add">${icon("plus", 18)} Owes me more</button><button class="${d.dir === "less" ? "on" : ""}" data-dir="less">${icon("minus", 18)} Owes me less</button></div><p class="hint">Only their due changes. Your cash and bank stay the same.</p>`
+        : d.type === "transfer" ? `<div class="seg mt"><button class="${d.mode === "online" ? "on" : ""}" data-transfer="online">Bank to cash</button><button class="${d.mode === "cash" ? "on" : ""}" data-transfer="cash">Cash to bank</button></div>`
+        : d.type === "expense" && d.paidBy ? ""
+        : `<div class="seg mt"><button class="${d.mode === "cash" ? "on" : ""}" data-mode="cash">${icon("cash", 18)} Cash</button><button class="${d.mode === "online" ? "on" : ""}" data-mode="online">${icon("bank", 18)} Online</button></div>`}
+      ${d.type === "expense" || d.type === "income" ? `<div class="cat-grid mt">${cats.map((c) => `<button class="cat ${d.category === c.id ? "on" : ""}" data-cat="${c.id}" style="--c:${c.color}">${icon(c.icon, 22)}${c.label}</button>`).join("")}</div>` : ""}
+      ${PERSON_TYPES.includes(d.type) ? `<label class="lbl mt">${{ lent: "Gave to", borrowed: "Took from", got_back: "Who paid you back?", paid_back: "Paid back to", due: "Whose due?" }[d.type]}</label>${peopleChips("person")}` : ""}
+      ${isBalance ? "" : `<label class="lbl mt" for="note">For what?</label><input class="field" id="note" value="${esc(d.note)}" placeholder="${PERSON_TYPES.includes(d.type) ? "Shows in their statement" : "Dosa, petrol, rent"}" autocomplete="off" autocapitalize="sentences"/>`}
+      ${d.type === "expense" ? `${splitBlock()}<label class="lbl mt">Who paid?</label>${peopleChips("paidBy", true)}` : ""}
+      ${isBalance || d.repeat ? "" : `<label class="lbl mt">When?</label><div class="chips wrap">
         <button class="chip ${d.date === todayStr() ? "on" : ""}" data-date="${todayStr()}">Today</button>
-        <button class="chip ${d.date === addDays(todayStr(), -1) ? "on" : ""}" data-date="${addDays(todayStr(), -1)}">Yesterday</button>
-        <label class="chip ${d.date < addDays(todayStr(), -1) ? "on" : ""}">${icon("calendar", 14)} ${d.date < addDays(todayStr(), -1) ? esc(d.date) : "Pick"}<input type="date" id="datePick" max="${todayStr()}" value="${d.date}" /></label>
-      </div>
-      <button class="btn primary big mt sticky-save" data-act="save">${icon("check", 20)} ${opts.draft ? "Done" : "Save"}</button>
-    `);
-    const np = sheet.el.querySelector("#newPerson");
-    if (np) {
-      np.focus();
-      np.addEventListener("keydown", (e) => e.key === "Enter" && addPerson());
-    }
-    sheet.el.querySelector("#note").addEventListener("input", (e) => (d.note = e.target.value));
-    sheet.el.querySelector("#datePick").addEventListener("change", (e) => { if (e.target.value) { d.date = e.target.value; render(); } });
+        <button class="chip ${d.date === yesterday ? "on" : ""}" data-date="${yesterday}">Yesterday</button>
+        <label class="chip ${d.date < yesterday ? "on" : ""}">${icon("calendar", 14)} ${d.date < yesterday ? esc(new Date(d.date + "T12:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" })) : "Pick"}<input type="date" id="datePick" max="${todayStr()}" value="${d.date}"/></label></div>`}
+      ${repeatBlock()}
+      <button class="btn primary big mt sticky-save" data-act="save">${icon("check", 20)} ${opts.draft ? "Done" : "Save"}</button>`);
+    sheet.el.scrollTop = scroll;
+    const np = $("#newPerson");
+    if (np) { np.focus(); np.addEventListener("keydown", (e) => e.key === "Enter" && addPerson()); }
+    $("#note")?.addEventListener("input", (e) => (d.note = e.target.value));
+    $("#datePick")?.addEventListener("change", (e) => { if (e.target.value) { d.date = e.target.value; render(); } });
+    $("#onDate")?.addEventListener("change", (e) => { d.repeat.date = e.target.value; });
+    $(".days .on")?.scrollIntoView({ inline: "center", block: "nearest" });
   }
 
   function addPerson() {
-    const v = sheet.el.querySelector("#newPerson")?.value.trim();
-    if (v) d[newPersonFor] = v.charAt(0).toUpperCase() + v.slice(1);
-    newPersonFor = null;
+    const v = $("#newPerson")?.value.trim();
+    if (v) d[naming] = v.charAt(0).toUpperCase() + v.slice(1);
+    naming = null;
     render();
   }
 
-  function updateAmountOnly() {
-    const el = sheet.el.querySelector(".amount-display .num");
-    if (el) el.textContent = formatTyping(amountStr || "0");
-    if (d.split) render();
+  function showAmount() {
+    $(".amount-display .num").textContent = typing(amount);
+    const each = $("#each");
+    if (each) each.textContent = eachText();
   }
 
-  sheet.el.addEventListener("click", async (e) => {
+  sheet.el.addEventListener("click", (e) => {
     const b = e.target.closest("button");
     if (!b) return;
-    const ds = b.dataset;
-    if (ds.key) {
+    const s = b.dataset;
+    if (s.key) {
       haptic();
-      if (ds.key === "⌫") amountStr = amountStr.slice(0, -1);
-      else if (ds.key === ".") { if (!amountStr.includes(".")) amountStr = (amountStr || "0") + "."; }
-      else if (!(amountStr.includes(".") && amountStr.split(".")[1].length >= 2) && amountStr.replace(".", "").length < 9) amountStr = amountStr === "0" ? ds.key : amountStr + ds.key;
-      return updateAmountOnly();
+      if (s.key === "del") amount = amount.slice(0, -1);
+      else {
+        if (!typed) amount = "";
+        if (s.key === ".") { if (!amount.includes(".")) amount = (amount || "0") + "."; }
+        else if (!(amount.includes(".") && amount.split(".")[1].length >= 2) && amount.replace(".", "").length < 9) amount = amount === "0" ? s.key : amount + s.key;
+      }
+      typed = true;
+      return showAmount();
     }
-    if (ds.plus) { haptic(); amountStr = String(Math.round(((Number(amountStr) || 0) + Number(ds.plus)) * 100) / 100); return updateAmountOnly(); }
-    if (ds.type) {
-      d.type = ds.type;
-      if (ds.type === "income" && !INCOME_CATEGORIES.some((c) => c.id === d.category)) d.category = "freelance";
-      if (ds.type === "expense" && !CATEGORIES.some((c) => c.id === d.category)) d.category = "food";
-      if (ds.type === "transfer") { d.mode = "online"; d.toMode = "cash"; }
-      if (ds.type === "due") d.dir = d.dir || "add";
+    if (s.type) {
+      d.type = s.type;
+      if (s.type === "income" && !INCOME_CATEGORIES.some((c) => c.id === d.category)) d.category = "freelance";
+      if (s.type === "expense" && !CATEGORIES.some((c) => c.id === d.category)) d.category = "food";
+      if (s.type === "transfer") { d.mode = "online"; d.toMode = "cash"; }
+      if (s.type === "due") d.dir = d.dir || "add";
+      if (s.type !== "expense") { d.split = null; d.paidBy = null; }
+      if (["due", "transfer"].includes(s.type)) delete d.repeat;
       return render();
     }
-    if (ds.mode) { d.mode = ds.mode; return render(); }
-    if (ds.dir) { d.dir = ds.dir; return render(); }
-    if (ds.transfer) { d.mode = ds.transfer; d.toMode = ds.transfer === "online" ? "cash" : "online"; return render(); }
-    if (ds.cat) { d.category = ds.cat; return render(); }
-    if (ds.date) { d.date = ds.date; return render(); }
-    if (ds.pick) { d[ds.pick] = ds.name || null; return render(); }
-    if (ds.split) {
-      let list = d.split.with === "roommates" ? roommates().map((p) => p.name) : [...d.split.with];
-      const i = list.findIndex((n) => n.toLowerCase() === ds.split.toLowerCase());
-      if (i >= 0) list.splice(i, 1); else list.push(ds.split);
+    if (s.mode) { d.mode = s.mode; return render(); }
+    if (s.dir) { d.dir = s.dir; return render(); }
+    if (s.transfer) { d.mode = s.transfer; d.toMode = s.transfer === "online" ? "cash" : "online"; return render(); }
+    if (s.cat) { d.category = s.cat; return render(); }
+    if (s.date) { d.date = s.date; return render(); }
+    if (s.pick) { d[s.pick] = s.name || null; return render(); }
+    if (s.day !== undefined && d.repeat) { d.repeat.day = Number(s.day); return render(); }
+    if (s.rep) {
+      const now = new Date();
+      if (s.rep === "no") delete d.repeat;
+      else if (s.rep === "month") d.repeat = { every: "month", day: now.getDate() };
+      else if (s.rep === "week") d.repeat = { every: "week", day: now.getDay() };
+      else d.repeat = { every: "once", date: addDays(todayStr(), 1) };
+      return render();
+    }
+    if (s.split) {
+      const list = [...splitWith()];
+      const i = list.findIndex((n) => same(n, s.split));
+      if (i >= 0) list.splice(i, 1); else list.push(s.split);
       d.split.with = list;
       return render();
     }
-    switch (ds.act) {
+    switch (s.act) {
       case "toggleSplit":
         d.split = d.split ? null : { with: "roommates", includeMe: true };
-        if (d.split && !roommates().length) toast("Tip: mark roommates in People to split in one tap");
+        if (d.split && !roommates().length) toast("Mark your roommates in People to split in one tap");
         return render();
       case "splitMe": d.split.includeMe = !d.split.includeMe; return render();
-      case "newPerson": newPersonFor = ds.field; return render();
+      case "newPerson": naming = s.field; return render();
       case "addPerson": return addPerson();
       case "delete":
-        if (await confirmSheet({ title: "Delete this entry?", text: "This can't be undone." })) {
-          update((st) => { st.txns = st.txns.filter((t) => t.id !== editingTxn.id); });
-          finished = true;
-          sheet.close();
-          toast("Deleted");
-        }
-        return;
+        updateWithUndo((st) => {
+          if (opts.rule) st.recurring = st.recurring.filter((r) => r.id !== opts.rule.id);
+          else st.txns = st.txns.filter((t) => t.id !== saved.id);
+        });
+        haptic("medium");
+        sheet.close();
+        return toast("Deleted", "", undoAction());
       case "save": return save();
     }
   });
 
   function save() {
-    d.amount = Number(amountStr) || 0;
-    if (!d.amount) { toast("Enter an amount", "err"); haptic("medium"); return; }
-    if (PERSON_TYPES.includes(d.type) && !d.person) { toast("Pick a person", "err"); return; }
+    d.amount = Number(amount) || 0;
+    if (!d.amount) { toast("Enter an amount", "err"); return haptic("medium"); }
+    if (PERSON_TYPES.includes(d.type) && !d.person) return toast("Pick a person", "err");
+    if (d.repeat?.every === "once" && !d.repeat.date) return toast("Pick the date", "err");
+    delete d.unsure; // I've looked at it now
     const clean = sanitizeDraft(d);
-    if (d.type === "expense" && !d.paidBy) clean.paidBy = null;
     if (clean.split && clean.split.with !== "roommates" && !clean.split.with.length && !(clean.paidBy && clean.split.includeMe)) clean.split = null;
     haptic("medium");
     if (opts.draft) {
-      finished = true;
       opts.onDone?.(clean);
       opts.onDone = null;
-      sheet.close();
-      return;
+      return sheet.close();
     }
-    const t = draftToTxn(clean);
-    const newId = editingTxn ? editingTxn.id : uid();
-    update((st) => {
-      if (editingTxn) {
-        const i = st.txns.findIndex((x) => x.id === editingTxn.id);
-        st.txns[i] = { id: editingTxn.id, created: editingTxn.created, ...t };
-      } else st.txns.push({ id: newId, created: Date.now(), ...t });
+    if (clean.repeat) {
+      const rule = makeRule(clean.repeat, clean);
+      updateWithUndo((st) => {
+        learnInto(st, [clean]);
+        if (opts.rule) st.recurring = st.recurring.map((r) => (r.id === opts.rule.id ? { ...rule, id: r.id } : r));
+        else st.recurring.push(rule);
+      });
+      sheet.close();
+      return toast(rule.every === "once" ? "I'll remind you" : ruleLabel(rule), "ok", undoAction());
+    }
+    const id = saved ? saved.id : uid();
+    updateWithUndo((st) => {
+      const t = draftToTxn(clean);
+      learnInto(st, [clean]);
+      if (saved) {
+        const i = st.txns.findIndex((x) => x.id === saved.id);
+        if (i >= 0) st.txns[i] = { id, created: saved.created, ...t };
+      } else st.txns.push({ id, created: Date.now(), ...t });
     });
-    if (!editingTxn) { learnItems([clean]); announceSaved([newId]); }
-    finished = true;
     sheet.close();
-    toast(editingTxn ? "Updated" : `Saved ${money(t.amount)}`, "ok");
+    if (!saved) announceSaved([id]);
+    toast(saved ? "Updated" : `Saved ${money(clean.amount)}`, "ok", undoAction());
   }
 
   render();
   return sheet;
 }
 
-function formatTyping(s) {
+/** A balance correction isn't an expense: it can only be looked at or removed. */
+function openAdjust(t) {
+  const s = openSheet({
+    html: `<h3 class="sheet-title">${t.mode === "cash" ? "Cash" : "Online"} balance fix</h3>
+      <p class="muted">Kharcha was ${money(Math.abs(t.amount))} ${t.amount > 0 ? "below" : "above"} what you really had, so it was corrected on ${esc(new Date(t.date + "T12:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "long" }))}.</p>
+      <div class="row gap mt"><button class="btn ghost grow" data-a="del">${icon("trash", 18)} Remove it</button><button class="btn primary grow" data-a="ok">Keep</button></div>`,
+  });
+  s.el.addEventListener("click", (e) => {
+    const a = e.target.closest("[data-a]")?.dataset.a;
+    if (!a) return;
+    if (a === "del") {
+      updateWithUndo((st) => { st.txns = st.txns.filter((x) => x.id !== t.id); });
+      toast("Removed", "", undoAction());
+    }
+    s.close();
+  });
+  return s;
+}
+
+function typing(s) {
+  if (!s) return "0";
   const [i, f] = s.split(".");
   const int = Number(i || 0).toLocaleString("en-IN");
   return f !== undefined ? `${int}.${f}` : int;

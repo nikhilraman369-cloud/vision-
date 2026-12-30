@@ -1,5 +1,6 @@
 // Turns parsed drafts (from local parser or AI) into stored transactions.
-import { getState, update, ensurePerson, roommates, totals, findPersonByName, todayStr } from "./store.js";
+import { getState, updateWithUndo, ensurePerson, roommates, totals, findPersonByName, todayStr, learnInto, uid } from "./store.js";
+import { makeRule } from "./plan.js";
 
 const VALID_TYPES = ["expense", "income", "lent", "borrowed", "got_back", "paid_back", "transfer", "set_balance", "due"];
 
@@ -22,6 +23,8 @@ export function sanitizeDraft(d, today = todayStr()) {
     const list = w === "roommates" || (Array.isArray(w) && w.some((x) => /^(roommates|all|everyone)$/i.test(x))) ? "roommates" : Array.isArray(w) ? w.filter(Boolean) : "roommates";
     if (list === "roommates" || list.length) out.split = { with: list, includeMe: d.split.includeMe !== false };
   }
+  if (d.repeat && ["month", "week", "once"].includes(d.repeat.every)) out.repeat = { ...d.repeat };
+  if (d.unsure) out.unsure = true;
   if (out.type === "due") out.dir = d.dir === "less" ? "less" : "add";
   if (out.type === "transfer" && !out.toMode) out.toMode = out.mode === "cash" ? "online" : "cash";
   return out;
@@ -76,26 +79,46 @@ export function equalShares(amount, ids) {
   return shares;
 }
 
-export function commitDrafts(drafts) {
-  let n = 0;
+const PERSON_TYPES = ["lent", "borrowed", "got_back", "paid_back", "due"];
+export const needsPerson = (d) => PERSON_TYPES.includes(d.type) && !d.person;
+
+/**
+ * Save a list of drafts as one step that can be undone.
+ * `keep` lets the caller add its own change to the same step.
+ * Returns { ids, repeats }.
+ */
+export function commitDrafts(drafts, keep) {
   const ids = [];
-  update((s) => {
+  let repeats = 0;
+  updateWithUndo((s) => {
+    learnInto(s, drafts);
+    let n = 0;
     for (const d of drafts) {
-      if (!d.amount) continue;
-      if (["lent", "borrowed", "got_back", "paid_back", "due"].includes(d.type) && !d.person) continue;
+      if (!d.amount || needsPerson(d)) continue;
+      if (d.repeat) {
+        s.recurring.push(makeRule(d.repeat, d));
+        repeats++;
+        continue;
+      }
       const t = draftToTxn(d);
       if (!t) continue;
-      const id = Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+      const id = uid() + n;
       ids.push(id);
       s.txns.push({ id, created: Date.now() + n, ...t });
       n++;
     }
+    keep?.(s, ids);
   });
   announceSaved(ids);
-  return n;
+  return { ids, repeats };
 }
 
-export { findPersonByName };
+/** Same day, same amount, same thing: probably logged already. */
+export function alreadyLogged(d) {
+  if (d.repeat || d.type === "set_balance") return false;
+  const who = d.person ? findPersonByName(d.person)?.id : undefined;
+  return getState().txns.some((t) => t.date === d.date && t.type === d.type && t.amount === d.amount && (t.note || "").toLowerCase() === (d.note || "").toLowerCase() && (t.personId || undefined) === who);
+}
 
 /** Tell the UI something was just saved (drives the "just added" animations). */
 export function announceSaved(ids) {

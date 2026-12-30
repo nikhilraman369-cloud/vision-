@@ -43,8 +43,13 @@ async function tryUnlock() {
     const o = overlay;
     overlay = null;
     setTimeout(() => o.remove(), 280);
+    waiting.splice(0).forEach((fn) => fn());
   }
 }
+
+const waiting = [];
+/** Resolves straight away when the app is open, or as soon as it's unlocked. */
+export const whenUnlocked = () => (overlay ? new Promise((r) => waiting.push(r)) : Promise.resolve());
 
 export function lockNow() {
   if (!lockSupported() || !getState().settings.lock?.on) return;

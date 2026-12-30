@@ -9,7 +9,7 @@ export function buildMessage(person) {
   const s = getState();
   const bal = totals().people[person.id] || 0;
   const first = person.name.split(" ")[0];
-  if (Math.abs(bal) < 0.5) return `Hi ${first} 👋 We're all settled up — nothing pending. 🙌`;
+  if (!bal) return `Hi ${first} 👋 We're all settled up — nothing pending. 🙌`;
   const lines = statement(person.id, { openOnly: true }).slice(-15);
   const rows = lines.map((l) => `• ${shortDate(l.date)} — ${l.reason}: ${l.delta > 0 ? "" : "−"}${money(Math.abs(l.delta))}`).join("\n");
   if (bal > 0) {

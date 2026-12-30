@@ -1,71 +1,131 @@
-// Thin wrappers over native features with web fallbacks.
-import { Capacitor } from "@capacitor/core";
+// Thin wrappers over what the phone can do, with quiet fallbacks when running in a browser.
+import { Capacitor, registerPlugin } from "@capacitor/core";
 import { Share } from "@capacitor/share";
 import { Filesystem, Directory, Encoding } from "@capacitor/filesystem";
 import { LocalNotifications } from "@capacitor/local-notifications";
 import { StatusBar, Style } from "@capacitor/status-bar";
 import { App } from "@capacitor/app";
+import { getState, totals, money, compact, subscribe } from "./store.js";
+import { goal, upcoming } from "./plan.js";
 
 export const isNative = () => Capacitor.isNativePlatform();
-
-export async function shareText(text) {
-  try {
-    if (isNative()) return await Share.share({ text });
-    if (navigator.share) return await navigator.share({ text });
-    await navigator.clipboard.writeText(text);
-    return "copied";
-  } catch {}
-}
+const Phone = registerPlugin("Phone");
 
 export async function shareFile(name, content, mime) {
   if (isNative()) {
     const res = await Filesystem.writeFile({ path: name, data: content, directory: Directory.Cache, encoding: Encoding.UTF8 });
-    await Share.share({ title: name, files: [res.uri] });
+    await Share.share({ title: name, files: [res.uri] }).catch(() => {}); // closing the share menu isn't an error
     return;
   }
-  const blob = new Blob([content], { type: mime });
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
+  a.href = URL.createObjectURL(new Blob([content], { type: mime }));
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
-const REMINDER_ID = 7001;
-const LINES = [
-  "60 seconds. Just say what you spent today 🎙️",
-  "Your money check-in is waiting. Tap & talk.",
-  "Log today before you forget — one voice note does it.",
-  "Quick: what did today cost you? 💸",
-];
+// ---------- phone features ----------
+export const readPicture = (src) => Phone.readPicture(src);
+export const pickContact = () => Phone.pickContact();
+export const addTile = () => Phone.addTile();
+export const addWidget = () => Phone.addWidget();
 
-export async function setReminder(on, time = "21:30") {
-  if (!isNative()) return on ? "web" : "off";
-  await LocalNotifications.cancel({ notifications: [{ id: REMINDER_ID }] }).catch(() => {});
-  if (!on) return "off";
-  const perm = await LocalNotifications.requestPermissions();
-  if (perm.display !== "granted") throw new Error("Notification permission denied");
-  const [hour, minute] = time.split(":").map(Number);
-  await LocalNotifications.schedule({
-    notifications: [{
-      id: REMINDER_ID,
-      title: "Kharcha",
-      body: LINES[Math.floor(Math.random() * LINES.length)],
-      schedule: { on: { hour, minute }, allowWhileIdle: true },
-      extra: { action: "voice" },
-    }],
-  });
-  return "on";
+export function speak(text, lang = "en-IN") {
+  if (isNative()) return Phone.speak({ text, lang }).catch(() => {});
+  try {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = lang;
+    speechSynthesis.speak(u);
+  } catch {}
+}
+export function hush() {
+  if (isNative()) return Phone.hush().catch(() => {});
+  try { speechSynthesis.cancel(); } catch {}
 }
 
-export function initNative({ onBack, onOpenVoice }) {
+/** Lets the person choose a backup file. Resolves with its text, or null if they changed their mind. */
+export async function pickBackupText() {
+  if (isNative()) return (await Phone.pickBackup()).text || null;
+  return new Promise((resolve) => {
+    const i = document.createElement("input");
+    i.type = "file";
+    i.accept = ".json,application/json";
+    i.onchange = async () => resolve(i.files[0] ? await i.files[0].text() : null);
+    i.oncancel = () => resolve(null);
+    i.click();
+  });
+}
+
+// ---------- widget ----------
+function pushWidget() {
+  const s = getState();
+  const g = goal();
+  Phone.updateWidget({
+    hide: !!s.settings.lock?.on || !s.onboarded,
+    value: g.kind === "earn" ? money(Math.round(g.have)) : money(Math.round(totals().net)),
+    target: compact(g.target),
+    end: g.end,
+    remaining: Math.round(g.remaining),
+    percent: Math.max(g.have > 0 ? 1 : 0, Math.floor(g.pct * 100)),
+  }).catch(() => {});
+}
+
+// ---------- reminders ----------
+const DAILY_ID = 7001;
+const DUE_ID = 8000;
+
+export async function askNotifications() {
+  if (!isNative()) return false;
+  const p = await LocalNotifications.requestPermissions().catch(() => ({ display: "denied" }));
+  return p.display === "granted";
+}
+
+/** (Re)build every notification from what's saved now. Safe to call often. */
+export async function syncNotifications() {
+  if (!isNative()) return;
+  const ok = (await LocalNotifications.checkPermissions().catch(() => ({}))).display === "granted";
+  if (!ok) return;
+  const pending = (await LocalNotifications.getPending().catch(() => ({ notifications: [] }))).notifications;
+  const mine = pending.filter((n) => n.id === DAILY_ID || (n.id >= DUE_ID && n.id < DUE_ID + 100)).map((n) => ({ id: n.id }));
+  if (mine.length) await LocalNotifications.cancel({ notifications: mine }).catch(() => {});
+  const list = [];
+  const r = getState().settings.reminder;
+  if (r.on) {
+    const [hour, minute] = r.time.split(":").map(Number);
+    list.push({ id: DAILY_ID, title: "Close the day", body: "One minute: say what's missing, check your cash, done.", schedule: { on: { hour, minute }, allowWhileIdle: true }, extra: { action: "close" } });
+  }
+  const now = new Date();
+  upcoming(35).slice(0, 40).forEach((u, i) => {
+    const at = new Date(u.date + "T09:30:00");
+    if (at <= now) return;
+    const d = u.rule.draft;
+    list.push({ id: DUE_ID + i, title: `${d.note || (d.type === "income" ? "Money coming" : "Bill")} · ${money(d.amount)}`, body: d.type === "income" || d.type === "got_back" ? "Expected today. Tap to mark it received." : "Due today. Tap to log it.", schedule: { at, allowWhileIdle: true }, extra: { action: "home" } });
+  });
+  if (list.length) await LocalNotifications.schedule({ notifications: list }).catch(() => {});
+}
+
+// ---------- start-up ----------
+/** open(action, data) is called with how the person got here: voice, type, close, text, picture. */
+export function initNative({ onBack, open }) {
   if (!isNative()) return;
   StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
-  StatusBar.setBackgroundColor?.({ color: "#07070b" }).catch?.(() => {});
-  App.addListener("backButton", () => {
-    if (!onBack()) App.minimizeApp();
-  });
+  App.addListener("backButton", () => { if (!onBack()) App.minimizeApp(); });
+
+  const take = async () => {
+    const l = await Phone.takeLaunch().catch(() => ({}));
+    if (l.action) open(l.action, l);
+  };
+  Phone.addListener("launch", take);
+  take();
   LocalNotifications.addListener("localNotificationActionPerformed", (n) => {
-    if (n.notification?.extra?.action === "voice") setTimeout(onOpenVoice, 400);
+    const a = n.notification?.extra?.action;
+    if (a) open(a === "voice" ? "close" : a, {});
   }).catch?.(() => {});
+
+  let t;
+  const later = () => { clearTimeout(t); t = setTimeout(() => { pushWidget(); syncNotifications(); }, 1200); };
+  subscribe(later);
+  later();
 }
+

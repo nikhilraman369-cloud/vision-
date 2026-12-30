@@ -2,25 +2,26 @@
 
 const KEY = "kharcha.v1";
 
+// `icon` names point at the drawn icon set in ui/icons.js
 export const CATEGORIES = [
-  { id: "food", label: "Food", icon: "🍜", color: "#ff8a3d" },
-  { id: "groceries", label: "Groceries", icon: "🛒", color: "#3dffa8" },
-  { id: "transport", label: "Travel", icon: "🛺", color: "#3df5ff" },
-  { id: "bills", label: "Rent & Bills", icon: "🧾", color: "#8b5cff" },
-  { id: "shopping", label: "Shopping", icon: "🛍️", color: "#ff5cc8" },
-  { id: "health", label: "Health", icon: "💊", color: "#ff5c7a" },
-  { id: "fun", label: "Fun", icon: "🎬", color: "#ffd23d" },
-  { id: "education", label: "Study", icon: "📚", color: "#5c8bff" },
-  { id: "personal", label: "Personal", icon: "💇", color: "#c6ff3d" },
-  { id: "other", label: "Other", icon: "✨", color: "#9a9ab0" },
+  { id: "food", label: "Food", icon: "food", color: "#ff9a52" },
+  { id: "groceries", label: "Groceries", icon: "groceries", color: "#3dffa8" },
+  { id: "transport", label: "Travel", icon: "transport", color: "#3df5ff" },
+  { id: "bills", label: "Rent & Bills", icon: "bills", color: "#a98bff" },
+  { id: "shopping", label: "Shopping", icon: "shopping", color: "#ff7ad1" },
+  { id: "health", label: "Health", icon: "health", color: "#ff6f8a" },
+  { id: "fun", label: "Fun", icon: "fun", color: "#ffd23d" },
+  { id: "education", label: "Study", icon: "education", color: "#7aa2ff" },
+  { id: "personal", label: "Personal", icon: "personal", color: "#c6ff3d" },
+  { id: "other", label: "Other", icon: "other", color: "#a6a6bd" },
 ];
 
 export const INCOME_CATEGORIES = [
-  { id: "salary", label: "Salary", icon: "💼", color: "#3dffa8" },
-  { id: "freelance", label: "Freelance", icon: "💻", color: "#c6ff3d" },
-  { id: "business", label: "Business", icon: "📈", color: "#3df5ff" },
-  { id: "gift", label: "Gift", icon: "🎁", color: "#ff5cc8" },
-  { id: "other_income", label: "Other", icon: "✨", color: "#9a9ab0" },
+  { id: "salary", label: "Salary", icon: "salary", color: "#3dffa8" },
+  { id: "freelance", label: "Freelance", icon: "freelance", color: "#c6ff3d" },
+  { id: "business", label: "Business", icon: "business", color: "#3df5ff" },
+  { id: "gift", label: "Gift", icon: "gift", color: "#ff7ad1" },
+  { id: "other_income", label: "Other", icon: "coins", color: "#a6a6bd" },
 ];
 
 export const TYPES = {
@@ -50,10 +51,14 @@ export function addDays(dateStr, n) {
   return todayStr(d);
 }
 
+export const daysBetween = (a, b) => Math.round((new Date(b + "T12:00:00") - new Date(a + "T12:00:00")) / 86400000);
+
+export const SCHEMA = 2;
+export const BIRTHDAY_GOAL = { label: "₹5 lakh by my birthday", target: 500000, end: "2027-08-03", kind: "have" };
+
 function defaults() {
-  const today = todayStr();
   return {
-    version: 1,
+    schema: SCHEMA,
     onboarded: false,
     settings: {
       name: "",
@@ -61,50 +66,80 @@ function defaults() {
       openingOnline: 0,
       defaultMode: "online",
       voiceLang: "en-IN",
-      ai: { provider: "none", claudeKey: "", claudeModel: "claude-opus-5-5", geminiKey: "", geminiModel: "gemini-3.5-flash", audioMode: true },
+      speak: true,
       reminder: { on: false, time: "21:30" },
       lock: { on: false },
       upiId: "",
       backup: { on: true },
-      goal: { label: "Earn ₹1 Lakh", target: 100000, start: today, end: "2027-08-03" },
+      goal: { ...BIRTHDAY_GOAL, start: todayStr() },
     },
     people: [],
     txns: [],
-    dictionary: { items: {}, fixes: [] },
-    dictMode: true,
+    recurring: [],
+    closedDays: [],
+    dictionary: { items: {}, fixes: [], macros: [] },
   };
 }
 
+/** Bring data saved by any older version (or an old backup file) up to date. */
+export function migrate(raw) {
+  const s = JSON.parse(JSON.stringify(raw || {}));
+  if ((s.schema || 1) < 2) {
+    // v2: the target is now ₹5,00,000 in hand by 3 August, and there is no AI key any more
+    s.settings = { ...(s.settings || {}), goal: { ...BIRTHDAY_GOAL, start: todayStr() } };
+    delete s.settings.ai;
+    delete s.dictMode;
+    delete s.version;
+    // pauses while speaking could leave a stray dot in the note (". auto")
+    const tidy = (n) => (typeof n === "string" ? n.replace(/^[\s.,]+|[\s.,]+$/g, "").replace(/\s+\.\s+/g, " ").replace(/^\p{L}/u, (c) => c.toUpperCase()) : n);
+    for (const t of Array.isArray(s.txns) ? s.txns : []) if (t && t.note) t.note = tidy(t.note);
+    if (s.dictionary?.items) s.dictionary.items = Object.fromEntries(Object.entries(s.dictionary.items).map(([k, v]) => [k.replace(/^[\s.,]+|[\s.,]+$/g, ""), v]).filter(([k]) => k));
+    s.schema = 2;
+  }
+  const d = defaults();
+  const st = s.settings || {};
+  const settings = { ...d.settings, ...st };
+  for (const k of ["reminder", "lock", "backup", "goal"]) settings[k] = { ...d.settings[k], ...(st[k] || {}) };
+  return {
+    ...d,
+    ...s,
+    settings,
+    people: Array.isArray(s.people) ? s.people : [],
+    txns: Array.isArray(s.txns) ? s.txns.filter((t) => t && t.id && t.type && t.date) : [],
+    recurring: Array.isArray(s.recurring) ? s.recurring : [],
+    closedDays: Array.isArray(s.closedDays) ? s.closedDays : [],
+    dictionary: { ...d.dictionary, ...(s.dictionary || {}) },
+  };
+}
+
+const hasStorage = typeof localStorage !== "undefined";
 let state = load();
+let lastJson = JSON.stringify(state);
 const listeners = new Set();
 
 function load() {
+  if (!hasStorage) return defaults();
   try {
+    localStorage.removeItem("kharcha.quotes");
     const raw = localStorage.getItem(KEY);
-    if (!raw) return defaults();
-    const s = JSON.parse(raw);
-    const d = defaults();
-    if (!s.dictMode) {
-      // v1.0.4: the offline command dictionary is now the default brain (instant, no key)
-      s.dictMode = true;
-      if (s.settings?.ai) s.settings.ai.provider = "none";
-    }
-    return {
-      ...d,
-      ...s,
-      dictionary: { items: {}, fixes: [], ...(s.dictionary || {}) },
-      settings: { ...d.settings, ...s.settings, ai: { ...d.settings.ai, ...(s.settings?.ai || {}) }, reminder: { ...d.settings.reminder, ...(s.settings?.reminder || {}) }, lock: { ...d.settings.lock, ...(s.settings?.lock || {}) }, backup: { ...d.settings.backup, ...(s.settings?.backup || {}) }, goal: { ...d.settings.goal, ...(s.settings?.goal || {}) } },
-    };
-  } catch {
+    return raw ? migrate(JSON.parse(raw)) : defaults();
+  } catch (e) {
+    // never silently throw away data we could not read: keep a copy aside
+    try { localStorage.setItem(KEY + ".unreadable", localStorage.getItem(KEY) || ""); } catch {}
+    console.error("load failed", e);
     return defaults();
   }
 }
 
 function persist() {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(state));
-  } catch (e) {
-    console.error("save failed", e);
+  lastJson = JSON.stringify(state);
+  if (hasStorage) {
+    try {
+      localStorage.setItem(KEY, lastJson);
+    } catch (e) {
+      console.error("save failed", e);
+      window.dispatchEvent(new CustomEvent("kh:save-failed"));
+    }
   }
   listeners.forEach((fn) => fn(state));
 }
@@ -112,26 +147,67 @@ function persist() {
 export const getState = () => state;
 export const subscribe = (fn) => (listeners.add(fn), () => listeners.delete(fn));
 
+// Everything derived from the entries is computed once per change and then reused.
+let version = 0;
+let mutating = 0;
+const memo = new Map();
+export function cached(key, fn) {
+  if (mutating) return fn();
+  const hit = memo.get(key);
+  if (hit && hit.version === version) return hit.value;
+  const value = fn();
+  if (memo.size > 200) memo.clear();
+  memo.set(key, { version, value });
+  return value;
+}
+
 export function update(mutator) {
-  mutator(state);
+  mutating++;
+  try {
+    mutator(state);
+  } finally {
+    mutating--;
+    version++;
+  }
   persist();
 }
 
+// ---------- undo ----------
+let undoPoint = null;
+/** Like update(), but the whole change can be taken back with undo(). */
+export function updateWithUndo(mutator) {
+  const before = lastJson;
+  update(mutator);
+  undoPoint = { before, version };
+}
+export const canUndo = () => !!undoPoint && undoPoint.version === version;
+export function undo() {
+  if (!canUndo()) return false;
+  state = migrate(JSON.parse(undoPoint.before));
+  undoPoint = null;
+  version++;
+  persist();
+  return true;
+}
+
 export function replaceState(next) {
-  const d = defaults();
-  state = { ...d, ...next, settings: { ...d.settings, ...(next.settings || {}) } };
+  state = migrate(next);
+  undoPoint = null;
+  version++;
   persist();
 }
 
 export function resetAll() {
   state = defaults();
+  undoPoint = null;
+  version++;
   persist();
 }
 
 // ---------- dictionary ----------
 /** Remember "dosa" -> food etc. from entries the user saved (teach once, works forever). */
-export function learnItems(drafts) {
-  update((s) => {
+export function learnInto(s, drafts) {
+  {
     for (const d of drafts) {
       if (d.type !== "expense" && d.type !== "income") continue;
       const note = (d.note || "").trim().toLowerCase();
@@ -139,7 +215,7 @@ export function learnItems(drafts) {
       if (d.category === "other" || d.category === "other_income") continue;
       s.dictionary.items[note] = d.category;
     }
-  });
+  }
 }
 
 // ---------- people ----------
@@ -164,26 +240,6 @@ export const personById = (id) => state.people.find((p) => p.id === id);
 export const roommates = () => state.people.filter((p) => p.roommate);
 
 // ---------- transactions ----------
-export function addTxns(list) {
-  update((s) => {
-    for (const t of list) s.txns.push({ id: uid(), created: Date.now(), ...t });
-  });
-}
-
-export function saveTxn(t) {
-  update((s) => {
-    const i = s.txns.findIndex((x) => x.id === t.id);
-    if (i >= 0) s.txns[i] = { ...s.txns[i], ...t };
-    else s.txns.push({ id: uid(), created: Date.now(), ...t });
-  });
-}
-
-export function deleteTxn(id) {
-  update((s) => {
-    s.txns = s.txns.filter((t) => t.id !== id);
-  });
-}
-
 /** My own share of an expense (what actually counts as my spending). */
 export function myShare(t) {
   if (t.type !== "expense") return 0;
@@ -222,44 +278,78 @@ export function effects(t) {
   return { acc, ppl };
 }
 
-export function totals(s = state) {
-  let cash = Number(s.settings.openingCash) || 0;
-  let online = Number(s.settings.openingOnline) || 0;
-  const people = {};
-  for (const t of s.txns) {
-    const { acc, ppl } = effects(t);
-    cash += acc.cash;
-    online += acc.online;
-    for (const k in ppl) people[k] = (people[k] || 0) + ppl[k];
-  }
-  let receivable = 0, payable = 0;
-  for (const k in people) {
-    if (people[k] > 0.005) receivable += people[k];
-    else if (people[k] < -0.005) payable += -people[k];
-  }
-  return { cash, online, receivable, payable, people, net: cash + online + receivable - payable };
+/** How much one entry changes my net worth. */
+export function netEffect(t) {
+  const { acc, ppl } = effects(t);
+  let v = acc.cash + acc.online;
+  for (const k in ppl) v += ppl[k];
+  return v;
 }
 
-export function sortedTxns(list = state.txns) {
+export function totals() {
+  return cached("totals", () => {
+    let cash = Number(state.settings.openingCash) || 0;
+    let online = Number(state.settings.openingOnline) || 0;
+    const people = {};
+    for (const t of state.txns) {
+      const { acc, ppl } = effects(t);
+      cash += acc.cash;
+      online += acc.online;
+      for (const k in ppl) people[k] = (people[k] || 0) + ppl[k];
+    }
+    let receivable = 0, payable = 0;
+    for (const k in people) {
+      people[k] = Math.round(people[k] * 100) / 100;
+      if (people[k] > 0) receivable += people[k];
+      else payable -= people[k];
+    }
+    const r = (v) => Math.round(v * 100) / 100;
+    return { cash: r(cash), online: r(online), receivable: r(receivable), payable: r(payable), people, net: r(cash + online + receivable - payable) };
+  });
+}
+
+/** All entries, oldest first. */
+export function ascTxns() {
+  return cached("asc", () => [...state.txns].sort((a, b) => (a.date === b.date ? (a.created || 0) - (b.created || 0) : a.date < b.date ? -1 : 1)));
+}
+
+export function sortedTxns(list) {
+  if (!list) return cached("desc", () => [...ascTxns()].reverse());
   return [...list].sort((a, b) => (a.date === b.date ? (b.created || 0) - (a.created || 0) : a.date < b.date ? 1 : -1));
 }
 
-export function spentOn(date) {
-  return state.txns.filter((t) => t.date === date && t.type === "expense").reduce((s, t) => s + myShare(t), 0);
+/** Per-day roll-up: { date: { spent, earned, net, items } } */
+export function byDay() {
+  return cached("byDay", () => {
+    const out = {};
+    for (const t of ascTxns()) {
+      const d = (out[t.date] ||= { spent: 0, earned: 0, net: 0, items: [] });
+      if (t.type === "expense") d.spent += myShare(t);
+      if (t.type === "income") d.earned += t.amount;
+      d.net += netEffect(t);
+      d.items.push(t);
+    }
+    return out;
+  });
 }
 
-export function goalProgress() {
-  const g = state.settings.goal;
-  const earned = state.txns.filter((t) => t.type === "income" && t.date >= g.start && t.date <= g.end).reduce((s, t) => s + t.amount, 0);
-  const today = todayStr();
-  const msDay = 86400000;
-  const daysLeft = Math.max(0, Math.round((new Date(g.end + "T12:00:00") - new Date(today + "T12:00:00")) / msDay) + 1);
-  const totalDays = Math.max(1, Math.round((new Date(g.end + "T12:00:00") - new Date(g.start + "T12:00:00")) / msDay) + 1);
-  const elapsed = Math.min(totalDays, totalDays - daysLeft + 1);
-  const remaining = Math.max(0, g.target - earned);
-  const perDay = daysLeft ? remaining / daysLeft : remaining;
-  const expected = (g.target * elapsed) / totalDays;
-  return { ...g, earned, remaining, daysLeft, totalDays, perDay, pct: Math.min(1, earned / g.target), onTrack: earned >= expected, expected };
+export const spentOn = (date) => byDay()[date]?.spent || 0;
+export const txnsOn = (date) => [...(byDay()[date]?.items || [])].reverse();
+
+/** Net worth at the end of a day. */
+export function netOn(date) {
+  const table = cached("netTable", () => {
+    let run = (Number(state.settings.openingCash) || 0) + (Number(state.settings.openingOnline) || 0);
+    const days = byDay();
+    const dates = Object.keys(days).sort();
+    return { opening: run, dates, values: dates.map((d) => (run = Math.round((run + days[d].net) * 100) / 100)) };
+  });
+  let lo = 0, hi = table.dates.length - 1, ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (table.dates[mid] <= date) { ans = mid; lo = mid + 1; } else hi = mid - 1;
+  }
+  return ans < 0 ? table.opening : table.values[ans];
 }
 
 export function catInfo(id) {
@@ -287,6 +377,7 @@ export function prettyDate(d) {
   const t = todayStr();
   if (d === t) return "Today";
   if (d === addDays(t, -1)) return "Yesterday";
+  if (d === addDays(t, 1)) return "Tomorrow";
   const dt = new Date(d + "T12:00:00");
   const sameYear = dt.getFullYear() === new Date().getFullYear();
   return dt.toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", ...(sameYear ? {} : { year: "numeric" }) });
@@ -296,15 +387,11 @@ export function prettyDate(d) {
 export function describe(t) {
   const p = t.personId && personById(t.personId);
   const pn = p ? p.name : "someone";
-  const payer = t.paidBy && t.paidBy !== "me" ? personById(t.paidBy) : null;
   switch (t.type) {
-    case "expense": {
-      let s = t.note || catInfo(t.category).label;
-      return s;
-    }
+    case "expense":
     case "income": return t.note || catInfo(t.category).label;
-    case "lent": return `Lent to ${pn}`;
-    case "borrowed": return `Borrowed from ${pn}`;
+    case "lent": return `Given to ${pn}`;
+    case "borrowed": return `Taken from ${pn}`;
     case "got_back": return `${pn} paid you back`;
     case "paid_back": return `You paid back ${pn}`;
     case "transfer": return t.mode === "online" ? "Cash withdrawal" : "Cash deposit";
@@ -337,15 +424,20 @@ export function reasonFor(t, personId) {
  * openOnly=true returns just the lines since the balance was last zero (what's still pending).
  */
 export function statement(personId, { openOnly = false } = {}) {
-  const lines = [];
-  let bal = 0;
-  const list = [...state.txns].sort((a, b) => (a.date === b.date ? (a.created || 0) - (b.created || 0) : a.date < b.date ? -1 : 1));
-  for (const t of list) {
-    const d = effects(t).ppl[personId];
-    if (!d) continue;
-    bal = Math.round((bal + d) * 100) / 100;
-    lines.push({ t, date: t.date, delta: d, balance: bal, reason: reasonFor(t, personId) });
-  }
+  const all = cached("statements", () => {
+    const map = {};
+    for (const t of ascTxns()) {
+      const { ppl } = effects(t);
+      for (const id in ppl) {
+        if (!ppl[id]) continue;
+        const lines = (map[id] ||= []);
+        const balance = Math.round(((lines.length ? lines[lines.length - 1].balance : 0) + ppl[id]) * 100) / 100;
+        lines.push({ t, date: t.date, delta: ppl[id], balance, reason: reasonFor(t, id) });
+      }
+    }
+    return map;
+  });
+  const lines = all[personId] || [];
   if (!openOnly) return lines;
   let cut = 0;
   lines.forEach((l, i) => { if (Math.abs(l.balance) < 0.01) cut = i + 1; });

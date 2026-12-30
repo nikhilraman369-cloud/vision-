@@ -33,7 +33,7 @@ function monthLabel(m) {
 function shiftMonth(m, n) {
   const d = new Date(m + "-15T12:00:00");
   d.setMonth(d.getMonth() + n);
-  return d.toISOString().slice(0, 7);
+  return todayStr(d).slice(0, 7);
 }
 
 export function renderHistory(root) {
@@ -59,7 +59,7 @@ export function renderHistory(root) {
   }
   cal += `</div>`;
 
-  let list = sortedTxns(s.txns).filter((t) => matches(t, H.filter, H.q));
+  let list = sortedTxns().filter((t) => matches(t, H.filter, H.q));
   if (H.day) list = list.filter((t) => t.date === H.day);
   else if (!H.q) list = list.filter((t) => t.date.startsWith(H.month));
 
@@ -91,7 +91,7 @@ export function renderHistory(root) {
     ${groups.length ? groups.map((g) => {
       const daySpent = g.items.filter((t) => t.type === "expense").reduce((a, t) => a + myShare(t), 0);
       return `<div class="day-group"><div class="day-h"><span>${prettyDate(g.date)}</span><span>${daySpent ? "−" + money(daySpent) : ""}</span></div><div class="list">${g.items.map(txnRow).join("")}</div></div>`;
-    }).join("") : `<div class="empty"><div class="big-emo">🗂️</div><p class="muted">No entries here.</p></div>`}
+    }).join("") : `<div class="empty">${icon("history", 40)}<p class="muted">No entries here.</p></div>`}
   `;
   const q = root.querySelector("#hq");
   q.addEventListener("input", () => {
@@ -99,6 +99,11 @@ export function renderHistory(root) {
     clearTimeout(q._t);
     q._t = setTimeout(() => { const pos = q.selectionStart; renderHistory(root); const nq = root.querySelector("#hq"); nq.focus(); nq.setSelectionRange(pos, pos); }, 220);
   });
+}
+
+/** Open the calendar on one day. */
+export function showDay(date) {
+  Object.assign(historyState, { filter: "all", q: "", month: date.slice(0, 7), day: date });
 }
 
 export function historyClick(e, root) {
@@ -115,7 +120,7 @@ export function historyClick(e, root) {
 
 export function toCsv() {
   const rows = [["Date", "Type", "Amount", "My share", "Mode", "Category", "Note", "Person", "Paid by", "Split"]];
-  for (const t of sortedTxns(getState().txns)) {
+  for (const t of sortedTxns()) {
     rows.push([t.date, t.type, t.amount, t.type === "expense" ? myShare(t) : "", t.mode, catInfo(t.category).label, t.note || "", personById(t.personId)?.name || "", t.paidBy && t.paidBy !== "me" ? personById(t.paidBy)?.name || "" : "me", (t.shares || []).map((x) => (x.personId === "me" ? "me" : personById(x.personId)?.name) + ":" + x.amount).join(" ")]);
   }
   return rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
