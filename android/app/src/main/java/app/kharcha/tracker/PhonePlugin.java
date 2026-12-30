@@ -13,6 +13,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.ContactsContract;
+import android.util.Log;
 import android.provider.DocumentsContract;
 import android.speech.tts.TextToSpeech;
 
@@ -121,19 +122,17 @@ public class PhonePlugin extends Plugin {
         getBridge().execute(() -> {
             File tmp = null;
             try {
-                InputImage image;
-                if (uri != null) {
-                    image = InputImage.fromFilePath(getContext(), Uri.parse(uri));
-                } else if (base64 != null) {
-                    tmp = File.createTempFile("pic", ".img", getContext().getCacheDir());
-                    try (FileOutputStream f = new FileOutputStream(tmp)) {
-                        f.write(android.util.Base64.decode(base64, android.util.Base64.DEFAULT));
-                    }
-                    image = InputImage.fromFilePath(getContext(), Uri.fromFile(tmp));
-                } else {
+                if (uri == null && base64 == null) {
                     call.reject("No picture");
                     return;
                 }
+                // Work on our own copy: the sharing app's permission can end while we're still reading
+                tmp = File.createTempFile("pic", ".img", getContext().getCacheDir());
+                try (FileOutputStream f = new FileOutputStream(tmp)) {
+                    if (uri != null) copy(Uri.parse(uri), f);
+                    else f.write(android.util.Base64.decode(base64, android.util.Base64.DEFAULT));
+                }
+                InputImage image = InputImage.fromFilePath(getContext(), Uri.fromFile(tmp));
                 final File done = tmp;
                 TextRecognizer reader = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
                 reader.process(image)
@@ -145,9 +144,24 @@ public class PhonePlugin extends Plugin {
                     });
             } catch (Exception e) {
                 if (tmp != null) tmp.delete();
+                Log.w("Kharcha", "picture: " + e);
                 call.reject("Couldn't open that picture");
             }
         });
+    }
+
+    private void copy(Uri from, FileOutputStream to) throws Exception {
+        try (InputStream in = getContext().getContentResolver().openInputStream(from)) {
+            if (in == null) throw new Exception("empty");
+            byte[] buf = new byte[65536];
+            int n;
+            long total = 0;
+            while ((n = in.read(buf)) > 0) {
+                total += n;
+                if (total > 40_000_000L) throw new Exception("too big");
+                to.write(buf, 0, n);
+            }
+        }
     }
 
     private static JSObject lines(Text text) {

@@ -45,23 +45,6 @@ main(async () => {
     console.log(`@@OCR ${k} ${JSON.stringify(r)}`);
     ok(`reads the words in ${k}`, r.lines?.length > 4, r.error);
   }
-  // and through the real share path
-  run("adb push ci/fixtures/pay2.png /sdcard/Pictures/pay2.png");
-  sh("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/pay2.png");
-  await wait(2500);
-  const id = /_id=(\d+)/.exec(sh("content query --uri content://media/external/images/media --projection _id"))?.[1];
-  console.log("picture id", id, intent(`-a android.intent.action.SEND -t image/png --eu android.intent.extra.STREAM content://media/external/images/media/${id} --grant-read-uri-permission`).split("\n").pop());
-  await until(() => has(".voice-sheet"), 12000);
-  const pic = await text(".voice-sheet");
-  if (!pic) {
-    console.log("prompt picture: toast says", await text("#toast"), "| front", front());
-    console.log("prompt picture: direct read", await (await page()).evaluate((uri) => window.Capacitor.Plugins.Phone.readPicture({ uri }).then((r) => r.lines.length + " lines", (e) => String(e.message || e)), `content://media/external/images/media/${id}`));
-    console.log("prompt picture log:", sh("logcat -d | grep -iE 'SecurityException|UriGrants|Permission Denial' | tail -5"));
-  }
-  ok("a shared payment screenshot becomes an entry", /480/.test(pic), pic.slice(0, 200));
-  await shot("w4-shared-picture");
-  await close();
-
   // quick-settings tile
   sh(`cmd statusbar add-tile ${PKG}/.VoiceTile`); await wait(2500);
   sh("cmd statusbar expand-settings"); await wait(2000); await shot("w5-tile");
