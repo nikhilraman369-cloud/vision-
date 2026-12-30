@@ -67,6 +67,11 @@ test("hands-free endings", () => {
   assert.deepEqual(stripEnding("purchased dosa 80. Save it."), { text: "purchased dosa 80", end: "save" });
   assert.equal(stripEnding("purchased dosa 80").end, null);
   assert.equal(p("purchased dosa 80 and that's it")[0].note, "Dosa");
+  assert.deepEqual(stripEnding("chai 20 done"), { text: "chai 20", end: "done" });
+  assert.deepEqual(stripEnding("split 400 sabji between us. Save"), { text: "split 400 sabji between us", end: "save" });
+  assert.equal(stripEnding("painting done").end, null);
+  assert.equal(stripEnding("I want to save").end, null);
+  assert.equal(p("painting done 500")[0].amount, 500);
 });
 
 test("spoken edits to the list", () => {
@@ -85,4 +90,44 @@ test("spoken edits to the list", () => {
 
 test("pauses never leave dots in notes", () => {
   assert.deepEqual(p("purchased dosa 80. chocolates 300. milk 2 litre 60. auto 40").map((d) => [d.note, d.amount]), [["Dosa", 80], ["Chocolates", 300], ["Milk", 60], ["Auto", 40]]);
+});
+
+test("a split belongs to the thing it was said about", () => {
+  const e = p("recharge 299 electricity 1200 split between us wifi 600 split between us milk 60");
+  assert.deepEqual(e.map((d) => [d.note, d.amount, !!d.split]), [["Recharge", 299, false], ["Electricity", 1200, true], ["Wifi", 600, true], ["Milk", 60, false]]);
+  const f = p("purchased sabji 400 split with Rahul and Aman and chai 20 given 100 to Karan");
+  assert.deepEqual(f.map((d) => [d.type, d.amount, d.split?.with]), [["expense", 400, ["Rahul", "Aman"]], ["expense", 20, undefined], ["lent", 100, undefined]]);
+  assert.deepEqual(p("milk 60 bread 40 all split between us").map((d) => !!d.split), [true, true]);
+  assert.deepEqual(p("split between us 400 sabji").map((d) => [d.amount, d.note, !!d.split]), [[400, "Sabji", true]]);
+  const g = p("electricity 1200 split between us paid by Karan")[0];
+  assert.deepEqual([g.paidBy, g.split.with, g.amount], ["Karan", "roommates", 1200]);
+});
+
+test("all cash, and family", () => {
+  assert.deepEqual(p("purchased milk 60 bread 40 eggs 90 all cash").map((d) => [d.note, d.mode]), [["Milk", "cash"], ["Bread", "cash"], ["Eggs", "cash"]]);
+  assert.deepEqual(p("took 1000 from mom").map((d) => [d.type, d.person]), [["borrowed", "Mom"]]);
+  assert.equal(p("bought gift for mom 500")[0].type, "expense");
+  assert.equal(p("popcorn 250")[0].category, "food");
+});
+
+test("money coming back goes the right way", () => {
+  const t = (s) => { const d = p(s)[0]; return [d.type, d.amount, d.person, d.note]; };
+  assert.deepEqual(t("gave back 200 to Karan"), ["paid_back", 200, "Karan", ""]);
+  assert.deepEqual(t("gave 200 back to Karan"), ["paid_back", 200, "Karan", ""]);
+  assert.deepEqual(t("Rahul gave back 200"), ["got_back", 200, "Rahul", ""]);
+  assert.deepEqual(t("Rahul paid me back 400"), ["got_back", 400, "Rahul", ""]);
+  // a thing called "back ..." is not money coming back
+  assert.deepEqual(t("given 300 to Rahul for back cover"), ["lent", 300, "Rahul", "Back cover"]);
+  assert.deepEqual(t("bought back cover 250"), ["expense", 250, null, "Back cover"]);
+});
+
+test("head counts, shares and 'no' are not extra entries", () => {
+  assert.deepEqual(p("chai 20 no 30").map((d) => d.amount), [30]);
+  assert.deepEqual(p("dinner 900 split with Rahul 450").map((d) => [d.amount, d.split?.with]), [[900, ["Rahul"]]]);
+  assert.deepEqual(p("sabji 400 split between us 100 each milk 60").map((d) => [d.note, d.amount, !!d.split]), [["Sabji", 400, true], ["Milk", 60, false]]);
+  const three = p("split 600 cab between us three");
+  assert.deepEqual([three.length, three[0].amount, three[0].note, three[0].unsure], [1, 600, "Cab", true]); // four live here
+  assert.equal(p("split 900 dinner between 4 of us")[0].unsure, undefined);
+  // here 3 is a quantity, not a head count
+  assert.deepEqual(p("sabji 400 split between us 3 samosa 45").map((d) => [d.note, d.amount]), [["Sabji", 400], ["Samosa", 45]]);
 });

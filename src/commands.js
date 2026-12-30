@@ -46,10 +46,10 @@ const PHRASES = [
   ["every monday", "repeat"], ["every tuesday", "repeat"], ["every wednesday", "repeat"], ["every thursday", "repeat"], ["every friday", "repeat"], ["every saturday", "repeat"], ["every sunday", "repeat"],
   ["i am expecting", "expect"], ["i'm expecting", "expect"], ["expecting", "expect"], ["expect", "expect"], ["will receive", "expect"], ["will get", "expect"], ["going to get", "expect"],
   ["remind me to pay", "remind"], ["remind me", "remind"], ["have to pay", "remind"], ["need to pay", "remind"],
-  ["got back", "got_back"], ["received back", "got_back"], ["gave back", "gave_back"], ["paid me back", "gave_back"], ["paid me", "gave_back"], ["sent me", "gave_back"],
+  ["got back", "got_back"], ["received back", "got_back"], ["gave back", "handed_back"], ["given back", "handed_back"], ["give back", "handed_back"], ["paid me back", "gave_back"], ["paid me", "gave_back"], ["sent me", "gave_back"],
   ["paid back", "paid_back"], ["returned to", "paid_back"], ["return to", "paid_back"],
   ["cash balance", "bal_cash"], ["wallet balance", "bal_cash"], ["bank balance", "bal_online"], ["online balance", "bal_online"], ["upi balance", "bal_online"], ["account balance", "bal_online"],
-  ["i owe", "owe"], ["owes me", "owes"], ["paid for", "expense"],
+  ["i owe", "owe"], ["owes me", "owes"], ["paid for", "paid"],
   ["add", "due_add"], ["added", "due_add"], ["increase", "due_add"], ["increased", "due_add"],
   ["reduce", "due_less"], ["reduced", "due_less"], ["decrease", "due_less"], ["decreased", "due_less"], ["deduct", "due_less"], ["minus", "due_less"], ["subtract", "due_less"],
   ["purchased", "expense"], ["purchase", "expense"], ["bought", "expense"], ["buy", "expense"], ["spent", "expense"], ["spend", "expense"], ["expense", "expense"], ["kharcha", "expense"], ["paid", "paid"],
@@ -62,12 +62,12 @@ const PHRASES = [
 ].map(([p, k]) => [p.split(" "), k]);
 
 // Kinds whose subject comes first: "Rahul returned 200", "Aman paid me 300"
-const SUBJECT_FIRST = new Set(["returned", "gave_back", "gave", "took", "owes", "paid"]);
+const SUBJECT_FIRST = new Set(["returned", "gave_back", "handed_back", "gave", "took", "owes", "paid"]);
 const COMMAND_WORDS = new Set(PHRASES.flatMap(([w]) => w));
 const LINK_WORDS = new Set(["to", "from", "with", "by", "and", "between", "among", "for", "of"]);
 const SPLIT_ALL = /\b(us|all|everyone|roommates|flatmates|all of us|everybody)\b/;
 const DATE_BITS = /\b(?:on\s+)?(?:the\s+)?\d{1,2}(?:st|nd|rd|th)\b(?:\s+(?:of\s+)?(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\b)?|\b\d{1,2}\s+(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\b|\b(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2}(?:st|nd|rd|th)?\b|\b(?:day after tomorrow|tomorrow|next (?:week|month|sunday|monday|tuesday|wednesday|thursday|friday|saturday)|every (?:month|week|sunday|monday|tuesday|wednesday|thursday|friday|saturday)|each month|monthly|weekly)\b/g;
-const NOTE_STRIP = /\b(expecting|expect|will|receive|remind|going|need|add|added|increase|increased|reduce|reduced|decrease|decreased|deduct|minus|subtract|receivable|receivables|due|dues|account|received|receive|earned|earn|purchased|purchase|split|splitted|divide|divided|withdrew|withdraw|withdrawn|deposited|deposit|balance|expense|kharcha|got|credited|taken|loaned|owes|owe|between|among|amongst|us|all|everyone|roommates|by)\b/g;
+const NOTE_STRIP = /\b(both|everything|expecting|expect|will|receive|remind|going|need|add|added|increase|increased|reduce|reduced|decrease|decreased|deduct|minus|subtract|receivable|receivables|due|dues|account|received|receive|earned|earn|purchased|purchase|split|splitted|divide|divided|withdrew|withdraw|withdrawn|deposited|deposit|balance|expense|kharcha|got|credited|taken|loaned|owes|owe|between|among|amongst|us|all|everyone|roommates|by)\b/g;
 
 /** "office day" -> everything the user said it stands for. */
 function applyMacros(text, macros = []) {
@@ -81,13 +81,18 @@ function applyMacros(text, macros = []) {
 }
 
 const NUM = "\\d+(?:\\.\\d+)?";
-const SLIP = new RegExp("\\b" + NUM + "(?:\\s+(?:rupees|rs))?\\s*,?\\s*(?:oh\\s+)?(?:no\\s+sorry|sorry|no\\s+wait|no\\s+no|i\\s+mean|i\\s+meant|actually|correction)\\s*,?\\s*(?:it's\\s+|its\\s+|it\\s+was\\s+)?(?=" + NUM + "\\b)", "g");
+const SLIP = new RegExp("\\b" + NUM + "(?:\\s+(?:rupees|rs))?\\s*,?\\s*(?:oh\\s+)?(?:no\\s+sorry|sorry|no\\s+wait|no\\s+no|i\\s+mean|i\\s+meant|actually|correction|no)\\s*,?\\s*(?:it's\\s+|its\\s+|it\\s+was\\s+)?(?=" + NUM + "\\b)", "g");
 
+const COMMAND_START = "(?:purchased|bought|spent|paid|given|gave|lent|taken|took|borrowed|split|earned|received|got|yesterday|today|then|also)\\b";
 const ORD = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, ninth: 9, tenth: 10, eleventh: 11, twelfth: 12, fifteenth: 15, twentieth: 20 };
 
 /** Clean-ups that need digits already in place. */
 function tidy(text) {
   let s = text.replace(SLIP, "");
+  // "between us 3", "between 4 of us", "between the 4 of us": a head count, not money
+  const next = COMMAND_START + "|$|[.,]|and\\b|people\\b|friends\\b|roommates\\b|flatmates\\b";
+  s = s.replace(new RegExp(`\\b(between|among|amongst|with) (?:all )?(us|all|everyone) ([2-9])(?: (?:people|friends|roommates|flatmates))?(?=\\s*(?:${next}))`, "gi"), "$1 $2 heads$3")
+    .replace(/\b(between|among|amongst|with) (?:the |all )?([2-9]) of us\b/gi, "$1 us heads$2");
   s = s.replace(/\b(on|on the)\s+(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|fifteenth|twentieth)\b/gi, (_, on, w) => `${on} ${ORD[w.toLowerCase()]}th`);
   if (/\b(every|each) month\b|\bmonthly\b/i.test(s)) s = s.replace(/\b(on|on the)\s+(\d{1,2})\b(?!\s*(?:st|nd|rd|th|rupees|rs)\b)/gi, "$1 $2th");
   return s;
@@ -179,6 +184,19 @@ function isNameToken(tok, ctx) {
   return /^[A-Z]/.test(tok.raw);
 }
 
+const HEADS = /^heads([2-9])$/;
+const GROUP = new Set(["us", "all", "everyone", "everybody", "roommates", "flatmates", "my", "the", "of", "me", "and", ","]);
+/** "between us", "with Rahul and Aman": how many words after "split" say who shares it. 0 when nothing does. */
+function shareWords(toks, i, ctx) {
+  let j = i;
+  while (["equally", "it", "this", "that", "bill"].includes(toks[j]?.w)) j++;
+  if (!["between", "among", "amongst", "with"].includes(toks[j]?.w)) return 0;
+  const first = ++j;
+  while (toks[j] && (GROUP.has(toks[j].w) || HEADS.test(toks[j].w) || isNameToken(toks[j], ctx))) j++;
+  while (j > first && ["and", ",", "my", "the", "of"].includes(toks[j - 1].w)) j--;
+  return j > first ? j - i : 0;
+}
+
 /** Cut the token stream into command segments. */
 function segments(toks, ctx) {
   const segs = [];
@@ -187,6 +205,30 @@ function segments(toks, ctx) {
     const m = matchPhrase(toks, i);
     // "paid by X" is a modifier, not a new command
     const isPaidBy = m && m.phrase === "paid" && toks[i + 1]?.w === "by";
+    // "sabji 400 split between us milk 60": here the split belongs to the sabji just said, and milk is new
+    if (m?.kind === "split" && findAmounts(cur.toks.map((t) => t.w).join(" ")).length) {
+      const n = shareWords(toks, i + m.len, ctx);
+      const after = toks[i + m.len + n];
+      const total = findAmounts(cur.toks.map((t) => t.w).join(" ")).pop()?.value;
+      const shared = toks.slice(i + m.len, i + m.len + n);
+      const roomies = ctx.people.filter((x) => x.roommate).length;
+      const heads = 1 + (shared.some((t) => ["us", "all", "everyone", "everybody", "roommates", "flatmates"].includes(t.w)) ? roomies : shared.filter((t) => isNameToken(t, ctx)).length);
+      const isShare = after && /^\d/.test(after.w) && Math.abs(parseFloat(after.w) - total / heads) <= 1;
+      if (n && (isShare || !(after && /^\d/.test(after.w)))) {
+        if (isShare) {
+          let k = i + m.len + n;
+          toks.splice(k, 1);
+          while (["each", "rupees", "rs", "per", "person", "only"].includes(toks[k]?.w)) toks.splice(k, 1);
+        }
+        cur.toks.push(...toks.slice(i, i + m.len + n));
+        cur.split = true;
+        const kind = ["expense", "paid"].includes(cur.kind) ? "expense" : null;
+        segs.push(cur);
+        cur = { kind, toks: [] };
+        i += m.len + n;
+        continue;
+      }
+    }
     if (m && m.kind && !isPaidBy) {
       // pull a subject name that sits just before the command into the new segment
       let carry = [];
@@ -208,7 +250,7 @@ function segments(toks, ctx) {
       i += len;
     }
   }
-  if (cur.toks.length) segs.push(cur);
+  if (cur.toks.some((t) => !["and", ",", ".", "then", "also"].includes(t.w))) segs.push(cur);
 
   // merge segments that carry no amount into a neighbour ("split between us", "salary", "atm")
   const text = (s) => s.toks.map((t) => t.w).join(" ");
@@ -274,12 +316,13 @@ function subEntries(seg) {
   return parts.filter((p) => p.length);
 }
 
+const FAMILY = new Set("mom mummy mum maa dad papa bhaiya didi uncle aunty brother sister".split(" "));
 function personsIn(text, ctx, { loose = false, links = "to|from|by" } = {}) {
   const known = findPeople(text, ctx.people).map((p) => ({ ...p }));
   const found = [...known];
   const knownSet = new Set(known.map((p) => p.name.toLowerCase()));
   const add = (w) => {
-    if (!w || /^\d/.test(w) || NOT_NAMES.has(w) || COMMAND_WORDS.has(w) || w.length < 3) return;
+    if (!w || /^\d/.test(w) || (NOT_NAMES.has(w) && !FAMILY.has(w)) || COMMAND_WORDS.has(w) || w.length < 3) return;
     if (Object.values(CATEGORY_WORDS).some((list) => list.split(" ").includes(w))) return;
     if (findPeople(w, ctx.people).length) return;
     const name = w.charAt(0).toUpperCase() + w.slice(1);
@@ -305,11 +348,15 @@ function categoryFor(text, note, ctx, income = false) {
   return detectCategory(text, income);
 }
 
+/** "back" as in money returning: "gave 200 back to", "got it back", not "back cover". */
+const MONEY_BACK = /\bback\b(?=\s*(?:$|[.,]|\d|(?:to|from|me|my|the|in|by|on|via|through|cash|online|upi|gpay|rupees|rs|for|today|yesterday|and)\b))/;
+const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 function noteFor(text, names) {
-  return buildNote(text.replace(DATE_BITS, " ").replace(NOTE_STRIP, " "), names);
+  return buildNote(text.replace(DATE_BITS, " ").replace(NOTE_STRIP, " ").replace(/\bheads\d\b/g, " "), names);
 }
 
-function draftFrom(seg, toks, ctx, carry) {
+function draftFrom(seg, toks, ctx, carry, split) {
   const text = toks.map((t) => t.w).join(" ").replace(/\s+([.,])/g, "$1");
   const amts = findAmounts(text);
   if (!amts.length) return null;
@@ -323,11 +370,11 @@ function draftFrom(seg, toks, ctx, carry) {
 
   const subject = seg.subject ? findPeople(seg.subject.toLowerCase(), ctx.people)[0]?.name || seg.subject.charAt(0).toUpperCase() + seg.subject.slice(1) : null;
   const subjBal = subject ? findPeople(subject.toLowerCase(), ctx.people)[0]?.balance || 0 : 0;
-  const personKinds = ["lent", "gave", "borrowed", "took", "got_back", "gave_back", "paid_back", "returned", "owes", "received", "paid", "owe", "due_add", "due_less", "expect"];
-  const isSplit = kind === "split" || seg.split;
+  const personKinds = ["lent", "gave", "borrowed", "took", "got_back", "gave_back", "handed_back", "paid_back", "returned", "owes", "received", "paid", "owe", "due_add", "due_less", "expect"];
+  const isSplit = split;
   const people = personsIn(text, ctx, {
     loose: personKinds.includes(kind) && kind !== "received" && kind !== "paid" && kind !== "expect",
-    links: isSplit ? "with|and|between|among|to" : personKinds.includes(kind) ? "to|from|of|in" : "__none__",
+    links: kind === "income" && MONEY_BACK.test(text) ? "from" : isSplit ? "with|and|between|among|to" : personKinds.includes(kind) ? "to|from|of|in" : "__none__",
   });
   let person = subject || people[0]?.name || null;
   const personBal = subject ? subjBal : people[0]?.balance || 0;
@@ -340,18 +387,21 @@ function draftFrom(seg, toks, ctx, carry) {
   const paidByM = /\bpaid by ([a-z]+)/.exec(text);
   const paidBy = paidByM ? findPeople(paidByM[1], ctx.people)[0]?.name || paidByM[1].charAt(0).toUpperCase() + paidByM[1].slice(1) : null;
 
+  // "got 300 back from Aman", "gave 200 back to Karan"
+  const back = person && names.reduce((t, n) => t.replace(new RegExp(`\\b${esc(n.toLowerCase())}\\b`, "g"), " "), text).match(MONEY_BACK);
   let d;
   const expense = () => ({ ...base, type: "expense", note, category: categoryFor(text, note, ctx), paidBy });
   switch (kind) {
-    case "lent": d = { ...base, type: "lent", person, note }; break;
+    case "lent": d = { ...base, type: back ? "paid_back" : "lent", person, note }; break;
     case "borrowed": d = { ...base, type: "borrowed", person, note }; break;
     case "got_back": d = { ...base, type: "got_back", person, note }; break;
     case "paid_back": d = { ...base, type: "paid_back", person, note }; break;
     case "owes": d = { ...base, type: "due", dir: "add", person, note }; break;
     case "due_add": d = { ...base, type: "due", dir: "add", person, note }; break;
     case "due_less": d = { ...base, type: "due", dir: "less", person, note }; break;
+    case "handed_back": d = { ...base, type: subject ? "got_back" : "paid_back", person, note }; break;
     case "gave_back": d = { ...base, type: "got_back", person, note }; break;
-    case "gave": d = subject ? { ...base, type: subjBal > 0 ? "got_back" : "borrowed", person, note } : { ...base, type: "lent", person, note }; break;
+    case "gave": d = subject ? { ...base, type: subjBal > 0 || back ? "got_back" : "borrowed", person, note } : { ...base, type: back ? "paid_back" : "lent", person, note }; break;
     case "took": d = subject ? { ...base, type: "lent", person, note } : { ...base, type: "borrowed", person, note }; break;
     case "returned": d = /\bto\b/.test(text) && !subject ? { ...base, type: "paid_back", person, note } : { ...base, type: "got_back", person, note }; break;
     case "owe": d = { ...expense(), paidBy: person, note: noteFor(text, names) }; break;
@@ -361,9 +411,10 @@ function draftFrom(seg, toks, ctx, carry) {
     case "expect":
       d = knownPerson && personBal > 0 ? { ...base, type: "got_back", person: knownPerson, note } : { ...base, type: "income", note: noteFor(text, []), category: categoryFor(text, note, ctx, true) };
       break;
-    case "income": d = { ...base, type: "income", note: noteFor(text, []), category: categoryFor(text, note, ctx, true) }; break;
+    case "income": d = back ? { ...base, type: "got_back", person, note } : { ...base, type: "income", note: noteFor(text, []), category: categoryFor(text, note, ctx, true) }; break;
     case "paid":
       if (subject) d = { ...expense(), paidBy: subject, note: noteFor(text, names) };
+      else if (back) d = { ...base, type: "paid_back", person, note };
       else if (/\bto\s+[a-z]+/.test(text) && knownPerson) d = { ...base, type: personBal < 0 ? "paid_back" : "lent", person: knownPerson, note };
       else d = expense();
       break;
@@ -374,11 +425,15 @@ function draftFrom(seg, toks, ctx, carry) {
     default: d = expense();
   }
 
-  if (kind === "split" || seg.split) {
+  if (isSplit) {
     d = { ...expense(), ...(d.type === "expense" ? d : {}) };
     const participants = people.map((p) => p.name).filter((n) => !paidBy || n.toLowerCase() !== paidBy.toLowerCase());
     const all = SPLIT_ALL.test(text) || !participants.length;
     d.split = { with: all ? "roommates" : participants, includeMe: !/\b(for them|not me|except me|without me)\b/.test(text) };
+    // "between us 3" when four of us live here: worth a second look
+    const said = +(/\bheads([2-9])\b/.exec(text)?.[1] || 0);
+    const roomies = ctx.people.filter((x) => x.roommate).length;
+    if (all && said && roomies && said !== roomies + 1) d.unsure = true;
     d.paidBy = paidBy || (subject && kind === "paid" ? subject : null);
     d.note = noteFor(text, [...names, ...(paidBy ? [paidBy] : [])]);
     d.category = categoryFor(text, d.note, ctx);
@@ -402,20 +457,35 @@ export function parseCommands(input, ctx = {}) {
   const entries = [];
   const carry = { date: null };
   for (const seg of segments(toks, c)) {
-    for (const part of subEntries(seg)) {
-      const d = draftFrom(seg, part, c, carry);
-      if (d && d.amount > 0) entries.push(d);
-    }
+    const parts = subEntries(seg);
+    const words = seg.toks.map((t) => t.w).join(" ");
+    // a split said at the end is for the last thing, unless I say "all split"
+    const splitAll = seg.kind === "split" || /\b(?:all|both|everything)\b[\s,.]*(?:of (?:it|them|this) )?split\b|\bsplit (?:all|both|everything)\b/.test(words);
+    const allMode = /\b(?:all|both|everything)(?: of (?:it|them|this))?(?: (?:in|by|on|through|via))? (cash|online|upi|gpay|phonepe|paytm|card)\b/.exec(words)?.[1];
+    parts.forEach((part, i) => {
+      const d = draftFrom(seg, part, c, carry, splitAll ? seg.kind === "split" || !!seg.split : !!seg.split && i === parts.length - 1);
+      if (!d || !(d.amount > 0)) return;
+      if (allMode && d.type !== "transfer" && d.type !== "set_balance") d.mode = allMode === "cash" ? "cash" : "online";
+      entries.push(d);
+    });
   }
   return { entries, transcript: input };
 }
 
-/** "... that's all" / "... save it" at the end of a sentence finishes hands-free. */
+/**
+ * "... that's all" / "... save it" at the end of a sentence finishes hands-free.
+ * A bare "done" or "save" only counts when the entry before it is complete ("chai 20 done"),
+ * so "painting done 500" isn't cut short.
+ */
 export function stripEnding(text) {
-  const save = /[\s,.]*\b(?:(?:and|now|please|ok|okay)\s+)*(?:save it|save all|save them|save everything|save this|save now|save)[\s.!]*$/i;
-  const done = /[\s,.]*\b(?:(?:and|ok|okay)\s+)*(?:that's all|thats all|that is all|that's it|thats it|that is it|i'm done|i am done|all done|done|finished|finish|bas)[\s.!]*$/i;
-  if (save.test(text)) return { text: text.replace(save, "").replace(done, ""), end: "save" };
-  if (done.test(text)) return { text: text.replace(done, ""), end: "done" };
+  const lead = "[\\s,.]*\\b(?:(?:and|now|please|ok|okay)\\s+)*";
+  const tail = "[\\s.!]*$";
+  const after = "(?<=(?:\\d|\\b(?:rupees|cash|online|upi|gpay|us|all|everyone|roommates))[\\s,.]*(?:(?:and|ok|okay)\\s+)*)";
+  const save = new RegExp(`${lead}(?:save it|save all|save them|save everything|save this|save now)${tail}|${after}\\bsave${tail}`, "i");
+  const done = new RegExp(`${lead}(?:that's all|thats all|that is all|that's it|thats it|that is it|i'm done|i am done|all done)${tail}|${after}\\b(?:done|finished|finish)${tail}`, "i");
+  const clean = (t) => t.replace(/[\s,.]*(?:\b(?:and|ok|okay)\s*)*$/i, "");
+  if (save.test(text)) return { text: clean(text.replace(save, "").replace(done, "")), end: "save" };
+  if (done.test(text)) return { text: clean(text.replace(done, "")), end: "done" };
   return { text, end: null };
 }
 

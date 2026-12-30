@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parse, wordsToDigits } from "../src/parser.js";
+import { wordsToDigits } from "../src/parser.js";
+import { parseCommands as parse } from "../src/commands.js";
 
 const ctx = {
   today: "2026-12-02",
@@ -63,7 +64,11 @@ test("lent / borrowed / got back / paid back", () => {
   assert.deepEqual(pick(p("Aman returned 300 in cash")[0]), { type: "got_back", person: "Aman", amount: 300, mode: "cash" });
   assert.deepEqual(pick(p("paid back 200 to Karan")[0]), { type: "paid_back", person: "Karan", amount: 200, mode: "online" });
   assert.equal(p("got 300 back from aman")[0].type, "got_back");
-  assert.equal(p("Priya owes me 400")[0].type, "lent");
+  assert.equal(p("Priya owes me 400")[0].type, "due");
+  assert.equal(p("gave 200 back to Karan")[0].type, "paid_back");
+  assert.equal(p("Rahul gave 300 back")[0].type, "got_back");
+  assert.deepEqual([p("got 300 back from Sameer")[0].type, p("got 300 back from Sameer")[0].person], ["got_back", "Sameer"]);
+  assert.equal(p("got 5000 from client")[0].type, "income");
 });
 
 test("unknown person gets captured", () => {

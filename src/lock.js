@@ -49,7 +49,12 @@ async function tryUnlock() {
 
 const waiting = [];
 /** Resolves straight away when the app is open, or as soon as it's unlocked. */
-export const whenUnlocked = () => (overlay ? new Promise((r) => waiting.push(r)) : Promise.resolve());
+export function whenUnlocked() {
+  // opened from the widget after a long time away: this runs before the phone tells us the app is back
+  if (awayTooLong()) { hiddenAt = 0; lockNow(); }
+  return overlay ? new Promise((r) => waiting.push(r)) : Promise.resolve();
+}
+const awayTooLong = () => !!getState().settings.lock?.on && hiddenAt > 0 && Date.now() - hiddenAt >= AWAY_MS;
 
 export function lockNow() {
   if (!lockSupported() || !getState().settings.lock?.on) return;
@@ -61,14 +66,9 @@ export function initLock() {
   if (!lockSupported()) return;
   if (getState().settings.lock?.on) lockNow();
   App.addListener("appStateChange", ({ isActive }) => {
-    if (!getState().settings.lock?.on) return;
-    if (!isActive) {
-      hiddenAt = Date.now();
-    } else if (hiddenAt && Date.now() - hiddenAt >= AWAY_MS) {
-      hiddenAt = 0;
-      lockNow();
-    } else {
-      hiddenAt = 0;
-    }
+    if (!isActive) { hiddenAt = Date.now(); return; }
+    const lock = awayTooLong();
+    hiddenAt = 0;
+    if (lock) lockNow();
   });
 }

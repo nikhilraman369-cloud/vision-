@@ -92,6 +92,7 @@ export function openVoice({ typing = false, drafts: given = null, from = "", uns
   let endTimer = null;
   let shown = 0;
   let closed = false;
+  let round = 0;           // goes up every time listening starts, so late text can't land in a newer round
   const settings = getState().settings;
 
   const sheet = openSheet({
@@ -105,6 +106,7 @@ export function openVoice({ typing = false, drafts: given = null, from = "", uns
   // ---------- listening ----------
   async function listen() {
     hush();
+    round++;
     phase = "listening";
     session = "";
     base = drafts;
@@ -176,10 +178,10 @@ export function openVoice({ typing = false, drafts: given = null, from = "", uns
     const c = ctrl;
     ctrl = null;
     haptic();
-    const quick = session;
+    const quick = session, mine = round;
     settling = c.stop().then((final) => {
       settling = null;
-      if (closed) return;
+      if (closed || mine !== round) return;
       const text = final || quick;
       if (!text.trim()) {
         if (phase !== "review" || !drafts.length) { toast("I didn't hear anything. Try again, or type it.", "err"); phase = base.length ? "review" : "typing"; render(); }
@@ -244,7 +246,7 @@ export function openVoice({ typing = false, drafts: given = null, from = "", uns
   function card(d, i) {
     const flags = [];
     if (needsPerson(d)) flags.push(`<span class="ask">Pick who</span>`);
-    else if (d.unsure) flags.push(`<span class="ask">Check the amount</span>`);
+    else if (d.unsure) flags.push(`<span class="ask">${d.split ? "Check the split" : "Check the amount"}</span>`);
     else if (alreadyLogged(d)) flags.push(`<span class="ask">Looks logged already</span>`);
     else if (needsReason(d)) flags.push(`<span class="ask">For what?</span>`);
     const label = d.repeat ? (d.repeat.every === "once" ? "Coming" : "Repeats") : d.type === "set_balance" ? "Set" : TYPES[d.type].label;
