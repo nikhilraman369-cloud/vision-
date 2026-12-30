@@ -1,7 +1,10 @@
 name: Build Android APK
 
+# Builds on every push to the app's branch. A release is only made when asked:
+# by hand, or with "[release]" in the commit message.
 on:
   push:
+    branches: ["ccr-6b5bf714-hu6mia"]
   workflow_dispatch:
 
 permissions:
@@ -57,12 +60,14 @@ jobs:
           path: Kharcha.apk
 
       - name: Publish release (download link for your phone)
+        if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release]') }}
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: Kharcha 1.0.${{ github.run_number }}
+          tag_name: kharcha-v2.0.${{ github.run_number }}
+          name: Kharcha 2.0.${{ github.run_number }}
           target_commitish: ${{ github.sha }}
-          make_latest: true
+          # other apps share this repository, so never take over its "latest" release
+          make_latest: false
           files: Kharcha.apk
           body: |
             Open this page on your Android phone and tap **Kharcha.apk** to download, then open it to install.
