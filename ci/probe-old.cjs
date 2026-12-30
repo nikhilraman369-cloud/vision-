@@ -11,11 +11,14 @@ const { PKG, wait, run, sh, shot, page, start, stop, getDevice } = require("./li
       txns: [{ id: "a", created: 1, type: "expense", amount: 400, mode: "online", category: "groceries", note: "Sabji", date: "2026-12-10", paidBy: "me", shares: [{ personId: "me", amount: 200 }, { personId: "r", amount: 200 }] }],
       dictionary: { items: { sabji: "groceries" }, fixes: [] } }));
   });
+  await wait(12000); // let the app put it on disk
+  console.log("stored before restart:", (await p.evaluate(() => localStorage.getItem("kharcha.v1"))).length);
   stop();
   await start();
-  await wait(8000);
+  await wait(9000);
   await shot("old-home");
   p = await page();
+  console.log("stored after restart:", await p.evaluate(() => (localStorage.getItem("kharcha.v1") || "").length));
   console.log("backup meta:", await p.evaluate(() => localStorage.getItem("kharcha.backup")));
   console.log("FILES after auto backup:\n" + sh("ls -la /sdcard/Documents/Kharcha"));
   await (await getDevice()).close();
